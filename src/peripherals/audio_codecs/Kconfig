@@ -16,6 +16,18 @@ if (ENABLE_AUDIO_CODECS)
         bool "audio support AEC"
         default n
 
+    config AUDIO_MIC_INPUT_DUAL_DMIC
+        bool "use dual digital microphone (2 DMIC + 1 reference)"
+        default n
+        depends on ENABLE_AUDIO_AEC
+        ---help---
+            Capture from the platform dual-DMIC path
+            (TKL_AUDIO_TYPE_DUAL): two digital microphones plus one hardware
+            loopback reference. When disabled, the board analog microphone
+            path (TKL_AUDIO_TYPE_BOARD) is used instead.
+            Requires the platform to build the dual DMIC stream
+            (CONFIG_AUDIO_DMIC and CONFIG_ADK_ONBOARD_DUAL_DMIC_MIC_STREAM).
+
     config ENABLE_AUDIO_AFE
         bool "audio support AFE (ESP32: noise suppression + VAD + wake word)"
         default y
