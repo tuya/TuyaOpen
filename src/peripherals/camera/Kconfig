@@ -3,6 +3,47 @@ config ENABLE_CAMERA
     default n
 
 if (ENABLE_CAMERA)
+    config CAMERA_OV5640_PCLK_DIVIDER
+        int "OV5640 manual DVP PCLK divider (0 keeps automatic mode)"
+        depends on ENABLE_DVP
+        range 0 31
+        default 0
+        help
+          A nonzero value enables the manual DVP PCLK divider in register
+          0x460C and programs 0x3824. Use for controlled timing diagnostics.
+
+    config CAMERA_OV5640_PCLK_NAME
+        string "OV5640 device to use the manual DVP PCLK divider"
+        depends on ENABLE_DVP && CAMERA_OV5640_PCLK_DIVIDER != 0
+        default "camera"
+
+    config ENABLE_CAMERA_OV5640_TEST_PATTERN
+        bool "Enable OV5640 diagnostic color bars"
+        depends on ENABLE_DVP
+        default n
+        help
+          Replace the selected OV5640 image with internal color bars to
+          diagnose capture corruption independently of the optical image.
+
+    config CAMERA_OV5640_TEST_PATTERN_NAME
+        string "OV5640 device to output diagnostic color bars"
+        depends on ENABLE_CAMERA_OV5640_TEST_PATTERN
+        default "camera"
+
+    config ENABLE_CAMERA_PHOTO
+        bool "Enable synchronous YUV snapshot and JPEG encoding"
+        default n
+        select ENABLE_JPEG_ENCODER
+        help
+          Keep the latest complete YUV frame and encode it on demand.
+          Call take_photo from an application worker, never a capture callback.
+
+    config CAMERA_PHOTO_MAX_BYTES
+        int "Maximum JPEG photo bytes"
+        depends on ENABLE_CAMERA_PHOTO
+        range 4096 4194304
+        default 262144
+
     config CAMERA_NAME
         string "the name of camera 1"
         default "camera"

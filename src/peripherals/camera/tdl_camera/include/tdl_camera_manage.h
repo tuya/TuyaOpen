@@ -16,6 +16,7 @@
 
 #include "tuya_cloud_types.h"
 #include "tuya_media_types.h"
+#include "tdl_camera_frame.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -75,6 +76,8 @@ typedef struct
 
 typedef OPERATE_RET (*TDL_CAMERA_GET_FRAME_CB)(TDL_CAMERA_HANDLE_T hdl,  TDL_CAMERA_FRAME_T *frame);
 
+typedef OPERATE_RET (*TDL_CAMERA_GET_FRAME_HANDLE_CB)(TDL_CAMERA_HANDLE_T camera, TDL_CAMERA_FRAME_HANDLE_T frame);
+
 typedef struct {
     uint16_t                  fps;
     uint16_t                  width;
@@ -83,6 +86,7 @@ typedef struct {
     TUYA_DVP_ENCODED_QUALITY  encoded_quality;
     TDL_CAMERA_GET_FRAME_CB   get_frame_cb;
     TDL_CAMERA_GET_FRAME_CB   get_encoded_frame_cb;
+    TDL_CAMERA_GET_FRAME_HANDLE_CB get_frame_handle_cb; /* Borrowed, callback scope only. */
 }TDL_CAMERA_CFG_T;
 
 
@@ -120,6 +124,18 @@ OPERATE_RET tdl_camera_dev_open(TDL_CAMERA_HANDLE_T camera_hdl,  TDL_CAMERA_CFG_
  * @return OPRT_NOT_SUPPORTED (function not implemented)
  */
 OPERATE_RET tdl_camera_dev_close(TDL_CAMERA_HANDLE_T camera_hdl);
+
+typedef struct {
+    uint8_t quality; /* 1..100 */
+} TDL_CAMERA_PHOTO_CFG_T;
+
+/* Latest complete YUV frame, no wait for a new frame. Blocking copy/encode.
+ * Owned JPEG result survives camera close. Release with frame_release.
+ * OPRT_RESOURCE_NOT_READY: no frame/closed; OPRT_EXCEED_UPPER_LIMIT: busy.
+ * Must not be called from camera callbacks, UI thread or interrupt context.
+ */
+OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_PHOTO_CFG_T *cfg,
+                                  TDL_CAMERA_FRAME_HANDLE_T *out_photo);
 
 #ifdef __cplusplus
 }

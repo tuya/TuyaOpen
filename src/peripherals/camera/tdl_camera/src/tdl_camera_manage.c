@@ -23,6 +23,10 @@
 
 #include "tdl_camera_manage.h"
 #include "tdl_camera_driver.h"
+#include "tdl_camera_frame_internal.h"
+#if defined(ENABLE_CAMERA_PHOTO) && ENABLE_CAMERA_PHOTO == 1
+#include "tal_image_jpeg_encode.h"
+#endif
 
 /***********************************************************
 ************************macro define************************
@@ -35,9 +39,9 @@
 #define CAMERA_RAW_FALLBACK_BYTES_PER_PIXEL (3U)
 #define CAMERA_ENCODE_MIN_COMP_PCT          (20) // Unit: percentage
 
-#if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM==1)
-#define TDL_CAMERA_FRAME_MALLOC    tal_psram_malloc
-#define TDL_CAMERA_FRAME_FREE      tal_psram_free
+#if (defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)) || (defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1))
+#define TDL_CAMERA_FRAME_MALLOC tkl_system_psram_malloc
+#define TDL_CAMERA_FRAME_FREE   tkl_system_psram_free
 #else
 #define TDL_CAMERA_FRAME_MALLOC    tal_malloc
 #define TDL_CAMERA_FRAME_FREE      tal_free
@@ -55,6 +59,11 @@ typedef struct {
     TDL_CAMERA_DEV_INFO_T       info;
     TDL_CAMERA_GET_FRAME_CB     get_raw_frame_cb;
     TDL_CAMERA_GET_FRAME_CB     get_encoded_frame_cb;
+    TDL_CAMERA_GET_FRAME_HANDLE_CB get_frame_handle_cb;
+    TDD_CAMERA_FRAME_T            *latest;
+    bool                           photo_busy;
+    uint32_t                       raw_capacity;
+    uint32_t                       session;
 
     struct tuya_list_head       raw_frame_node_list;
     struct tuya_list_head       encoded_frame_node_list;
@@ -70,6 +79,7 @@ typedef struct {
 typedef struct {
     struct tuya_list_head       node;
     uint32_t                    buf_len;
+    uint32_t                    refs;
     void                       *alloc_ptr;
     TDD_CAMERA_FRAME_T          tdd_frame;
 } CAMERA_FRAME_NODE_T;
@@ -84,6 +94,7 @@ typedef struct {
 typedef struct {
     TDD_CAMERA_FRAME_T         *tdd_frame;
     CAMERA_DEVICE_T            *dev;
+    uint32_t                    session;
 } CAMERA_MSG_T;
 
 /***********************************************************
@@ -95,7 +106,7 @@ static TDL_CAMERA_FRAME_MEM_OPS_T sg_camera_frame_mem_ops;
 
 void tdl_camera_set_frame_mem_ops(const TDL_CAMERA_FRAME_MEM_OPS_T *ops)
 {
-    if (ops == NULL || ops->alloc == NULL) {
+    if (ops == NULL || ops->alloc == NULL || ops->free == NULL) {
         memset(&sg_camera_frame_mem_ops, 0, sizeof(sg_camera_frame_mem_ops));
     } else {
         sg_camera_frame_mem_ops = *ops;
@@ -116,10 +127,10 @@ static void *__camera_frame_alloc_aligned(size_t size, void **alloc_ptr)
     uintptr_t aligned;
     void *raw;
 
-    if (alloc_ptr == NULL || size > (size_t)-1 - (align - 1U)) {
+    if (alloc_ptr == NULL || size > (size_t)-1 - (2U * align - 1U)) {
         return NULL;
     }
-    raw = __camera_frame_alloc(size + align - 1U);
+    raw = __camera_frame_alloc(((size + align - 1U) & ~(align - 1U)) + align - 1U);
     if (raw == NULL) {
         return NULL;
     }
@@ -241,7 +252,7 @@ static OPERATE_RET __camera_frame_node_init(struct tuya_list_head *phead, uint32
     for (i = 0; i < node_num; i++) {
         NEW_LIST_NODE(CAMERA_FRAME_NODE_T, frame_node);
         if (NULL == frame_node) {
-            return OPRT_MALLOC_FAILED;
+            goto allocation_failed;
         }
         memset(frame_node, 0, sizeof(CAMERA_FRAME_NODE_T));
 
@@ -251,7 +262,7 @@ static OPERATE_RET __camera_frame_node_init(struct tuya_list_head *phead, uint32
             __camera_frame_alloc_aligned(buf_len, &frame_node->alloc_ptr);
         if (NULL == frame_node->tdd_frame.frame.data) {
             FreeNode(frame_node);
-            return OPRT_MALLOC_FAILED;
+            goto allocation_failed;
         }
         frame_node->tdd_frame.frame.data_len = buf_len;
         frame_node->tdd_frame.sys_param = (void *)frame_node;
@@ -260,6 +271,34 @@ static OPERATE_RET __camera_frame_node_init(struct tuya_list_head *phead, uint32
     }
 
     return OPRT_OK;
+
+allocation_failed:
+    while (!tuya_list_empty(phead)) {
+        frame_node = tuya_list_entry(phead->next, CAMERA_FRAME_NODE_T, node);
+        tuya_list_del(&frame_node->node);
+        if (sg_camera_frame_mem_ops.free != NULL) {
+            sg_camera_frame_mem_ops.free(frame_node->alloc_ptr);
+        } else {
+            TDL_CAMERA_FRAME_FREE(frame_node->alloc_ptr);
+        }
+        FreeNode(frame_node);
+    }
+    return OPRT_MALLOC_FAILED;
+}
+
+static struct tdl_camera_frame __camera_borrow(CAMERA_DEVICE_T *dev, TDD_CAMERA_FRAME_T *capture)
+{
+    struct tdl_camera_frame frame = {0};
+    frame.data                    = capture->frame.data;
+    frame.info.fmt                = capture->frame.fmt;
+    frame.info.width              = capture->frame.width;
+    frame.info.height             = capture->frame.height;
+    frame.info.data_len           = capture->frame.data_len;
+    frame.info.capacity           = ((CAMERA_FRAME_NODE_T *)capture->sys_param)->buf_len;
+    frame.info.stride             = (uint32_t)capture->frame.width * 2U;
+    frame.info.yuv_order          = dev->info.yuv_order;
+    frame.info.sequence           = capture->frame.id;
+    return frame;
 }
 
 /**
@@ -267,6 +306,23 @@ static OPERATE_RET __camera_frame_node_init(struct tuya_list_head *phead, uint32
  * @brief Continuously processes raw frames from queue and calls registered callback
  * @param args Task arguments (unused)
  */
+#if defined(ENABLE_CAMERA_PHOTO) && ENABLE_CAMERA_PHOTO == 1
+static void __camera_publish_latest(CAMERA_DEVICE_T *dev, TDD_CAMERA_FRAME_T *frame)
+{
+    TDD_CAMERA_FRAME_T *old = NULL;
+    TAL_ENTER_CRITICAL();
+    if (dev->is_open) {
+        ++((CAMERA_FRAME_NODE_T *)frame->sys_param)->refs;
+        old         = dev->latest;
+        dev->latest = frame;
+    }
+    TAL_EXIT_CRITICAL();
+    if (old != NULL) {
+        tdl_camera_release_tdd_frame(dev->tdd_hdl, old);
+    }
+}
+#endif
+
 static void __raw_flow_task(void *args)
 {
     CAMERA_MSG_T msg;
@@ -279,12 +335,28 @@ static void __raw_flow_task(void *args)
             continue;
         }
 
-		if((true == msg.dev->is_open) && msg.dev->get_raw_frame_cb) {
+        if (msg.session != msg.dev->session) {
+            tdl_camera_release_tdd_frame(msg.dev->tdd_hdl, msg.tdd_frame);
+            continue;
+        }
+        if (msg.tdd_frame->frame.is_complete && msg.tdd_frame->frame.fmt == TUYA_FRAME_FMT_YUV422 &&
+            msg.tdd_frame->frame.width == msg.dev->info.width && msg.tdd_frame->frame.height == msg.dev->info.height &&
+            msg.tdd_frame->frame.data_len == (uint32_t)msg.dev->info.width * msg.dev->info.height * 2U &&
+            msg.tdd_frame->frame.data_len <= ((CAMERA_FRAME_NODE_T *)msg.tdd_frame->sys_param)->buf_len) {
+#if defined(ENABLE_CAMERA_PHOTO) && ENABLE_CAMERA_PHOTO == 1
+            __camera_publish_latest(msg.dev, msg.tdd_frame);
+#endif
+            if (msg.dev->is_open && msg.dev->get_frame_handle_cb != NULL) {
+                struct tdl_camera_frame borrowed = __camera_borrow(msg.dev, msg.tdd_frame);
+                msg.dev->get_frame_handle_cb((TDL_CAMERA_HANDLE_T)msg.dev, &borrowed);
+            }
+        }
+        if (msg.dev->is_open && msg.dev->get_raw_frame_cb != NULL) {
             msg.dev->get_raw_frame_cb((TDL_CAMERA_HANDLE_T)msg.dev, &msg.tdd_frame->frame);
         }
 
-		tdl_camera_release_tdd_frame(msg.dev->tdd_hdl, msg.tdd_frame);
-	}
+        tdl_camera_release_tdd_frame(msg.dev->tdd_hdl, msg.tdd_frame);
+    }
 }
 
 /**
@@ -392,6 +464,7 @@ OPERATE_RET tdl_camera_dev_open(TDL_CAMERA_HANDLE_T camera_hdl,  TDL_CAMERA_CFG_
     OPERATE_RET rt = OPRT_OK;
     CAMERA_DEVICE_T *camera_dev = NULL;
     uint32_t raw_buf_len = 0;
+    uint32_t         raw_count   = CAMERA_RAW_FRAME_BUFF_CNT;
 
     if(NULL == camera_hdl || NULL == cfg) {
         return OPRT_INVALID_PARM;
@@ -401,14 +474,27 @@ OPERATE_RET tdl_camera_dev_open(TDL_CAMERA_HANDLE_T camera_hdl,  TDL_CAMERA_CFG_
 
     TUYA_CALL_ERR_RETURN(__camera_manage_init(cfg->out_fmt));
 
+    if (cfg->width == 0U || cfg->height == 0U || (uint64_t)cfg->width * cfg->height * 3U > UINT32_MAX) {
+        return OPRT_INVALID_PARM;
+    }
     raw_buf_len = __camera_raw_frame_size(cfg);
+    if (camera_dev->raw_pool_inited && raw_buf_len > camera_dev->raw_capacity) {
+        return OPRT_BUFFER_NOT_ENOUGH;
+    }
+#if defined(ENABLE_CAMERA_PHOTO) && ENABLE_CAMERA_PHOTO == 1
+    /* Latest, capture and a source pinned during snapshot copy can coexist. */
+    if (raw_count < 3U) {
+        raw_count = 3U;
+    }
+#endif
+    camera_dev->get_frame_handle_cb = cfg->get_frame_handle_cb;
 
     /* The pool belongs to the registered device, not to one session. */
     if(cfg->out_fmt & TDL_IMG_FMT_RAW_MASK) {
         if(!camera_dev->raw_pool_inited) {
-            TUYA_CALL_ERR_RETURN(__camera_frame_node_init(&camera_dev->raw_frame_node_list, \
-                                                          CAMERA_RAW_FRAME_BUFF_CNT, raw_buf_len));
+            TUYA_CALL_ERR_RETURN(__camera_frame_node_init(&camera_dev->raw_frame_node_list, raw_count, raw_buf_len));
             camera_dev->raw_pool_inited = true;
+            camera_dev->raw_capacity    = raw_buf_len;
         }
         camera_dev->get_raw_frame_cb = cfg->get_frame_cb;
     }
@@ -421,8 +507,9 @@ OPERATE_RET tdl_camera_dev_open(TDL_CAMERA_HANDLE_T camera_hdl,  TDL_CAMERA_CFG_
             camera_dev->encoded_pool_inited = true;
         }
         camera_dev->get_encoded_frame_cb = cfg->get_encoded_frame_cb;
-    }  
-    
+    }
+
+    ++camera_dev->session;
     camera_dev->info.fps     = cfg->fps;
     camera_dev->info.width   = cfg->width;
     camera_dev->info.height  = cfg->height;
@@ -466,7 +553,24 @@ OPERATE_RET tdl_camera_dev_close(TDL_CAMERA_HANDLE_T camera_hdl)
         return OPRT_OK;
     }
     /* Cleared first, so queued frames drain without reaching a closed app. */
+    TAL_ENTER_CRITICAL();
     camera_dev->is_open = false;
+    ++camera_dev->session;
+    TDD_CAMERA_FRAME_T *latest = camera_dev->latest;
+    camera_dev->latest         = NULL;
+    TAL_EXIT_CRITICAL();
+    if (latest != NULL) {
+        tdl_camera_release_tdd_frame(camera_dev->tdd_hdl, latest);
+    }
+    for (;;) {
+        TAL_ENTER_CRITICAL();
+        bool busy = camera_dev->photo_busy;
+        TAL_EXIT_CRITICAL();
+        if (!busy) {
+            break;
+        }
+        tal_system_sleep(1U);
+    }
 
     if (camera_dev->intfs.close) {
         return camera_dev->intfs.close(camera_dev->tdd_hdl);
@@ -556,6 +660,7 @@ TDD_CAMERA_FRAME_T *tdl_camera_create_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl,
 
     tuya_list_del(&pnode->node);
 
+    pnode->refs                = 1U;
     pnode->tdd_frame.frame.fmt = fmt;
     /* Restore buffer capacity for driver-side size checks. */
     pnode->tdd_frame.frame.data_len = pnode->buf_len;
@@ -597,6 +702,10 @@ void tdl_camera_release_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMERA_FR
 
     pnode = (CAMERA_FRAME_NODE_T *)frame->sys_param;
 
+    if (pnode->refs == 0U || --pnode->refs != 0U) {
+        TAL_EXIT_CRITICAL();
+        return;
+    }
     tuya_list_add_tail(&pnode->node, pframe_list);
 
     frame->frame.id = 0;
@@ -646,6 +755,113 @@ OPERATE_RET tdl_camera_post_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMER
 
     msg.tdd_frame = frame;
     msg.dev       = camera_dev;
+    msg.session   = camera_dev->session;
 
     return tal_queue_post(queue, &msg, 0);
+}
+
+#if defined(ENABLE_CAMERA_PHOTO) && ENABLE_CAMERA_PHOTO == 1
+#ifndef CAMERA_PHOTO_MAX_BYTES
+#define CAMERA_PHOTO_MAX_BYTES 262144U
+#endif
+typedef struct {
+    TDL_CAMERA_FRAME_HANDLE_T yuv;
+    TDL_CAMERA_FRAME_HANDLE_T jpeg;
+} CAMERA_PHOTO_IO;
+
+static OPERATE_RET __photo_read(void *arg, uint32_t offset, void *dst, uint32_t len)
+{
+    CAMERA_PHOTO_IO *io = arg;
+    return tdl_camera_frame_read(io->yuv, offset, dst, len);
+}
+
+static OPERATE_RET __photo_write(void *arg, const void *src, uint32_t len)
+{
+    CAMERA_PHOTO_IO *io = arg;
+    return tdl_camera_frame_append(io->jpeg, src, len);
+}
+#endif
+
+OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_PHOTO_CFG_T *cfg,
+                                  TDL_CAMERA_FRAME_HANDLE_T *out_photo)
+{
+    if (out_photo == NULL) {
+        return OPRT_INVALID_PARM;
+    }
+    *out_photo = NULL;
+    if (camera == NULL || cfg == NULL || cfg->quality == 0U || cfg->quality > 100U) {
+        return OPRT_INVALID_PARM;
+    }
+#if defined(ENABLE_CAMERA_PHOTO) && ENABLE_CAMERA_PHOTO == 1
+    CAMERA_DEVICE_T    *dev = camera;
+    CAMERA_PHOTO_IO     io  = {0};
+    TDD_CAMERA_FRAME_T *capture;
+    OPERATE_RET         rt;
+    BOOL_T              self = FALSE;
+    if (sg_camera_manage.raw_thrd != NULL) {
+        tal_thread_is_self(sg_camera_manage.raw_thrd, &self);
+        if (self) {
+            return OPRT_INVALID_PARM;
+        }
+    }
+    TAL_ENTER_CRITICAL();
+    if (dev->photo_busy) {
+        TAL_EXIT_CRITICAL();
+        return OPRT_EXCEED_UPPER_LIMIT;
+    }
+    capture = dev->latest;
+    if (!dev->is_open || capture == NULL) {
+        TAL_EXIT_CRITICAL();
+        return OPRT_RESOURCE_NOT_READY;
+    }
+    dev->photo_busy = true;
+    ++((CAMERA_FRAME_NODE_T *)capture->sys_param)->refs;
+    TAL_EXIT_CRITICAL();
+
+    struct tdl_camera_frame borrowed = __camera_borrow(dev, capture);
+    rt                               = tdl_camera_frame_create(borrowed.info.data_len, &io.yuv);
+    if (rt == OPRT_OK) {
+        rt = tdl_camera_frame_copy(io.yuv, &borrowed);
+    }
+    tdl_camera_release_tdd_frame(dev->tdd_hdl, capture);
+    if (rt == OPRT_OK) {
+        rt = tdl_camera_frame_create(CAMERA_PHOTO_MAX_BYTES, &io.jpeg);
+    }
+    if (rt == OPRT_OK) {
+        TAL_IMAGE_JPEG_ENCODE_T encoder = {
+            .width   = io.yuv->info.width,
+            .height  = io.yuv->info.height,
+            .stride  = io.yuv->info.stride,
+            .order   = io.yuv->info.yuv_order,
+            .quality = cfg->quality,
+            .context = &io,
+            .read    = __photo_read,
+            .write   = __photo_write,
+        };
+        rt = tal_image_jpeg_encode_yuv422(&encoder);
+    }
+    if (rt == OPRT_OK) {
+        uint32_t len           = io.jpeg->info.data_len;
+        uint32_t capacity      = io.jpeg->info.capacity;
+        io.jpeg->info          = io.yuv->info;
+        io.jpeg->info.fmt      = TUYA_FRAME_FMT_JPEG;
+        io.jpeg->info.stride   = 0U;
+        io.jpeg->info.data_len = len;
+        io.jpeg->info.capacity = capacity;
+        *out_photo             = io.jpeg;
+    } else if (io.jpeg != NULL) {
+        tdl_camera_frame_release(io.jpeg);
+    }
+    if (io.yuv != NULL) {
+        tdl_camera_frame_release(io.yuv);
+    }
+    {
+        TAL_ENTER_CRITICAL();
+        dev->photo_busy = false;
+        TAL_EXIT_CRITICAL();
+    }
+    return rt;
+#else
+    return OPRT_NOT_SUPPORTED;
+#endif
 }

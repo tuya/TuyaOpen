@@ -64,6 +64,7 @@ static TUYA_DVP_FRAME_MANAGE_T *__tdd_dvp_frame_manage_malloc(TUYA_FRAME_FMT_E f
     }
 
     if(sizeof(TUYA_DVP_FRAME_MANAGE_T) > sizeof(tdd_frame->rsv)) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
         dvp_frame = NULL;
         goto __EXIT;
     }
@@ -96,6 +97,11 @@ static OPERATE_RET __tdd_dvp_frame_post_handler(TUYA_DVP_FRAME_MANAGE_T *dvp_fra
     }
 
     tdd_frame = (TDD_CAMERA_FRAME_T *)dvp_frame->arg;
+    /* An empty incomplete frame returns an abandoned capture buffer on stop. */
+    if (!dvp_frame->is_frame_complete && dvp_frame->data_len == 0U) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
+        return OPRT_OK;
+    }
 
     tdd_frame->frame.id              = dvp_frame->frame_id;
     tdd_frame->frame.is_i_frame      = dvp_frame->is_i_frame;
@@ -105,7 +111,11 @@ static OPERATE_RET __tdd_dvp_frame_post_handler(TUYA_DVP_FRAME_MANAGE_T *dvp_fra
     tdd_frame->frame.data_len        = dvp_frame->data_len;
     tdd_frame->frame.total_frame_len = dvp_frame->total_frame_len;
 
-    return tdl_camera_post_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, (TDD_CAMERA_FRAME_T *)dvp_frame->arg);
+    OPERATE_RET rt = tdl_camera_post_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
+    if (rt != OPRT_OK) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
+    }
+    return rt;
 }
 
 /**
@@ -229,6 +239,10 @@ static OPERATE_RET __tdd_camera_dvp_open(TDD_CAMERA_DEV_HANDLE_T device, TDD_CAM
 
 __OPEN_FAIL:
     (void)tkl_dvp_deinit();
+    if (p_usr_cfg->rst.pin < TUYA_GPIO_NUM_MAX &&
+        p_usr_cfg->rst.active_level != TUYA_GPIO_LEVEL_NONE) {
+        tkl_gpio_write(p_usr_cfg->rst.pin, p_usr_cfg->rst.active_level);
+    }
     return rt;
 }
 

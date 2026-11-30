@@ -18,10 +18,15 @@
 #include "tdd_camera_dvp_i2c.h"
 #include "tdd_camera_ov5640.h"
 #include "tdd_camera_ov5640_init_seq.h"
+#include <string.h>
 
 #define OV5640_ADDR7                    0x3CU
 #define OV5640_ID                       0x5640U
-#define OV5640_TEST_PATTERN             0U
+
+typedef struct {
+    bool test_pattern;
+    uint8_t pclk_divider;
+} OV5640_OPTIONS_T;
 
 static TUYA_GPIO_LEVEL_E __inactive_level(TUYA_GPIO_LEVEL_E active)
 {
@@ -180,8 +185,15 @@ static OPERATE_RET __ov5640_set_ppi(DVP_I2C_CFG_T *i2c, TUYA_CAMERA_PPI_E ppi,
                                     uint16_t fps, void *arg)
 {
     OPERATE_RET rt;
+    uint8_t pattern_readback = 0U;
+    uint8_t fifo_ctrl = 0U;
+    uint8_t pclk_div = 0U;
+    uint8_t polarity = 0U;
+    uint8_t vsync_mode = 0U;
+    const OV5640_OPTIONS_T *options = arg;
+    bool test_pattern = options != NULL && options->test_pattern;
+    uint8_t manual_divider = options != NULL ? options->pclk_divider : 0U;
 
-    (void)arg;
     (void)fps;
 
     if (i2c == NULL) {
@@ -193,6 +205,11 @@ static OPERATE_RET __ov5640_set_ppi(DVP_I2C_CFG_T *i2c, TUYA_CAMERA_PPI_E ppi,
 
     rt = __ov5640_write_table(i2c, ov5640_320x240_yuv422_24m_tbl,
                               CNTSOF(ov5640_320x240_yuv422_24m_tbl));
+    if (rt == OPRT_OK && manual_divider != 0U) {
+        rt = __ov5640_read(i2c, 0x460CU, &fifo_ctrl);
+        if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x3824U, manual_divider);
+        if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x460CU, fifo_ctrl | 0x02U);
+    }
     if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x471DU, 0x00U);
     if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x380EU, 0x03U);
     if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x380FU, 0x84U);
@@ -202,28 +219,62 @@ static OPERATE_RET __ov5640_set_ppi(DVP_I2C_CFG_T *i2c, TUYA_CAMERA_PPI_E ppi,
     if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x3A15U, 0x84U);
     if (rt == OPRT_OK) {
         rt = __ov5640_write(i2c, 0x503DU,
-                            OV5640_TEST_PATTERN ? 0x80U : 0x00U);
+                            test_pattern ? 0x80U : 0x00U);
+    }
+    if (rt == OPRT_OK) rt = __ov5640_read(i2c, 0x503DU, &pattern_readback);
+    if (rt == OPRT_OK && pattern_readback != (test_pattern ? 0x80U : 0x00U)) {
+        PR_ERR("ov5640 test pattern readback mismatch: 0x%02X", pattern_readback);
+        return OPRT_COM_ERROR;
     }
     if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x4741U, 0x00U);
     if (rt == OPRT_OK) rt = __ov5640_write(i2c, 0x3008U, 0x02U);
+    if (rt == OPRT_OK) rt = __ov5640_read(i2c, 0x460CU, &fifo_ctrl);
+    if (rt == OPRT_OK) rt = __ov5640_read(i2c, 0x3824U, &pclk_div);
+    if (rt == OPRT_OK) rt = __ov5640_read(i2c, 0x4740U, &polarity);
+    if (rt == OPRT_OK) rt = __ov5640_read(i2c, 0x471DU, &vsync_mode);
     if (rt != OPRT_OK) {
         return rt;
     }
+    if (manual_divider != 0U &&
+        ((fifo_ctrl & 0x02U) == 0U || (pclk_div & 0x1FU) != manual_divider)) {
+        PR_ERR("ov5640 manual PCLK readback mismatch: ctrl=0x%02X div=0x%02X", fifo_ctrl, pclk_div);
+        return OPRT_COM_ERROR;
+    }
+    PR_NOTICE("ov5640 DVP i2c=%d 460c=%02X 3824=%02X 4740=%02X 471d=%02X 503d=%02X",
+              i2c->port, fifo_ctrl, pclk_div, polarity, vsync_mode, pattern_readback);
 
     tal_system_sleep(20U);
     PR_NOTICE("ov5640 mode ready: 320x240 YUV422, test_pattern=%u",
-              OV5640_TEST_PATTERN);
+              (unsigned)test_pattern);
     return OPRT_OK;
 }
 
 OPERATE_RET tdd_camera_dvp_ov5640_register(char *name, TDD_DVP_SR_USR_CFG_T *cfg)
 {
+    static const OV5640_OPTIONS_T options[] = {
+        {false, 0U},
+        {true, 0U},
+        {false, CAMERA_OV5640_PCLK_DIVIDER},
+        {true, CAMERA_OV5640_PCLK_DIVIDER},
+    };
+    uint32_t option_index = 0U;
     TDD_DVP_SR_INTFS_T intfs = {
         .arg = NULL,
         .rst = __ov5640_reset,
         .init = __ov5640_init,
         .set_ppi = __ov5640_set_ppi,
     };
+#if defined(ENABLE_CAMERA_OV5640_TEST_PATTERN) && (ENABLE_CAMERA_OV5640_TEST_PATTERN == 1)
+    if (name != NULL && strcmp(name, CAMERA_OV5640_TEST_PATTERN_NAME) == 0) {
+        option_index |= 1U;
+    }
+#endif
+#if CAMERA_OV5640_PCLK_DIVIDER != 0
+    if (name != NULL && strcmp(name, CAMERA_OV5640_PCLK_NAME) == 0) {
+        option_index |= 2U;
+    }
+#endif
+    intfs.arg = (void *)&options[option_index];
     TDD_DVP_SR_CFG_T sensor_cfg = {
         .max_fps = 30,
         .max_width = 320,
