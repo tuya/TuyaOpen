@@ -203,8 +203,9 @@ static OPERATE_RET __board_register_tp(void)
             .x_max = BOARD_TP_WIDTH,
             .y_max = BOARD_TP_HEIGHT,
             .flags = {
-                .swap_xy = 1,
-                .mirror_x = 1,
+                /* Report native coordinates; LVGL handles display rotation. */
+                .swap_xy = 0,
+                .mirror_x = 0,
                 .mirror_y = 0,
             },
         },
