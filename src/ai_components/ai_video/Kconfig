@@ -4,6 +4,23 @@ menuconfig ENABLE_COMP_AI_VIDEO
     default n
 
 if(ENABLE_COMP_AI_VIDEO)
+    config COMP_AI_VIDEO_DEVICE_NAME
+        string "Camera device used by AI video"
+        default CAMERA_NAME
+
+    config ENABLE_COMP_AI_VIDEO_PHOTO
+        bool "Enable AI video snapshots"
+        default y
+        select ENABLE_CAMERA_PHOTO
+        help
+          Disable for local preview without JPEG encoding, shutter or vision capture.
+
+    config COMP_AI_VIDEO_PHOTO_QUALITY
+        int "Snapshot JPEG quality"
+        depends on ENABLE_COMP_AI_VIDEO_PHOTO
+        range 1 100
+        default 75
+
     config COMP_AI_VIDEO_WIDTH
         int "ai video input width"
         default 480

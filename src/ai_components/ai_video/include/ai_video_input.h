@@ -26,7 +26,7 @@ extern "C" {
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
-typedef void (*AI_VIDEO_FLUSH_CB)(TDL_CAMERA_FRAME_T *frame);
+typedef void (*AI_VIDEO_FLUSH_CB)(TDL_CAMERA_FRAME_HANDLE_T frame);
 
 /***********************************************************
 ********************function declaration********************
@@ -37,6 +37,11 @@ typedef void (*AI_VIDEO_FLUSH_CB)(TDL_CAMERA_FRAME_T *frame);
 @return OPERATE_RET Operation result
 */
 OPERATE_RET ai_video_init(void);
+OPERATE_RET ai_video_deinit(void);
+/* Synchronous snapshot; application worker only. Owned result. */
+OPERATE_RET ai_video_take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo);
+/* SRAM adapter for existing pointer-based album/upload APIs. */
+OPERATE_RET ai_video_photo_export_sram(TDL_CAMERA_FRAME_HANDLE_T photo, uint8_t **data, uint32_t *len);
 
 /**
 @brief Get JPEG frame from camera
