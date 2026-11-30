@@ -16,6 +16,166 @@ if (ENABLE_AUDIO_CODECS)
         bool "audio support AEC"
         default n
 
+    config AUDIO_MIC_INPUT_DUAL_DMIC
+        bool "use dual digital microphone (2 DMIC + 1 reference)"
+        default n
+        depends on ENABLE_AUDIO_AEC
+        ---help---
+            Capture from the platform dual-DMIC path
+            (TKL_AUDIO_TYPE_DUAL): two digital microphones plus one hardware
+            loopback reference. When disabled, the board analog microphone
+            path (TKL_AUDIO_TYPE_BOARD) is used instead.
+            Requires the platform to build the dual DMIC stream
+            (CONFIG_AUDIO_DMIC and CONFIG_ADK_ONBOARD_DUAL_DMIC_MIC_STREAM).
+
+    if AUDIO_MIC_INPUT_DUAL_DMIC
+        config AUDIO_SUBSYS_T5_PARAMETERS_READY
+            bool "audio subsystem hardware parameters calibrated"
+            default n
+            ---help---
+                Business-layer acknowledgement that the microphone geometry and
+                the reference delay below were measured on this board. While
+                unset the audio subsystem refuses to initialize instead of
+                running the front end with inherited defaults.
+
+        config AUDIO_SUBSYS_T5_REFERENCE_HARDWARE
+            bool "AEC reference from hardware loopback (ADC right channel)"
+            default y
+            ---help---
+                Selects the reference source of the dual-microphone front end.
+                Hardware reference keeps ref_mode=1, chl_num=2 and
+                AEC_MODE_HARDWARE: the speaker signal returns through the ADC
+                right channel. Unset it to build the software-reference path
+                (playback tap) instead.
+
+        config AUDIO_SUBSYS_T5_MIC_SPACING_MM
+            int "microphone array spacing (mm)"
+            range 1 200
+            default 30
+            ---help---
+                Distance between the two microphones, used by the DAS
+                beamformer to compute the steering delays.
+
+        config AUDIO_SUBSYS_T5_BF_AZIMUTH_DEG
+            int "beamformer look direction (degrees, 90 = endfire)"
+            range 0 180
+            default 90
+            ---help---
+                Beamformer main-lobe direction: 90 points at the user
+                (endfire), 0 is broadside.
+
+        config AUDIO_SUBSYS_T5_REF_DELAY_SAMPLES
+            int "reference path delay (samples, may be negative)"
+            range -1000 1000
+            default 316
+            ---help---
+                Delay of the reference signal relative to the microphone path,
+                in samples at 16 kHz (1 sample = 62.5 us). Must be calibrated
+                from capture dumps; AEC convergence depends on it.
+
+                Measured on T5AI_DUAL_DMIC_TEST (2026-11-27, 4ch PSRAM capture,
+                20 s, 2 s windows): the echo reaches mic0 334.5 samples and the
+                beamformer output 341.2 samples after the hardware reference,
+                both stable within +/-2 samples. A 1-sample sweep of the
+                offline pipeline peaks sharply at 316 (residual echo -19.6 dB,
+                versus -13.5 dB at 310 and -9.5 dB at 320), so keep the
+                calibrated value instead of rounding it. The module already
+                adds the beamformer latency internally; do not add it here.
+                This value is board specific: boards without their own
+                calibration must set AUDIO_SUBSYS_T5_PARAMETERS_READY=n.
+
+        config AUDIO_SUBSYS_T5_AEC_FILTERLEN
+            int "FDAF adaptive filter length (samples)"
+            range 128 2048
+            default 256
+            ---help---
+                Echo tail the adaptive filter can model, in samples at 16 kHz.
+                256 = 16 ms. 512 costs about twice the AEC CPU per frame but
+                buys ~3.5 dB more echo suppression once ref_delay is correct.
+                Keep 256 when the realtime budget is tight.
+
+        config AUDIO_SUBSYS_T5_AEC_RESIDUAL_SUPPRESSION
+            int "residual echo suppression level (0.01 units, leak = value/100)"
+            range 0 1000
+            default 50
+            ---help---
+                Residual echo leaked from the AEC into the noise suppressor, in
+                1/100 units (50 = 0.50). Lower values suppress more echo but
+                eat more near-end speech during double talk.
+                Calibrated offline on 2026-11-27 capture sets against the MDF
+                core: 50 keeps 25 min mixed content at -11.1 dB echo return and
+                -5.5 dB on the far-end path during double talk, with no
+                divergence, while the previous 200 (FDAF) blew up in the same
+                material.
+
+        config AUDIO_SUBSYS_T5_BF_ENABLE
+            bool "beamformer over the two microphone channels"
+            default y
+            ---help---
+                Combine both microphones with the DAS beamformer before the
+                echo canceller. Turn this off to feed mic0 straight into the
+                AEC when debugging one channel; the second mic is then
+                ignored.
+
+        config AUDIO_SUBSYS_T5_AEC_MU_X100
+            int "AEC step size (0.01 units)"
+            range 1 100
+            default 10
+            ---help---
+                Adaptive filter step size in 1/100 units (10 = 0.10). The MDF
+                core clamps the effective value to 0.01..0.40, so 40 is the
+                practical maximum. Larger converges faster but is less stable
+                in double talk.
+
+        config AUDIO_SUBSYS_T5_NS_LEVEL_DB
+            int "noise suppression floor (dB)"
+            range -100 0
+            default -3
+            ---help---
+                Lower bound of the post-AEC noise suppressor. -3 dB is the
+                speex default and the value validated on 2026-11-27; more
+                negative values suppress harder but eat low-level speech.
+
+        config AUDIO_SUBSYS_T5_KWS_THRESHOLD_X100
+            int "wake word score threshold (0.01 units)"
+            range 1 99
+            default 70
+            ---help---
+                CTC score the wake word must reach, in 1/100 units (70 = 0.70).
+                Lower is more sensitive but raises false accepts. Changing it
+                at run time rebuilds the KWS instance (tkl_kws_set_threshold).
+
+        config AUDIO_SUBSYS_T5_HPF_ENABLE
+            bool "high-pass filter on each mic channel (DC blocker)"
+            default y
+            ---help---
+                First-order 60 Hz high-pass on each microphone channel before
+                the beamformer, reference channel untouched. Digital MEMS mics
+                carry a large DC offset and the SDK's built-in DC removal is
+                bypassed once Tuya's front end is installed, so this restores
+                it.
+
+        config AUDIO_SUBSYS_T5_HPF_CUTOFF_HZ
+            int "high-pass cutoff frequency (Hz)"
+            depends on AUDIO_SUBSYS_T5_HPF_ENABLE
+            range 1 500
+            default 60
+
+        config AUDIO_SUBSYS_T5_AGC_ENABLE
+            bool "WebRTC AGC2 fixed-gain + limiter after noise suppression"
+            default n
+            ---help---
+                Inserts the WebRTC AGC2 lite fixed-gain limiter at the end of
+                the software front end. gain_db = 0 only limits peaks; raise
+                AUDIO_SUBSYS_T5_AGC_GAIN_DB to add digital makeup gain.
+
+        config AUDIO_SUBSYS_T5_AGC_GAIN_DB
+            int "AGC fixed digital gain (dB)"
+            depends on AUDIO_SUBSYS_T5_AGC_ENABLE
+            range 0 49
+            default 0
+    endif
+
     config ENABLE_AUDIO_AFE
         bool "audio support AFE (ESP32: noise suppression + VAD + wake word)"
         default y
