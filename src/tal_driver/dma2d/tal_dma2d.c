@@ -29,6 +29,17 @@
 
 #define POLLING_INTERVAL_MS               300
 #define HARDWARE_DMA2D_WAIT_TIMEOUT_MS    5000
+
+/* TKL entry points that not every platform implements get a weak fallback so
+ * that the TAL layer links everywhere; a platform's strong definition wins. */
+#if defined(__GNUC__) || defined(__clang__)
+#define TAL_DMA2D_TKL_WEAK __attribute__((weak))
+#elif defined(__CC_ARM) || defined(__ARMCC_VERSION) || defined(__ICCARM__)
+#define TAL_DMA2D_TKL_WEAK __weak
+#else
+#define TAL_DMA2D_TKL_WEAK
+#endif
+
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
@@ -57,6 +68,28 @@ static TAL_DMA2D_T sg_dma2d = {0};
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
+/**
+ * @brief Weak fallback for platforms without tkl_dma2d_convert_yuv422()
+ * @note A platform that supports the interface provides a strong definition,
+ *       which replaces this one at link time.
+ */
+/* Declared here as well so this file compiles on platforms whose tkl_dma2d.h
+ * predates the interface; the two declarations are identical. */
+OPERATE_RET tkl_dma2d_convert_yuv422(TKL_DMA2D_FRAME_INFO_T *src,
+                                     TKL_DMA2D_FRAME_INFO_T *dst,
+                                     TUYA_YUV422_ORDER_E yuv_order);
+
+TAL_DMA2D_TKL_WEAK
+OPERATE_RET tkl_dma2d_convert_yuv422(TKL_DMA2D_FRAME_INFO_T *src,
+                                     TKL_DMA2D_FRAME_INFO_T *dst,
+                                     TUYA_YUV422_ORDER_E yuv_order)
+{
+    (void)src;
+    (void)dst;
+    (void)yuv_order;
+    return OPRT_NOT_SUPPORTED;
+}
+
 /**
  * @brief Initialize DMA2D control object
  * @param dma2d Pointer to DMA2D control structure
@@ -292,6 +325,64 @@ OPERATE_RET tal_dma2d_convert(TAL_DMA2D_HANDLE_T handle, TKL_DMA2D_FRAME_INFO_T 
     rt = tkl_dma2d_convert(src, dst);
     if (OPRT_OK != rt) {
         PR_ERR("tkl_dma2d_convert failed, rt: %d", rt);
+        sg_dma2d.hardware_dma2d.is_busy = false;
+        dam2d_obj->is_busy = false;
+        goto __ERR;
+    }
+
+    tal_mutex_unlock(sg_dma2d.mutex);
+
+    return rt;
+
+__ERR:
+    sg_dma2d.curr_sub_obj = NULL;
+
+    tal_mutex_unlock(sg_dma2d.mutex);
+
+    return rt;
+}
+
+/**
+ * @brief Convert frame format using DMA2D hardware with an explicit YUV422 order
+ * @brief Waits for hardware to be available, then starts format conversion
+ * @param handle DMA2D handle
+ * @param src Pointer to source frame information structure
+ * @param dst Pointer to destination frame information structure
+ * @param yuv_order Byte order of the packed YUV422 source buffer
+ * @return OPRT_OK on success, OPRT_INVALID_PARM if parameters are invalid,
+ *         OPRT_NOT_SUPPORTED if the platform cannot honor the given order,
+ *         OPRT_COM_ERROR if hardware is busy or conversion fails
+ */
+OPERATE_RET tal_dma2d_convert_yuv422(TAL_DMA2D_HANDLE_T handle,
+                                     TKL_DMA2D_FRAME_INFO_T *src,
+                                     TKL_DMA2D_FRAME_INFO_T *dst,
+                                     TUYA_YUV422_ORDER_E yuv_order)
+{
+    OPERATE_RET rt = OPRT_OK;
+    TAL_DMA2D_CTRL_T *dam2d_obj = NULL;
+    bool is_source_release = false;
+
+    TUYA_CHECK_NULL_RETURN(handle, OPRT_INVALID_PARM);
+    dam2d_obj = (TAL_DMA2D_CTRL_T *)handle;
+
+    tal_mutex_lock(sg_dma2d.mutex);
+
+    is_source_release = __dma2d_wait_source_release(&sg_dma2d.hardware_dma2d, HARDWARE_DMA2D_WAIT_TIMEOUT_MS);
+    if(is_source_release == false) {
+        PR_ERR("dma2d hardware busy timeout");
+        rt = OPRT_COM_ERROR;
+        goto __ERR;
+    }
+
+    sg_dma2d.curr_sub_obj = dam2d_obj;
+
+    sg_dma2d.hardware_dma2d.is_busy = true;
+
+    dam2d_obj->is_busy = true;
+
+    rt = tkl_dma2d_convert_yuv422(src, dst, yuv_order);
+    if (OPRT_OK != rt) {
+        PR_ERR("tkl_dma2d_convert_yuv422 failed, rt: %d", rt);
         sg_dma2d.hardware_dma2d.is_busy = false;
         dam2d_obj->is_busy = false;
         goto __ERR;

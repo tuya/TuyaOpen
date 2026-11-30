@@ -15,6 +15,7 @@
 #define __TAL_DMA2D_H__
 
 #include "tuya_cloud_types.h"
+#include "tuya_media_types.h"
 
 #include "tkl_dma2d.h"
 
@@ -59,6 +60,21 @@ OPERATE_RET tal_dma2d_deinit(TAL_DMA2D_HANDLE_T handle);
  *         OPRT_COM_ERROR if hardware is busy or conversion fails
  */
 OPERATE_RET tal_dma2d_convert(TAL_DMA2D_HANDLE_T handle, TKL_DMA2D_FRAME_INFO_T *src, TKL_DMA2D_FRAME_INFO_T *dst);
+
+/**
+ * @brief Convert frame format using DMA2D hardware with an explicit YUV422 order
+ * @param handle DMA2D handle
+ * @param src Pointer to source frame information structure
+ * @param dst Pointer to destination frame information structure
+ * @param yuv_order Byte order of the packed YUV422 source buffer
+ * @return OPRT_OK on success, OPRT_INVALID_PARM if parameters are invalid,
+ *         OPRT_NOT_SUPPORTED if the platform cannot honor the given order,
+ *         OPRT_COM_ERROR if hardware is busy or conversion fails
+ */
+OPERATE_RET tal_dma2d_convert_yuv422(TAL_DMA2D_HANDLE_T handle,
+                                     TKL_DMA2D_FRAME_INFO_T *src,
+                                     TKL_DMA2D_FRAME_INFO_T *dst,
+                                     TUYA_YUV422_ORDER_E yuv_order);
 
 /**
  * @brief Copy memory using DMA2D hardware

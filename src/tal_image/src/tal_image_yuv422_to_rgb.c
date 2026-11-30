@@ -65,9 +65,6 @@ static OPERATE_RET __dma2d_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *c
     in_frame.width  = conv_cfg->in_width;
     in_frame.height = conv_cfg->in_height;
     in_frame.pbuf   = conv_cfg->in_buf;
-#if defined(TKL_DMA2D_HAS_YUV422_ORDER)
-    in_frame.yuv_order = conv_cfg->in_order;
-#endif
 
     out_frame.type  = TUYA_FRAME_FMT_RGB565;
     out_frame.width  = conv_cfg->out_width;
@@ -76,8 +73,12 @@ static OPERATE_RET __dma2d_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *c
 
     in_frame.width_cp  =  (conv_cfg->in_width <= conv_cfg->out_width) ? conv_cfg->in_width : conv_cfg->out_width;
     in_frame.height_cp =  (conv_cfg->in_height <= conv_cfg->out_height) ? conv_cfg->in_height : conv_cfg->out_height;
-    
+
+#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
+    TUYA_CALL_ERR_RETURN(tal_dma2d_convert_yuv422(sg_disp_dma2d_hdl, &in_frame, &out_frame, conv_cfg->in_order));
+#else
     TUYA_CALL_ERR_RETURN(tal_dma2d_convert(sg_disp_dma2d_hdl, &in_frame, &out_frame));
+#endif
 
     TUYA_CALL_ERR_RETURN(tal_dma2d_wait_finish(sg_disp_dma2d_hdl, TAL_IMAGE_DMA2D_TIMEOUT_MS));
 
@@ -111,9 +112,6 @@ static OPERATE_RET __dma2d_convert_yuv422_to_rgb888(TAL_IMAGE_YUV422_TO_RGB_T *c
     in_frame.width  = conv_cfg->in_width;
     in_frame.height = conv_cfg->in_height;
     in_frame.pbuf   = conv_cfg->in_buf;
-#if defined(TKL_DMA2D_HAS_YUV422_ORDER)
-    in_frame.yuv_order = conv_cfg->in_order;
-#endif
 
     out_frame.type  = TUYA_FRAME_FMT_RGB888;
     out_frame.width  = conv_cfg->out_width;
@@ -122,8 +120,12 @@ static OPERATE_RET __dma2d_convert_yuv422_to_rgb888(TAL_IMAGE_YUV422_TO_RGB_T *c
 
     in_frame.width_cp  =  (conv_cfg->in_width <= conv_cfg->out_width) ? conv_cfg->in_width : conv_cfg->out_width;
     in_frame.height_cp =  (conv_cfg->in_height <= conv_cfg->out_height) ? conv_cfg->in_height : conv_cfg->out_height;
-    
+
+#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
+    TUYA_CALL_ERR_RETURN(tal_dma2d_convert_yuv422(sg_disp_dma2d_hdl, &in_frame, &out_frame, conv_cfg->in_order));
+#else
     TUYA_CALL_ERR_RETURN(tal_dma2d_convert(sg_disp_dma2d_hdl, &in_frame, &out_frame));
+#endif
 
     TUYA_CALL_ERR_RETURN(tal_dma2d_wait_finish(sg_disp_dma2d_hdl, TAL_IMAGE_DMA2D_TIMEOUT_MS));
 
@@ -311,9 +313,10 @@ OPERATE_RET tal_image_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *conv_c
     }
 
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
-#if defined(TKL_DMA2D_HAS_YUV422_ORDER)
+#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
     return __dma2d_convert_yuv422_to_rgb565(conv_cfg);
 #else
+    /* Platforms without explicit order support only accelerate YUYV. */
     if (conv_cfg->in_order == TUYA_YUV422_YUYV) {
         return __dma2d_convert_yuv422_to_rgb565(conv_cfg);
     }
@@ -338,9 +341,10 @@ OPERATE_RET tal_image_convert_yuv422_to_rgb888(TAL_IMAGE_YUV422_TO_RGB_T *conv_c
     }
 
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
-#if defined(TKL_DMA2D_HAS_YUV422_ORDER)
+#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
     return __dma2d_convert_yuv422_to_rgb888(conv_cfg);
 #else
+    /* Platforms without explicit order support only accelerate YUYV. */
     if (conv_cfg->in_order == TUYA_YUV422_YUYV) {
         return __dma2d_convert_yuv422_to_rgb888(conv_cfg);
     }
