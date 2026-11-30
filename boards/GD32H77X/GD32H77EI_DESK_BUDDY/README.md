@@ -16,7 +16,10 @@
   `VTOR` 也指向 `0x08000000`；H779 仍保留原来的 `0x08010000` 应用向量布局。
 - `GD32H77EIW` 使用板级 CNVM+ECNVM 覆盖布局，`switch_demo` 已构建通过，
   构建报告中的 `vector_address` 为 `0x08000000`。
-- 尚未完成新板实板外设、音频链路和 PSRAM 时序验收。
+- PSRAM mapped 读写和 AT payload 池已实板验证；BLE 配网、Wi-Fi、MQTT/AI TLS、
+  语音上下行已通过。
+- VW553 必须使用匹配的 CS_ONLY v2 固件。构建时不能只传 transport，应使用
+  `firmware/vw553/README.md` 中的完整参数，并保持日志 UART 为 UART2。
 
 ## 目录
 
@@ -61,4 +64,4 @@ tos.py config choice -c GD32H77EI_DESK_BUDDY.config
 tos.py build
 ```
 
-注意：当前通过的是静态构建验证，实板仍需按 `PIN_BRINGUP.md` 的顺序验收。
+注意：GPIO 和外部器件接线仍以 `PIN_BRINGUP.md` 为准；PSRAM/AT 链路已通过实板验证。

@@ -93,6 +93,11 @@ static void __ai_mode_enter_listen(void)
 
 static void __ai_mode_enter_upload(void)
 {
+    /* LISTEN arms the 30 s idle timer. UPLOAD can legitimately wait for the
+     * cloud ASR while a slow uplink drains; leaving the timer armed races the
+     * later UPLOAD->IDLE transition with the timer callback. */
+    tal_sw_timer_stop(sg_enter_idle_timer);
+
     sg_is_wakeup = false;
     ai_audio_input_wakeup_set(false);
 
@@ -122,7 +127,6 @@ static void __ai_mode_enter_speak(void)
 #endif
 
     tal_sw_timer_stop(sg_enter_idle_timer);
-
 }
 
 static void __ai_mode_enter_idle_time_cb(TIMER_ID timer_id, void *arg)
