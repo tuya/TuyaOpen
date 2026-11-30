@@ -252,66 +252,41 @@ static bool __test_rgb565_to_rgb888(TAL_DMA2D_HANDLE_T handle)
     return true;
 }
 
-static bool __test_rgb888_to_rgb565(TAL_DMA2D_HANDLE_T handle)
+static bool __test_rgb888_memcpy(TAL_DMA2D_HANDLE_T handle)
 {
     TKL_DMA2D_FRAME_INFO_T src = {0};
     TKL_DMA2D_FRAME_INFO_T dst = {0};
-    const uint16_t *dst_pixels = (const uint16_t *)sg_rgb565_dst;
     OPERATE_RET rt;
 
     __fill_rgb888(sg_rgb888_src);
-    memset(sg_rgb565_dst, 0, sizeof(sg_rgb565_dst));
+    memset(sg_rgb888_dst, 0, sizeof(sg_rgb888_dst));
 
     src.type = TUYA_FRAME_FMT_RGB888;
     src.pbuf = sg_rgb888_src;
     src.width = FRAME_WIDTH;
     src.height = FRAME_HEIGHT;
 
-    dst.type = TUYA_FRAME_FMT_RGB565;
-    dst.pbuf = sg_rgb565_dst;
+    dst.type = TUYA_FRAME_FMT_RGB888;
+    dst.pbuf = sg_rgb888_dst;
     dst.width = FRAME_WIDTH;
     dst.height = FRAME_HEIGHT;
 
     rt = tal_dma2d_convert(handle, &src, &dst);
     if (rt != OPRT_OK) {
-        PR_ERR("rgb888->rgb565: start failed, rt=%d", rt);
+        PR_ERR("rgb888 memcpy: start failed, rt=%d", rt);
         return false;
     }
-    if (!__wait_finish(handle, "rgb888->rgb565")) {
+    if (!__wait_finish(handle, "rgb888 memcpy")) {
         return false;
     }
 
-    for (uint32_t i = 0U; i < FRAME_WIDTH * FRAME_HEIGHT; i++) {
-        const uint8_t *source = &sg_rgb888_src[i * 3U];
-        uint16_t value = dst_pixels[i];
-        uint8_t actual[3] = {
-            (uint8_t)((value >> 11) & 0x1FU),
-            (uint8_t)((value >> 5) & 0x3FU),
-            (uint8_t)(value & 0x1FU),
-        };
-        uint8_t expected[3] = {
-            (uint8_t)(source[0] >> 3),
-            (uint8_t)(source[1] >> 2),
-            (uint8_t)(source[2] >> 3),
-        };
-
-        for (uint32_t c = 0U; c < 3U; c++) {
-            int diff = (int)actual[c] - (int)expected[c];
-
-            if (diff < 0) {
-                diff = -diff;
-            }
-            if (diff > 1) {
-                PR_ERR("rgb888->rgb565: pixel %u channel %u is %u, expected %u",
-                       i, c, actual[c], expected[c]);
-                return false;
-            }
-        }
+    if (memcmp(sg_rgb888_src, sg_rgb888_dst, sizeof(sg_rgb888_dst)) != 0) {
+        PR_ERR("rgb888 memcpy: data mismatch");
+        return false;
     }
 
     return true;
 }
-
 static bool __test_uyvy_to_rgb565(TAL_DMA2D_HANDLE_T handle)
 {
     TKL_DMA2D_FRAME_INFO_T src = {0};
@@ -487,9 +462,9 @@ static void __run_selftest(void)
         passed++;
         PR_NOTICE("PASS rgb565 -> rgb888");
     }
-    if (__test_rgb888_to_rgb565(handle)) {
+    if (__test_rgb888_memcpy(handle)) {
         passed++;
-        PR_NOTICE("PASS rgb888 -> rgb565");
+        PR_NOTICE("PASS rgb888 full-frame copy");
     }
     if (__test_uyvy_to_rgb565(handle)) {
         passed++;

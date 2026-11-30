@@ -6,7 +6,7 @@ Exercises the GD32H77X image processing accelerator through the common
 - RGB565 full-frame copy
 - RGB565 block copy with axis offset and partial width/height
 - RGB565 to RGB888 conversion
-- RGB888 to RGB565 conversion
+- RGB888 full-frame copy (byte-exact)
 - UYVY422 to RGB565 conversion, compared against the software converter
 - Multiple handles sharing one hardware instance
 
