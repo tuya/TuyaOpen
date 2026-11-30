@@ -1,0 +1,6 @@
+rsource "tal_cli/Kconfig"
+rsource "liblwip/Kconfig"
+rsource "netmgr/Kconfig"
+rsource "tal_bluetooth/Kconfig"
+rsource "tal_wifi_ulp/Kconfig"
+rsource "tuya_pm/Kconfig"
