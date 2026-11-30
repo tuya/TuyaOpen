@@ -29,7 +29,9 @@
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
 #include "netconn_wifi.h"
 #include "tkl_wifi.h"
+#if defined(APP_AT_EARLY_WARMUP) && (APP_AT_EARLY_WARMUP == 1)
 #include "at_device.h"
+#endif
 #endif
 #if defined(ENABLE_WIRED) && (ENABLE_WIRED == 1)
 #include "netconn_wired.h"
@@ -304,7 +306,7 @@ bool user_network_check(void)
     return status == NETMGR_LINK_DOWN ? false : true;
 }
 
-#if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
+#if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1) && defined(APP_AT_EARLY_WARMUP) && (APP_AT_EARLY_WARMUP == 1)
 static THREAD_HANDLE s_at_warmup_thread = NULL;
 
 static void at_warmup_thread(void *arg)

@@ -40,20 +40,19 @@ static bool sg_ai_vision_enabled = false;
 ***********************function define**********************
 ***********************************************************/
 #if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
-static void __display_camera_yuv_fram(TDL_CAMERA_FRAME_T *frame)
+static void __display_camera_yuv_fram(TDL_CAMERA_FRAME_HANDLE_T frame)
 {
-    AI_UI_VIDEO_T video = {0};
-
-    if (NULL == frame) {
+    TDL_CAMERA_FRAME_INFO_T info;
+    if (tdl_camera_frame_get_info(frame, &info) != OPRT_OK) {
         return;
     }
-
-    video.width  = frame->width;
-    video.height = frame->height;
-    video.yuv422 = frame->data;
-    video.len    = frame->data_len;
-
-    ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_FLUSH, (uint8_t*)&video, sizeof(AI_UI_VIDEO_T));
+    AI_UI_VIDEO_T video = {0};
+    video.width         = info.width;
+    video.height        = info.height;
+    video.len           = info.data_len;
+    video.frame         = frame;
+    /* Synchronous UI handling keeps the borrowed frame alive until return. */
+    ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_FLUSH, (uint8_t *)&video, sizeof(video));
 }
 #endif /* ENABLE_COMP_AI_VIDEO */
 
@@ -62,17 +61,32 @@ static void __app_ui_action_handle(AI_UI_ACTION_E action, uint8_t *data, uint32_
 {
     switch (action) {
 #if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
-    case AI_UI_ACT_OPEN_CAMERA:
+    case AI_UI_ACT_OPEN_CAMERA: {
+        OPERATE_RET rt = ai_video_init();
+        if (rt != OPRT_OK) {
+            PR_WARN("camera preview unavailable: %d", rt);
+            break;
+        }
         sg_ai_vision_enabled = false;
         ai_video_set_yuv_frame_flush_cb(__display_camera_yuv_fram);
         ai_video_start();
         ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_OPEN, NULL, 0);
-        break;
+    } break;
 
+#if defined(ENABLE_COMP_AI_VIDEO_PHOTO) && (ENABLE_COMP_AI_VIDEO_PHOTO == 1)
     case AI_UI_ACT_TAKE_PHOTO: {
         uint8_t *jpeg = NULL;
         uint32_t jpeg_len = 0;
-        ai_video_get_jpeg_frame(&jpeg, &jpeg_len);
+        TDL_CAMERA_FRAME_HANDLE_T photo    = NULL;
+        OPERATE_RET               rt       = ai_video_take_photo(&photo);
+        if (rt == OPRT_OK) {
+            rt = ai_video_photo_export_sram(photo, &jpeg, &jpeg_len);
+            tdl_camera_frame_release(photo);
+        }
+        if (rt != OPRT_OK) {
+            PR_WARN("take photo failed: %d", rt);
+            break;
+        }
 
         if (jpeg && jpeg_len) {
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
@@ -97,6 +111,7 @@ static void __app_ui_action_handle(AI_UI_ACTION_E action, uint8_t *data, uint32_
             ai_video_jpeg_image_free(&jpeg);
         }
     } break;
+#endif
 
     case AI_UI_ACT_CLOSE_CAMER:
         ai_video_stop();
