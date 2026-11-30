@@ -13,6 +13,7 @@
 static THREAD_HANDLE g_disp_thread_handle = NULL;
 static MUTEX_HANDLE g_disp_mutex = NULL;
 static SEM_HANDLE lvgl_sem = NULL;
+static SEM_HANDLE lvgl_wake_sem = NULL;
 static uint8_t lvgl_task_state = STATE_INIT;
 static bool lv_vendor_initialized = false;
 
@@ -31,6 +32,13 @@ void lv_vendor_disp_unlock(void)
     tal_mutex_unlock(g_disp_mutex);
 }
 
+void lv_vendor_wake(void)
+{
+    if (lvgl_wake_sem != NULL) {
+        tal_semaphore_post(lvgl_wake_sem);
+    }
+}
+
 void lv_vendor_init(void *device)
 {
     if (lv_vendor_initialized) {
@@ -41,8 +49,6 @@ void lv_vendor_init(void *device)
     lv_init();
 
     lv_port_disp_init((char *)device);
-
-    lv_port_indev_init((char *)device);
 
     lv_tick_set_cb(lv_tick_get_callback);
 
@@ -55,6 +61,13 @@ void lv_vendor_init(void *device)
         PR_ERR("%s semaphore init failed\n", __func__);
         return;
     }
+
+    if (OPRT_OK != tal_semaphore_create_init(&lvgl_wake_sem, 0, 1)) {
+        PR_ERR("%s wake semaphore init failed", __func__);
+        return;
+    }
+
+    lv_port_indev_init((char *)device);
 
     lv_vendor_initialized = true;
 
@@ -71,6 +84,7 @@ static void lv_tast_entry(void *arg)
 
     while(lvgl_task_state == STATE_RUNNING) {
         lv_vendor_disp_lock();
+        lv_port_indev_process_pending();
         sleep_time = lv_task_handler();
         lv_vendor_disp_unlock();
 
@@ -84,7 +98,7 @@ static void lv_tast_entry(void *arg)
             }
         #endif
 
-        tal_system_sleep(sleep_time);
+        tal_semaphore_wait(lvgl_wake_sem, sleep_time);
         // Modified by TUYA Start
         extern void tuya_app_gui_feed_watchdog(void);
         tuya_app_gui_feed_watchdog();
@@ -143,6 +157,7 @@ void lv_vendor_stop(void)
     }
 
     lvgl_task_state = STATE_STOP;
+    lv_vendor_wake();
 
     tal_semaphore_wait(lvgl_sem, SEM_WAIT_FOREVER);
 

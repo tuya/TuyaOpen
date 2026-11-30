@@ -9,6 +9,7 @@
 #include "tal_api.h"
 #include "lv_port_indev.h"
 #include "tuya_list.h"
+#include "lv_vendor.h"
 
 #ifdef ENABLE_LVGL_TP
 #include "tdl_tp_manage.h"
@@ -32,6 +33,11 @@ typedef struct {
     TDL_TP_HANDLE_T         tp_hdl;
     int32_t                 last_x;
     int32_t                 last_y;
+    SEM_HANDLE              irq_sem;
+    bool                    irq_mode;
+    bool                    irq_read;
+    bool                    read_retry;
+    lv_indev_state_t        last_state;
 }LV_INDEV_TP_NODE_T;
 #endif
 /**********************
@@ -139,6 +145,14 @@ lv_indev_t *lv_port_get_lv_indev_by_name(char *device)
  * Touchpad
  * -----------------*/
 #ifdef ENABLE_LVGL_TP
+static void touchpad_irq_notify(void *arg)
+{
+    LV_INDEV_TP_NODE_T *node = arg;
+    /* Both posts are ISR-safe on interrupt-capable platforms. No I2C or LVGL here. */
+    tal_semaphore_post(node->irq_sem);
+    lv_vendor_wake();
+}
+
 static LV_INDEV_TP_NODE_T *__find_touchpad_node_by_hdl(TDL_TP_HANDLE_T tp_hdl)
 {
     LV_INDEV_TP_NODE_T *tp_node = NULL;
@@ -213,8 +227,28 @@ static LV_INDEV_TP_NODE_T *__create_touchpad_node(TDL_TP_HANDLE_T tp_hdl)
 
     /*Register a touchpad input device*/
     tp_node->lv_indev = lv_indev_create();
+    if (tp_node->lv_indev == NULL) {
+        goto __CREATE_ERR;
+    }
     lv_indev_set_type(tp_node->lv_indev, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(tp_node->lv_indev, touchpad_read);
+
+    TUYA_CALL_ERR_GOTO(tal_semaphore_create_init(&tp_node->irq_sem, 0, 1), __CREATE_ERR);
+    rt = tdl_tp_dev_set_irq_notify(tp_hdl, touchpad_irq_notify, tp_node);
+    if (rt == OPRT_OK) {
+        tp_node->irq_mode = true;
+        lv_indev_set_mode(tp_node->lv_indev, LV_INDEV_MODE_EVENT);
+        /* Also fetch a finger that was already down when the IRQ was enabled. */
+        touchpad_irq_notify(tp_node);
+        PR_NOTICE("LVGL touch input: GPIO interrupt mode");
+    } else if (rt == OPRT_NOT_SUPPORTED) {
+        tal_semaphore_release(tp_node->irq_sem);
+        tp_node->irq_sem = NULL;
+        PR_NOTICE("LVGL touch input: polling (driver has no IRQ support)");
+    } else {
+        PR_ERR("touchpad IRQ setup failed: %d", rt);
+        goto __CREATE_ERR;
+    }
 
     return tp_node;
 
@@ -240,6 +274,10 @@ static void __release_touchpad_node(LV_INDEV_TP_NODE_T *node)
         node->tp_hdl = NULL;
     }
 
+    if (node->irq_sem != NULL) {
+        tal_semaphore_release(node->irq_sem);
+    }
+
     if(node) {
         tal_free(node);
         node = NULL;
@@ -259,22 +297,45 @@ static void touchpad_read(lv_indev_t *indev_drv, lv_indev_data_t *data)
         return;
     }
 
-    tdl_tp_dev_read(tp_node->tp_hdl, 1, &point, &point_num);
-    /*Save the pressed coordinates and the state*/
-    if (point_num > 0) {
-        data->state = LV_INDEV_STATE_PRESSED;
-        tp_node->last_x = point.x;
-        tp_node->last_y = point.y;
-        // PR_DEBUG("touchpad_read: x=%d, y=%d", point.x, point.y);
-    } else {
-        data->state = LV_INDEV_STATE_RELEASED;
+    /* LVGL may run this callback for long-press timing. Reuse the cached report
+     * unless hardware has notified us; an idle INT level is not a release. */
+    if (!tp_node->irq_mode || tp_node->irq_read || tal_semaphore_wait(tp_node->irq_sem, 0) == OPRT_OK) {
+        tp_node->irq_read   = false;
+        tp_node->read_retry = tdl_tp_dev_read(tp_node->tp_hdl, 1, &point, &point_num) != OPRT_OK;
+        if (!tp_node->read_retry) {
+            tp_node->last_state = point_num ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+            if (point_num) {
+                tp_node->last_x = point.x;
+                tp_node->last_y = point.y;
+            }
+        }
     }
+    data->state = tp_node->last_state;
+    /*Save the pressed coordinates and the state*/
 
     /*Set the last pressed coordinates*/
     data->point.x = tp_node->last_x;
     data->point.y = tp_node->last_y;
 }
 #endif
+
+/* Called by the LVGL task while holding the display mutex. */
+void lv_port_indev_process_pending(void)
+{
+#ifdef ENABLE_LVGL_TP
+    struct tuya_list_head *pos;
+    tuya_list_for_each(pos, &sg_lv_indev_tp_list)
+    {
+        LV_INDEV_TP_NODE_T *node     = tuya_list_entry(pos, LV_INDEV_TP_NODE_T, node);
+        bool                notified = node->irq_mode && tal_semaphore_wait(node->irq_sem, 0) == OPRT_OK;
+        /* Retry a failed report on the next task cycle, including a lost release. */
+        if (node->irq_mode && (notified || node->read_retry)) {
+            node->irq_read = true;
+            lv_indev_read(node->lv_indev);
+        }
+    }
+#endif
+}
 
 /*------------------
  * Encoder

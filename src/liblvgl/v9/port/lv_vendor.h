@@ -24,6 +24,8 @@ void lv_vendor_suspend(void);
 void lv_vendor_resume(void);
 void lv_vendor_disp_lock(void);
 void lv_vendor_disp_unlock(void);
+/* Wake the render/input task; may be called from a GPIO ISR. */
+void lv_vendor_wake(void);
 void lv_vendor_add_disp_dev(void *device);
 
 #ifdef __cplusplus

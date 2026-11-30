@@ -31,6 +31,8 @@ typedef struct {
     TUYA_GPIO_NUM_E  rst_pin;
     TUYA_GPIO_NUM_E  intr_pin;
     TDD_TP_I2C_CFG_T i2c_cfg;
+    TDL_TP_IRQ_NOTIFY_CB irq_notify;
+    void                *irq_arg;
 } TDD_TP_INFO_T;
 
 /***********************************************************
@@ -63,6 +65,50 @@ static void __cst816x_reset(TUYA_GPIO_NUM_E rst_pin)
     tal_system_sleep(5);
     tkl_gpio_write(rst_pin, TUYA_GPIO_LEVEL_HIGH);
     tal_system_sleep(50);
+}
+
+static void __cst816x_irq(void *arg)
+{
+    TDD_TP_INFO_T *info = arg;
+    if (info->irq_notify != NULL) {
+        info->irq_notify(info->irq_arg);
+    }
+}
+
+static OPERATE_RET __cst816x_set_irq_notify(TDD_TP_DEV_HANDLE_T device, TDL_TP_IRQ_NOTIFY_CB cb, void *arg)
+{
+    TDD_TP_INFO_T *info = device;
+    if (info == NULL) {
+        return OPRT_INVALID_PARM;
+    }
+    if (info->intr_pin >= TUYA_GPIO_NUM_MAX) {
+        return OPRT_NOT_SUPPORTED;
+    }
+    if (info->irq_notify != NULL) {
+        OPERATE_RET rt = tkl_gpio_irq_disable(info->intr_pin);
+        if (rt != OPRT_OK) {
+            return rt;
+        }
+    }
+    info->irq_notify = NULL;
+    info->irq_arg    = NULL;
+    if (cb == NULL) {
+        return OPRT_OK;
+    }
+
+    TUYA_GPIO_IRQ_T irq = {.mode = TUYA_GPIO_IRQ_FALL, .cb = __cst816x_irq, .arg = info};
+    OPERATE_RET     rt  = tkl_gpio_irq_init(info->intr_pin, &irq);
+    if (rt != OPRT_OK) {
+        return rt;
+    }
+    info->irq_arg    = arg;
+    info->irq_notify = cb;
+    rt               = tkl_gpio_irq_enable(info->intr_pin);
+    if (rt != OPRT_OK) {
+        info->irq_notify = NULL;
+        info->irq_arg    = NULL;
+    }
+    return rt;
 }
 
 static OPERATE_RET __tdd_i2c_cst816x_open(TDD_TP_DEV_HANDLE_T device)
@@ -100,10 +146,10 @@ static OPERATE_RET __tdd_i2c_cst816x_open(TDD_TP_DEV_HANDLE_T device)
 
         gpio_cfg.mode   = TUYA_GPIO_PULLUP;
         gpio_cfg.direct = TUYA_GPIO_INPUT;
-        TUYA_CALL_ERR_LOG(tkl_gpio_init(info->intr_pin, &gpio_cfg));
+        TUYA_CALL_ERR_RETURN(tkl_gpio_init(info->intr_pin, &gpio_cfg));
 
         tmp = IRQ_EN_MOTION;
-        tdd_tp_i2c_port_write(info->i2c_cfg.port, CST816_ADDR, REG_IRQ_CTL, 1, &tmp, 1);
+        TUYA_CALL_ERR_RETURN(tdd_tp_i2c_port_write(info->i2c_cfg.port, CST816_ADDR, REG_IRQ_CTL, 1, &tmp, 1));
     }
 
     return OPRT_OK;
@@ -121,7 +167,8 @@ static OPERATE_RET __tdd_i2c_cst816x_read(TDD_TP_DEV_HANDLE_T device, uint8_t ma
         return OPRT_INVALID_PARM;
     }
 
-    if(info->intr_pin < TUYA_GPIO_NUM_MAX) { 
+    /* An IRQ pulse may have ended before the task runs. Read its latched report anyway. */
+    if (info->irq_notify == NULL && info->intr_pin < TUYA_GPIO_NUM_MAX) {
         TUYA_GPIO_LEVEL_E intr_lv = TUYA_GPIO_LEVEL_NONE;
 
         tkl_gpio_read(info->intr_pin, &intr_lv);
@@ -168,6 +215,9 @@ static OPERATE_RET __tdd_i2c_cst816x_close(TDD_TP_DEV_HANDLE_T device)
         return OPRT_INVALID_PARM;
     }
 
+    if (info->irq_notify != NULL) {
+        TUYA_CALL_ERR_RETURN(__cst816x_set_irq_notify(device, NULL, NULL));
+    }
     TUYA_CALL_ERR_RETURN(tkl_i2c_deinit(info->i2c_cfg.port));
 
     return OPRT_OK;
@@ -195,6 +245,7 @@ OPERATE_RET tdd_tp_i2c_cst816x_register(char *name, TDD_TP_CST816X_INFO_T *cfg)
     infs.open = __tdd_i2c_cst816x_open;
     infs.read = __tdd_i2c_cst816x_read;
     infs.close = __tdd_i2c_cst816x_close;
+    infs.set_irq_notify = __cst816x_set_irq_notify;
 
     return tdl_tp_device_register(name, tdd_info, &cfg->tp_cfg, &infs);
 }

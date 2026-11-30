@@ -151,6 +151,24 @@ OPERATE_RET tdl_tp_dev_read(TDL_TP_HANDLE_T tp_hdl, uint8_t max_num, TDL_TP_POS_
     return rt;
 }
 
+OPERATE_RET tdl_tp_dev_set_irq_notify(TDL_TP_HANDLE_T tp_hdl, TDL_TP_IRQ_NOTIFY_CB cb, void *arg)
+{
+    TP_DEVICE_T *tp_dev = (TP_DEVICE_T *)tp_hdl;
+    if (tp_dev == NULL) {
+        return OPRT_INVALID_PARM;
+    }
+    if (!tp_dev->is_open) {
+        return OPRT_COM_ERROR;
+    }
+    if (tp_dev->intfs.set_irq_notify == NULL) {
+        return OPRT_NOT_SUPPORTED;
+    }
+    tal_mutex_lock(tp_dev->mutex);
+    OPERATE_RET rt = tp_dev->intfs.set_irq_notify(tp_dev->tdd_hdl, cb, arg);
+    tal_mutex_unlock(tp_dev->mutex);
+    return rt;
+}
+
 OPERATE_RET tdl_tp_dev_close(TDL_TP_HANDLE_T tp_hdl)
 {
     OPERATE_RET rt = OPRT_OK;

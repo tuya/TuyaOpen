@@ -55,6 +55,7 @@ typedef struct {
     OPERATE_RET (*open)(TDD_TP_DEV_HANDLE_T device);
     OPERATE_RET (*read)(TDD_TP_DEV_HANDLE_T device, uint8_t max_num, TDL_TP_POS_T *point, uint8_t *point_num);
     OPERATE_RET (*close)(TDD_TP_DEV_HANDLE_T device);
+    OPERATE_RET (*set_irq_notify)(TDD_TP_DEV_HANDLE_T device, TDL_TP_IRQ_NOTIFY_CB cb, void *arg);
 } TDD_TP_INTFS_T;
 
 /***********************************************************

@@ -25,6 +25,9 @@ extern "C" {
 ***********************************************************/
 typedef void *TDL_TP_HANDLE_T;
 
+/* Called in GPIO interrupt context. Only signal an ISR-safe semaphore/queue. */
+typedef void (*TDL_TP_IRQ_NOTIFY_CB)(void *arg);
+
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
@@ -44,6 +47,9 @@ OPERATE_RET tdl_tp_dev_read(TDL_TP_HANDLE_T tp_hdl, uint8_t max_num, TDL_TP_POS_
                                uint8_t *point_num);
 
 OPERATE_RET tdl_tp_dev_close(TDL_TP_HANDLE_T tp_hdl);
+
+/* Optional interrupt notification; NULL disables it. Unsupported drivers keep polling. */
+OPERATE_RET tdl_tp_dev_set_irq_notify(TDL_TP_HANDLE_T tp_hdl, TDL_TP_IRQ_NOTIFY_CB cb, void *arg);
 
 #ifdef __cplusplus
 }
