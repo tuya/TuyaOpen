@@ -47,13 +47,21 @@ jpeg_free_small(j_common_ptr cinfo, void *object, size_t sizeofobject)
 GLOBAL(void *)
 jpeg_get_large(j_common_ptr cinfo, size_t sizeofobject)
 {
+#if defined(ENABLE_JPEG_ENCODER) && ENABLE_JPEG_ENCODER == 1
+  return (void *)tal_malloc(sizeofobject);
+#else
   return (void *)Malloc(sizeofobject);
+#endif
 }
 
 GLOBAL(void)
 jpeg_free_large(j_common_ptr cinfo, void *object, size_t sizeofobject)
 {
+#if defined(ENABLE_JPEG_ENCODER) && ENABLE_JPEG_ENCODER == 1
+  tal_free(object);
+#else
   Free(object);
+#endif
 }
 
 
