@@ -21,6 +21,9 @@
 #include "ai_ui_icon_font.h"
 
 #include "ai_ui_chat_chatbot.h"
+#if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
+#include "ai_ui_chatbot_camera.h"
+#endif
 
 /***********************************************************
 ************************macro define************************
@@ -252,6 +255,10 @@ static OPERATE_RET __ui_init(void)
 #if defined(ENABLE_CIRCLE_UI_STYLE) && (ENABLE_CIRCLE_UI_STYLE == 1)    
     lv_obj_set_style_pad_left(sg_ui.status_bar, LV_HOR_RES * 0.1, 0);
     lv_obj_set_style_pad_right(sg_ui.status_bar, LV_HOR_RES * 0.1, 0);
+#endif
+
+#if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
+    ai_ui_chatbot_camera_init(screen);
 #endif
 
     lv_vendor_disp_unlock();

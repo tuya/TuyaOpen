@@ -16,6 +16,9 @@
 #include "tuya_cloud_types.h"
 #include "ai_user_event.h"
 #include "lang_config.h"
+#if defined(ENABLE_COMP_AI_VIDEO) && ENABLE_COMP_AI_VIDEO == 1
+#include "tdl_camera_frame.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -120,8 +123,11 @@ typedef struct {
 typedef struct {
     uint16_t width;
     uint16_t height;
-    uint8_t *yuv422;
+    uint8_t *yuv422; /* Legacy SRAM input only. */
     uint32_t len;
+#if defined(ENABLE_COMP_AI_VIDEO) && ENABLE_COMP_AI_VIDEO == 1
+    TDL_CAMERA_FRAME_HANDLE_T frame; /* Borrowed until synchronous UI handling returns. */
+#endif
 } AI_UI_VIDEO_T;
 
 typedef struct {

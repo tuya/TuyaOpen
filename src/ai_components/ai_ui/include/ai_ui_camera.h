@@ -28,6 +28,8 @@ extern "C" {
 /***********************************************************
 ********************function declaration********************
 ***********************************************************/
+/* Converts by reading SRAM rows; dst must be byte-addressable SRAM. */
+OPERATE_RET ai_ui_camera_render_rgb565(AI_UI_VIDEO_T *video, uint16_t *dst, uint16_t width, uint16_t height);
 OPERATE_RET ai_ui_camera_open(void);
 
 OPERATE_RET ai_ui_camera_flush(AI_UI_VIDEO_T *video);

@@ -69,7 +69,7 @@ static OPERATE_RET __get_device_info(const MCP_PROPERTY_LIST_T *properties, MCP_
 
     return OPRT_OK;
 }
-#if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
+#if defined(ENABLE_COMP_AI_VIDEO_PHOTO) && (ENABLE_COMP_AI_VIDEO_PHOTO == 1)
 static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETURN_VALUE_T *ret_val, void *user_data)
 {
     OPERATE_RET rt = OPRT_OK;
@@ -177,7 +177,7 @@ static OPERATE_RET __ai_mcp_tools_register(void)
         NULL
     ), err);
 
-#if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
+#if defined(ENABLE_COMP_AI_VIDEO_PHOTO) && (ENABLE_COMP_AI_VIDEO_PHOTO == 1)
     // device camera take photo tool
     TUYA_CALL_ERR_GOTO(AI_MCP_TOOL_ADD(
         "device_camera_take_photo",

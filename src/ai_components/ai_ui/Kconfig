@@ -40,6 +40,18 @@ if(!ENABLE_AI_CHAT_CUSTOM_UI)
         bool "Enable circle ui style"
         default n
 
+    config AI_UI_CAMERA_PREVIEW_MAX_WIDTH
+        int "Chatbot camera preview maximum width"
+        depends on ENABLE_AI_CHAT_GUI_CHATBOT && ENABLE_COMP_AI_VIDEO
+        range 16 2048
+        default 160
+
+    config AI_UI_CAMERA_BUTTON_BOTTOM_MARGIN
+        int "Chatbot camera button bottom margin"
+        depends on ENABLE_AI_CHAT_GUI_CHATBOT && ENABLE_COMP_AI_VIDEO
+        range 0 1024
+        default 16
+
     config AI_UI_WECHAT_SCREEN_CORNER_RADIUS
         depends on ENABLE_AI_CHAT_GUI_WECHAT || ENABLE_AI_CHAT_GUI_GUIDED_WECHAT
         int "WeChat UI rounded-screen corner radius in pixels (NOT degrees)"

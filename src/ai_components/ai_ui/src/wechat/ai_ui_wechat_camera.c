@@ -16,6 +16,7 @@
 #include "font_awesome_symbols.h"
 #include "ai_ui_wechat_common.h"
 #include "tal_image.h"
+#include "ai_ui_camera.h"
 
 LV_IMG_DECLARE(icon_back_24_24);
 LV_IMG_DECLARE(icon_photo_app);
@@ -29,7 +30,13 @@ LV_IMG_DECLARE(icon_ai_camera_on);
 #define CAMERA_SHUTTER_SIZE 72
 #define CAMERA_CLOSE_SIZE   48
 
-#if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
+#if defined(ENABLE_COMP_AI_VIDEO_PHOTO) && (ENABLE_COMP_AI_VIDEO_PHOTO == 1)
+#define CAMERA_PHOTO_ENABLED 1
+#else
+#define CAMERA_PHOTO_ENABLED 0
+#endif
+
+#if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1) && !defined(ENABLE_PSRAM)
 #define CAMERA_UI_MALLOC    tal_psram_malloc
 #define CAMERA_UI_FREE      tal_psram_free
 #else
@@ -48,6 +55,8 @@ typedef struct {
     lv_obj_t *close_btn;
     lv_obj_t *ai_vision_btn;
     uint8_t  *preview_buf;
+    uint8_t  *preview_back;
+    bool      preview_active;
     uint16_t  preview_w;
     uint16_t  preview_h;
     uint8_t  *thumb_buf;
@@ -67,17 +76,22 @@ static AI_UI_WECHAT_CAMERA_T sg_camera = {0};
 static void __preview_click_cb(lv_event_t *e)
 {
     (void)e;
-    if (lv_obj_has_flag(sg_camera.shutter_btn, LV_OBJ_FLAG_HIDDEN)) {
+    if (lv_obj_has_flag(sg_camera.close_btn, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_clear_flag(sg_camera.close_btn, LV_OBJ_FLAG_HIDDEN);
+#if CAMERA_PHOTO_ENABLED
         lv_obj_clear_flag(sg_camera.shutter_btn, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(sg_camera.thumb_img, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(sg_camera.close_btn, LV_OBJ_FLAG_HIDDEN);
+#endif
     } else {
+        lv_obj_add_flag(sg_camera.close_btn, LV_OBJ_FLAG_HIDDEN);
+#if CAMERA_PHOTO_ENABLED
         lv_obj_add_flag(sg_camera.shutter_btn, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(sg_camera.thumb_img, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(sg_camera.close_btn, LV_OBJ_FLAG_HIDDEN);
+#endif
     }
 }
 
+#if CAMERA_PHOTO_ENABLED
 static void __thumb_btn_click_cb(lv_event_t *e)
 {
     (void)e;
@@ -106,6 +120,8 @@ static void __ai_vision_btn_click_cb(lv_event_t *e)
     }
 }
 
+#endif
+
 static void __close_btn_click_cb(lv_event_t *e)
 {
     (void)e;
@@ -121,65 +137,73 @@ static void __disp_open(void)
     }
 
     lv_vendor_disp_lock();
+    sg_camera.preview_active = true;
     lv_obj_clear_flag(sg_camera.page, LV_OBJ_FLAG_HIDDEN);
     /* Always restore controls — they may have been hidden by a preview tap before close */
+    lv_obj_clear_flag(sg_camera.close_btn, LV_OBJ_FLAG_HIDDEN);
+#if CAMERA_PHOTO_ENABLED
     lv_obj_clear_flag(sg_camera.shutter_btn, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(sg_camera.thumb_img,   LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(sg_camera.close_btn,   LV_OBJ_FLAG_HIDDEN);
     /* Reset AI vision toggle to off on each camera open */
     lv_obj_clear_state(sg_camera.ai_vision_btn, LV_STATE_CHECKED);
     lv_obj_t *ai_vision_img = lv_obj_get_child(sg_camera.ai_vision_btn, 0);
     if (ai_vision_img) lv_img_set_src(ai_vision_img, &icon_ai_camera_off);
+#endif
     lv_vendor_disp_unlock();
 }
 
 static void __disp_yuv_flush(AI_UI_VIDEO_T *video)
 {
-    if (NULL == video || NULL == video->yuv422 || 0 == video->width || 0 == video->height) {
+    if (!sg_camera.preview_active) {
         return;
     }
-
-    /* Allocate a new RGB565 buffer for this frame */
-    uint32_t buf_size = (uint32_t)video->width * video->height * 2;
-    uint8_t *rgb565_buf = (uint8_t *)CAMERA_UI_MALLOC(buf_size);
-    if (NULL == rgb565_buf) {
-        PR_ERR("camera preview: malloc rgb565 failed, size=%u", buf_size);
+    if (video == NULL || (video->frame == NULL && video->yuv422 == NULL) || video->width == 0U || video->height == 0U) {
         return;
     }
-
-    /* Convert YUV422 to RGB565 (outside display lock) */
-    TAL_IMAGE_YUV422_TO_RGB_T conv = {0};
-    conv.in_buf     = video->yuv422;
-    conv.in_width   = video->width;
-    conv.in_height  = video->height;
-    conv.out_buf    = rgb565_buf;
-    conv.out_width  = video->width;
-    conv.out_height = video->height;
-
-    if (tal_image_convert_yuv422_to_rgb565(&conv) != OPRT_OK) {
-        PR_ERR("camera preview: yuv422 to rgb565 failed");
-        CAMERA_UI_FREE(rgb565_buf);
+    uint16_t width  = video->width;
+    uint16_t height = video->height;
+#if defined(ENABLE_PSRAM) && ENABLE_PSRAM == 1
+    /* LVGL reads RGB565 with halfword accesses: keep its canvas in SRAM. */
+    if (width > 160U) {
+        height = (uint32_t)height * 160U / width;
+        width  = 160U;
+    }
+#endif
+    if (height == 0U) {
         return;
     }
-
+    if (sg_camera.preview_buf != NULL && (sg_camera.preview_w != width || sg_camera.preview_h != height)) {
+        return;
+    }
+    uint32_t size = (uint32_t)width * height * 2U;
+    if (sg_camera.preview_buf == NULL) {
+        sg_camera.preview_buf  = CAMERA_UI_MALLOC(size);
+        sg_camera.preview_back = CAMERA_UI_MALLOC(size);
+        if (sg_camera.preview_buf == NULL || sg_camera.preview_back == NULL) {
+            CAMERA_UI_FREE(sg_camera.preview_buf);
+            CAMERA_UI_FREE(sg_camera.preview_back);
+            sg_camera.preview_buf  = NULL;
+            sg_camera.preview_back = NULL;
+            return;
+        }
+        sg_camera.preview_w = width;
+        sg_camera.preview_h = height;
+    }
+    if (ai_ui_camera_render_rgb565(video, (uint16_t *)sg_camera.preview_back, width, height) != OPRT_OK) {
+        return;
+    }
     lv_vendor_disp_lock();
-    lv_canvas_set_buffer(sg_camera.preview_canvas, rgb565_buf,
-                         video->width, video->height, LV_COLOR_FORMAT_RGB565);
-
-    /* Swap buffer and update canvas */
-    if (sg_camera.preview_buf) {
-        CAMERA_UI_FREE(sg_camera.preview_buf);
-    }
-    sg_camera.preview_buf = rgb565_buf;
-
-    sg_camera.preview_w   = video->width;
-    sg_camera.preview_h   = video->height;
+    uint8_t *old           = sg_camera.preview_buf;
+    sg_camera.preview_buf  = sg_camera.preview_back;
+    sg_camera.preview_back = old;
+    lv_canvas_set_buffer(sg_camera.preview_canvas, sg_camera.preview_buf, width, height, LV_COLOR_FORMAT_RGB565);
     lv_obj_center(sg_camera.preview_canvas);
     lv_vendor_disp_unlock();
 }
 
 static void __disp_set_thumbnail_jpeg(uint8_t *jpeg, uint32_t len)
 {
+#if CAMERA_PHOTO_ENABLED
     if (NULL == sg_camera.thumb_img) {
         return;
     }
@@ -250,6 +274,10 @@ static void __disp_set_thumbnail_jpeg(uint8_t *jpeg, uint32_t len)
     lv_obj_center(canvas);
 
     lv_vendor_disp_unlock();
+#else
+    (void)jpeg;
+    (void)len;
+#endif
 }
 
 static void __disp_close(void)
@@ -259,12 +287,17 @@ static void __disp_close(void)
     }
 
     lv_vendor_disp_lock();
+    static uint32_t empty_preview;
+    sg_camera.preview_active = false;
     lv_obj_add_flag(sg_camera.page, LV_OBJ_FLAG_HIDDEN);
+    lv_canvas_set_buffer(sg_camera.preview_canvas, &empty_preview, 2, 1, LV_COLOR_FORMAT_RGB565);
     lv_vendor_disp_unlock();
 
     if (sg_camera.preview_buf) {
         CAMERA_UI_FREE(sg_camera.preview_buf);
         sg_camera.preview_buf = NULL;
+        CAMERA_UI_FREE(sg_camera.preview_back);
+        sg_camera.preview_back = NULL;
         sg_camera.preview_w = 0;
         sg_camera.preview_h = 0;
     }
@@ -317,6 +350,7 @@ void ai_ui_wechat_camera_init(lv_obj_t *parent)
     lv_obj_set_style_img_recolor_opa(close_icon, LV_OPA_COVER, 0);
     lv_obj_center(close_icon);
 
+#if CAMERA_PHOTO_ENABLED
     /* ---- shutter button — bottom-center, moved up ---- */
     sg_camera.shutter_btn = lv_obj_create(sg_camera.page);
     lv_obj_set_size(sg_camera.shutter_btn, CAMERA_SHUTTER_SIZE, CAMERA_SHUTTER_SIZE);
@@ -370,6 +404,7 @@ void ai_ui_wechat_camera_init(lv_obj_t *parent)
     lv_obj_t *ai_vision_icon = lv_img_create(sg_camera.ai_vision_btn);
     lv_img_set_src(ai_vision_icon, &icon_ai_camera_off);
     lv_obj_center(ai_vision_icon);
+#endif
 }
 
 /**
