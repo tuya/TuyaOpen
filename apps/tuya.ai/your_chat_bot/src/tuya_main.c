@@ -29,6 +29,7 @@
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
 #include "netconn_wifi.h"
 #include "tkl_wifi.h"
+#include "at_device.h"
 #endif
 #if defined(ENABLE_WIRED) && (ENABLE_WIRED == 1)
 #include "netconn_wired.h"
@@ -303,6 +304,30 @@ bool user_network_check(void)
     return status == NETMGR_LINK_DOWN ? false : true;
 }
 
+#if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
+static THREAD_HANDLE s_at_warmup_thread = NULL;
+
+static void at_warmup_thread(void *arg)
+{
+    (void)arg;
+    at_status_t status = at_device_negotiate(10000U);
+    tkl_log_output("[AT] early warmup status=%ld\r\n", (long)status);
+    tal_thread_delete(s_at_warmup_thread);
+    s_at_warmup_thread = NULL;
+}
+
+void tuya_app_early_init(void)
+{
+    THREAD_CFG_T cfg = {
+        .stackDepth = 4096U,
+        .priority = 5,
+        .thrdname = "at_warmup",
+    };
+    tal_thread_create_and_start(&s_at_warmup_thread, NULL, NULL,
+                                at_warmup_thread, NULL, &cfg);
+}
+#endif
+
 void user_main(void)
 {
     int ret = OPRT_OK;
@@ -314,7 +339,7 @@ void user_main(void)
     cJSON_InitHooks(&(cJSON_Hooks){.malloc_fn = tal_malloc, .free_fn = tal_free});
 #endif
 
-    tal_log_init(TAL_LOG_LEVEL_NOTICE, 1024, (TAL_LOG_OUTPUT_CB)tkl_log_output);
+    tal_log_init(TAL_LOG_LEVEL_DEBUG, 1024, (TAL_LOG_OUTPUT_CB)tkl_log_output);
 
     PR_NOTICE("Application information:");
     PR_NOTICE("Project name:        %s", PROJECT_NAME);
@@ -361,6 +386,8 @@ void user_main(void)
     TUYA_LwIP_Init();
 #endif
 
+    PR_DEBUG("tuya_iot_init success");
+
     // network init
     netmgr_type_e type = 0;
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
@@ -374,10 +401,9 @@ void user_main(void)
 #endif
     netmgr_init(type);
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
-    netmgr_conn_set(NETCONN_WIFI, NETCONN_CMD_NETCFG, &(netcfg_args_t){.type = NETCFG_TUYA_BLE | NETCFG_TUYA_WIFI_AP});
+    netmgr_conn_set(NETCONN_WIFI, NETCONN_CMD_NETCFG,
+                    &(netcfg_args_t){.type = NETCFG_TUYA_BLE | NETCFG_TUYA_WIFI_AP});
 #endif
-
-    PR_DEBUG("tuya_iot_init success");
 
     ret = board_register_hardware();
     if (ret != OPRT_OK) {
