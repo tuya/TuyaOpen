@@ -39,7 +39,7 @@ static void __self_test_state_reset(void)
     sg_self_test.last_min = 0xFFU;
 }
 
-static OPERATE_RET __self_test_frame_cb(TDL_CAMERA_HANDLE_T camera, TDL_CAMERA_FRAME_T *frame)
+static OPERATE_RET __self_test_frame_cb(TDL_CAMERA_HANDLE_T camera, TDL_CAMERA_FRAME_HANDLE_T frame)
 {
     uint32_t nonzero = 0U;
     uint8_t min_value = 0xFFU;
@@ -47,28 +47,40 @@ static OPERATE_RET __self_test_frame_cb(TDL_CAMERA_HANDLE_T camera, TDL_CAMERA_F
 
     (void)camera;
 
-    if (frame == NULL || frame->data == NULL || frame->data_len == 0U) {
+    TDL_CAMERA_FRAME_INFO_T info;
+    if (tdl_camera_frame_get_info(frame, &info) != OPRT_OK || info.data_len == 0U) {
         ++sg_self_test.errors;
         return OPRT_INVALID_PARM;
     }
-
-    for (uint32_t i = 0U; i < frame->data_len; ++i) {
-        uint8_t value = frame->data[i];
-        nonzero += value != 0U;
-        min_value = value < min_value ? value : min_value;
-        max_value = value > max_value ? value : max_value;
+    uint8_t  block[256];
+    uint32_t crc = hash_crc32i_init();
+    for (uint32_t offset = 0U; offset < info.data_len;) {
+        uint32_t len = info.data_len - offset;
+        if (len > sizeof(block)) {
+            len = sizeof(block);
+        }
+        if (tdl_camera_frame_read(frame, offset, block, len) != OPRT_OK) {
+            ++sg_self_test.errors;
+            return OPRT_COM_ERROR;
+        }
+        crc = hash_crc32i_update(crc, block, len);
+        for (uint32_t i = 0U; i < len; ++i) {
+            uint8_t value = block[i];
+            nonzero += value != 0U;
+            min_value = value < min_value ? value : min_value;
+            max_value = value > max_value ? value : max_value;
+        }
+        offset += len;
     }
-
-    sg_self_test.last_crc32 = hash_crc32i_total(frame->data, frame->data_len);
-    sg_self_test.last_length = frame->data_len;
+    sg_self_test.last_crc32   = hash_crc32i_finish(crc);
+    sg_self_test.last_length  = info.data_len;
     sg_self_test.last_nonzero = nonzero;
     sg_self_test.last_min = min_value;
     sg_self_test.last_max = max_value;
     ++sg_self_test.frames;
 
-    PR_NOTICE("frame %u: %ux%u fmt=%d len=%u crc=0x%08X range=%u..%u nonzero=%u",
-              (unsigned)sg_self_test.frames, frame->width, frame->height, frame->fmt,
-              (unsigned)frame->data_len, (unsigned)sg_self_test.last_crc32,
+    PR_NOTICE("frame %u: %ux%u fmt=%d len=%u crc=0x%08X range=%u..%u nonzero=%u", (unsigned)sg_self_test.frames,
+              info.width, info.height, info.fmt, (unsigned)info.data_len, (unsigned)sg_self_test.last_crc32,
               (unsigned)min_value, (unsigned)max_value, (unsigned)nonzero);
     return OPRT_OK;
 }
@@ -102,7 +114,7 @@ static OPERATE_RET __self_test_run_camera(const char *name)
     cfg.width = TEST_WIDTH;
     cfg.height = TEST_HEIGHT;
     cfg.out_fmt = TDL_CAMERA_FMT_YUV422;
-    cfg.get_frame_cb = __self_test_frame_cb;
+    cfg.get_frame_handle_cb = __self_test_frame_cb;
 
     rt = tdl_camera_dev_open(camera, &cfg);
     if (rt != OPRT_OK) {

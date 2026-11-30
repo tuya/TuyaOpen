@@ -12,9 +12,13 @@
 #include "tuya_cloud_types.h"
 #include "tal_api.h"
 #include "tkl_output.h"
+#include "tkl_memory.h"
 #include "board_com_api.h"
 #include "tdl_camera_manage.h"
 #include "tdl_display_manage.h"
+#if defined(EXAMPLE_CAMERA_SWITCH) && (EXAMPLE_CAMERA_SWITCH == 1)
+#include "tdl_button_manage.h"
+#endif
 
 #define CAMERA_WIDTH                EXAMPLE_CAMERA_WIDTH
 #define CAMERA_HEIGHT               EXAMPLE_CAMERA_HEIGHT
@@ -31,7 +35,14 @@ static TDL_DISP_DEV_INFO_T sg_display_info;
 static TDL_CAMERA_HANDLE_T sg_camera;
 static TUYA_YUV422_ORDER_E sg_yuv_order = TUYA_YUV422_UYVY;
 static uint32_t sg_frame_count;
+static MUTEX_HANDLE sg_preview_mutex;
+static bool sg_camera_open;
+#if defined(EXAMPLE_CAMERA_SWITCH) && (EXAMPLE_CAMERA_SWITCH == 1)
+static TDL_BUTTON_HANDLE sg_button;
+static uint32_t sg_switch_requests;
+#endif
 
+static uint8_t sg_yuv_band[CAMERA_WIDTH * SOURCE_BAND_LINES_MAX * 2U] __attribute__((aligned(32)));
 static uint8_t sg_source_band[CAMERA_WIDTH * SOURCE_BAND_LINES_MAX * 2U]
     __attribute__((aligned(32)));
 static uint8_t sg_output_band[OUTPUT_WIDTH * OUTPUT_BAND_LINES * 2U]
@@ -84,7 +95,7 @@ static void __scale_band(const uint16_t *source, uint16_t *output,
     }
 }
 
-static OPERATE_RET __camera_frame_cb(TDL_CAMERA_HANDLE_T camera,
+static OPERATE_RET __camera_render_frame(TDL_CAMERA_HANDLE_T camera,
                                      TDL_CAMERA_FRAME_T *frame)
 {
     uint32_t output_y = 0U;
@@ -117,7 +128,10 @@ static OPERATE_RET __camera_frame_cb(TDL_CAMERA_HANDLE_T camera,
     ++sg_frame_count;
     if (sg_frame_count <= 3U) {
         for (uint32_t y = 0U; y < CAMERA_HEIGHT; ++y) {
-            const uint8_t *row = frame->data + y * CAMERA_WIDTH * 2U;
+            if (tkl_system_memcpy(sg_yuv_band, frame->data + y * CAMERA_WIDTH * 2U, CAMERA_WIDTH * 2U) == NULL) {
+                return OPRT_COM_ERROR;
+            }
+            const uint8_t *row = sg_yuv_band;
             for (uint32_t x = 0U; x < CAMERA_WIDTH; x += 2U) {
                 uint8_t luma = row[x * 2U];
                 y_min = luma < y_min ? luma : y_min;
@@ -162,10 +176,12 @@ static OPERATE_RET __camera_frame_cb(TDL_CAMERA_HANDLE_T camera,
             .frame = sg_source_band,
         };
 
-        rt = tdl_disp_convert_yuv422_to_fb(
-            frame->data + source_y * CAMERA_WIDTH * 2U,
-            CAMERA_WIDTH, (uint16_t)source_lines, &source_fb,
-            sg_display_info.is_swap, TUYA_DISPLAY_ROTATION_0, sg_yuv_order);
+        if (tkl_system_memcpy(sg_yuv_band, frame->data + source_y * CAMERA_WIDTH * 2U,
+                              CAMERA_WIDTH * source_lines * 2U) == NULL) {
+            return OPRT_COM_ERROR;
+        }
+        rt = tdl_disp_convert_yuv422_to_fb(sg_yuv_band, CAMERA_WIDTH, (uint16_t)source_lines, &source_fb,
+                                           sg_display_info.is_swap, TUYA_DISPLAY_ROTATION_0, sg_yuv_order);
         if (rt != OPRT_OK) {
             return rt;
         }
@@ -258,15 +274,37 @@ static OPERATE_RET __display_init(void)
     return OPRT_OK;
 }
 
-static OPERATE_RET __camera_init(void)
+static OPERATE_RET __camera_frame_cb(TDL_CAMERA_HANDLE_T camera, TDL_CAMERA_FRAME_T *frame)
+{
+    OPERATE_RET rt = OPRT_OK;
+
+    tal_mutex_lock(sg_preview_mutex);
+    if (sg_camera_open && camera == sg_camera) {
+        rt = __camera_render_frame(camera, frame);
+    }
+    tal_mutex_unlock(sg_preview_mutex);
+    return rt;
+}
+
+/* Called by the application task, serialized with the display callback. */
+static OPERATE_RET __camera_init(char *name)
 {
     TDL_CAMERA_DEV_INFO_T info = {0};
     TDL_CAMERA_CFG_T cfg = {0};
     OPERATE_RET rt;
 
-    sg_camera = tdl_camera_find_dev(EXAMPLE_CAMERA_NAME);
+    if (sg_camera_open) {
+        rt = tdl_camera_dev_close(sg_camera);
+        if (rt != OPRT_OK) {
+            PR_ERR("camera close failed: %d", rt);
+            return rt;
+        }
+        sg_camera_open = false;
+    }
+    __display_clear_black();
+    sg_camera = tdl_camera_find_dev(name);
     if (sg_camera == NULL) {
-        PR_ERR("camera %s not found", EXAMPLE_CAMERA_NAME);
+        PR_ERR("camera %s not found", name);
         return OPRT_NOT_FOUND;
     }
 
@@ -284,16 +322,52 @@ static OPERATE_RET __camera_init(void)
 
     rt = tdl_camera_dev_open(sg_camera, &cfg);
     if (rt == OPRT_OK) {
+        sg_frame_count = 0U;
+        sg_camera_open = true;
         PR_NOTICE("camera %s opened at %ux%u @ %u fps",
-                  EXAMPLE_CAMERA_NAME, CAMERA_WIDTH, CAMERA_HEIGHT, EXAMPLE_CAMERA_FPS);
+                  name, CAMERA_WIDTH, CAMERA_HEIGHT, EXAMPLE_CAMERA_FPS);
     }
 
     return rt;
 }
 
+#if defined(EXAMPLE_CAMERA_SWITCH) && (EXAMPLE_CAMERA_SWITCH == 1)
+static void __camera_button_cb(char *name, TDL_BUTTON_TOUCH_EVENT_E event, void *arg)
+{
+    (void)name;
+    (void)arg;
+    if (event == TDL_BUTTON_PRESS_DOWN) {
+        TAL_ENTER_CRITICAL();
+        ++sg_switch_requests;
+        TAL_EXIT_CRITICAL();
+    }
+}
+
+static OPERATE_RET __camera_button_init(void)
+{
+    TDL_BUTTON_CFG_T cfg = {
+        .long_start_valid_time = 3000,
+        .long_keep_timer = 1000,
+        .button_debounce_time = 50,
+        .button_repeat_valid_count = 2,
+        .button_repeat_valid_time = 500,
+    };
+    OPERATE_RET rt = tdl_button_create(BUTTON_NAME, &cfg, &sg_button);
+    if (rt == OPRT_OK) {
+        tdl_button_event_register(sg_button, TDL_BUTTON_PRESS_DOWN, __camera_button_cb);
+        PR_NOTICE("press %s to switch %s / %s", BUTTON_NAME,
+                  EXAMPLE_CAMERA_NAME, EXAMPLE_CAMERA_SECOND_NAME);
+    }
+    return rt;
+}
+#endif
+
 void user_main(void)
 {
     OPERATE_RET rt;
+#if defined(EXAMPLE_CAMERA_SWITCH) && (EXAMPLE_CAMERA_SWITCH == 1)
+    bool second_camera = false;
+#endif
 
     tal_log_init(TAL_LOG_LEVEL_DEBUG, 4096, (TAL_LOG_OUTPUT_CB)tkl_log_output);
     board_register_hardware();
@@ -304,14 +378,45 @@ void user_main(void)
         return;
     }
 
-    rt = __camera_init();
+    rt = tal_mutex_create_init(&sg_preview_mutex);
+    if (rt != OPRT_OK) {
+        PR_ERR("preview mutex init failed: %d", rt);
+        return;
+    }
+#if defined(EXAMPLE_CAMERA_SWITCH) && (EXAMPLE_CAMERA_SWITCH == 1)
+    rt = __camera_button_init();
+    if (rt != OPRT_OK) {
+        PR_ERR("camera button init failed: %d", rt);
+        return;
+    }
+#endif
+    tal_mutex_lock(sg_preview_mutex);
+    rt = __camera_init(EXAMPLE_CAMERA_NAME);
+    tal_mutex_unlock(sg_preview_mutex);
     if (rt != OPRT_OK) {
         PR_ERR("camera init failed: %d", rt);
-        return;
     }
 
     while (1) {
-        tal_system_sleep(1000U);
+#if defined(EXAMPLE_CAMERA_SWITCH) && (EXAMPLE_CAMERA_SWITCH == 1)
+        TAL_ENTER_CRITICAL();
+        bool switch_camera = sg_switch_requests != 0U;
+        if (switch_camera) {
+            --sg_switch_requests;
+        }
+        TAL_EXIT_CRITICAL();
+        if (switch_camera) {
+            second_camera = !second_camera;
+            char *name = second_camera ? EXAMPLE_CAMERA_SECOND_NAME : EXAMPLE_CAMERA_NAME;
+            tal_mutex_lock(sg_preview_mutex);
+            rt = __camera_init(name);
+            tal_mutex_unlock(sg_preview_mutex);
+            if (rt != OPRT_OK) {
+                PR_ERR("switch to %s failed: %d; press again to switch", name, rt);
+            }
+        }
+#endif
+        tal_system_sleep(20U);
     }
 }
 

@@ -19,6 +19,16 @@ menu "Application config"
         string "camera device name"
         default "camera"
 
+    config EXAMPLE_CAMERA_SWITCH
+        bool "Switch between two cameras with the board button"
+        depends on ENABLE_BUTTON && ENABLE_CAMERA
+        default n
+
+    config EXAMPLE_CAMERA_SECOND_NAME
+        string "second camera device name"
+        depends on EXAMPLE_CAMERA_SWITCH
+        default "camera2"
+
     config EXAMPLE_CAMERA_OUTPUT_X
         int "display ROI x"
         range 0 4095

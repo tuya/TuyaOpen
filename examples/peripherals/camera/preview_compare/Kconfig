@@ -1,0 +1,66 @@
+menu "Camera preview comparison"
+    config PREVIEW_USE_LVGL
+        bool "Render with an LVGL canvas"
+        default y
+        select ENABLE_LIBLVGL
+
+    config PREVIEW_WAKE_LVGL
+        bool "Wake the LVGL task after updating the canvas"
+        depends on PREVIEW_USE_LVGL
+        default y
+    config PREVIEW_COMPARE_SEQUENCE
+        bool "Run the timed wake/rotation diagnostic sequence"
+        depends on PREVIEW_USE_LVGL
+        default n
+
+    config PREVIEW_CAMERA_NAME
+        string "Camera device"
+        default CAMERA_NAME
+
+    config PREVIEW_CAMERA_WIDTH
+        int "Capture width"
+        range 2 4096
+        default 320
+
+    config PREVIEW_CAMERA_HEIGHT
+        int "Capture height"
+        range 1 4096
+        default 240
+
+    config PREVIEW_CAMERA_FPS
+        int "Requested capture fps"
+        range 1 60
+        default 15
+
+    config PREVIEW_OUTPUT_WIDTH
+        int "Preview width"
+        range 1 4096
+        default 160
+
+    config PREVIEW_OUTPUT_HEIGHT
+        int "Preview height"
+        range 1 4096
+        default 120
+
+    config PREVIEW_OUTPUT_X
+        int "Preview x (-1 centers)"
+        range -1 4095
+        default -1
+
+    config PREVIEW_OUTPUT_Y
+        int "Preview y (-1 centers)"
+        range -1 4095
+        default -1
+
+    config PREVIEW_LVGL_ROTATION
+        int "LVGL rotation (-1 follows display, or 0/90/180/270)"
+        depends on PREVIEW_USE_LVGL
+        range -1 270
+        default -1
+
+    config PREVIEW_COMPARE_ROTATION
+        int "Diagnostic comparison rotation (0/90/180/270)"
+        depends on PREVIEW_COMPARE_SEQUENCE
+        range 0 270
+        default 90
+endmenu
