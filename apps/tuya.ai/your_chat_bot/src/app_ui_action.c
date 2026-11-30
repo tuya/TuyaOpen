@@ -75,12 +75,11 @@ static void __app_ui_action_handle(AI_UI_ACTION_E action, uint8_t *data, uint32_
 
 #if defined(ENABLE_COMP_AI_VIDEO_PHOTO) && (ENABLE_COMP_AI_VIDEO_PHOTO == 1)
     case AI_UI_ACT_TAKE_PHOTO: {
-        uint8_t *jpeg = NULL;
-        uint32_t jpeg_len = 0;
+        AI_VIDEO_IMAGE_T          jpeg = {0};
         TDL_CAMERA_FRAME_HANDLE_T photo    = NULL;
         OPERATE_RET               rt       = ai_video_take_photo(&photo);
         if (rt == OPRT_OK) {
-            rt = ai_video_photo_export_sram(photo, &jpeg, &jpeg_len);
+            rt = ai_video_photo_acquire(photo, &jpeg);
             tdl_camera_frame_release(photo);
         }
         if (rt != OPRT_OK) {
@@ -88,11 +87,11 @@ static void __app_ui_action_handle(AI_UI_ACTION_E action, uint8_t *data, uint32_
             break;
         }
 
-        if (jpeg && jpeg_len) {
+        if (jpeg.data && jpeg.len) {
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
             char name[AI_PICTURE_NAME_MAX_LEN + 1] = {0};
-            ai_picture_save_to_album(jpeg, jpeg_len, NULL, name);
-            ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_THUMB, jpeg, jpeg_len);
+            ai_picture_save_to_album(jpeg.data, jpeg.len, NULL, name);
+            ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_THUMB, jpeg.data, jpeg.len);
 #endif
             if (sg_ai_vision_enabled) {
                 /* Close camera so the user sees the AI response in chat */
@@ -102,13 +101,13 @@ static void __app_ui_action_handle(AI_UI_ACTION_E action, uint8_t *data, uint32_
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
                 ai_ui_disp_msg(AI_UI_DISP_USER_IMAGE_LINK, (uint8_t *)name, strlen(name));
 
-                ai_picture_input_recognize(jpeg, jpeg_len);
+                ai_picture_input_recognize(jpeg.data, jpeg.len);
 #endif
             } else {
-                ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_THUMB, jpeg, jpeg_len);
+                ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_THUMB, jpeg.data, jpeg.len);
             }
 
-            ai_video_jpeg_image_free(&jpeg);
+            ai_video_photo_release(&jpeg);
         }
     } break;
 #endif

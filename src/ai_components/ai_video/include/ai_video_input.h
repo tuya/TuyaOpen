@@ -28,6 +28,12 @@ extern "C" {
 ***********************************************************/
 typedef void (*AI_VIDEO_FLUSH_CB)(TDL_CAMERA_FRAME_HANDLE_T frame);
 
+/* Owned JPEG whose bytes may be read through a plain uint8_t pointer. */
+typedef struct {
+    uint8_t *data;
+    uint32_t len;
+} AI_VIDEO_IMAGE_T;
+
 /***********************************************************
 ********************function declaration********************
 ***********************************************************/
@@ -38,25 +44,28 @@ typedef void (*AI_VIDEO_FLUSH_CB)(TDL_CAMERA_FRAME_HANDLE_T frame);
 */
 OPERATE_RET ai_video_init(void);
 OPERATE_RET ai_video_deinit(void);
-/* Synchronous snapshot; application worker only. Owned result. */
+/* Synchronous snapshot; application worker only. Release with
+ * tdl_camera_frame_release(). */
 OPERATE_RET ai_video_take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo);
-/* SRAM adapter for existing pointer-based album/upload APIs. */
-OPERATE_RET ai_video_photo_export_sram(TDL_CAMERA_FRAME_HANDLE_T photo, uint8_t **data, uint32_t *len);
+
+/* Take an owned copy of the snapshot out of the camera component. The result
+ * is byte-addressable and stays valid after the snapshot is released, so
+ * album/upload/decoder code never touches a camera frame pointer. */
+OPERATE_RET ai_video_photo_acquire(TDL_CAMERA_FRAME_HANDLE_T photo, AI_VIDEO_IMAGE_T *image);
 
 /**
 @brief Get JPEG frame from camera
-@param image_data Pointer to store image data pointer
-@param image_data_len Pointer to store image data length
+@param image Owned image; release with ai_video_photo_release()
 @return OPERATE_RET Operation result
 */
-OPERATE_RET ai_video_get_jpeg_frame(uint8_t **image_data, uint32_t *image_data_len);
+OPERATE_RET ai_video_get_jpeg_frame(AI_VIDEO_IMAGE_T *image);
 
 /**
-@brief Free JPEG image data
-@param image_data Pointer to image data pointer
+@brief Release an image obtained from ai_video_photo_acquire/ai_video_get_jpeg_frame
+@param image Image to release
 @return OPERATE_RET Operation result
 */
-OPERATE_RET ai_video_jpeg_image_free(uint8_t **image_data);
+OPERATE_RET ai_video_photo_release(AI_VIDEO_IMAGE_T *image);
 
 /**
 @brief Start video display

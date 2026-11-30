@@ -77,19 +77,19 @@ OPERATE_RET ai_video_take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo)
 #endif
 }
 
-/* Compatibility boundary for album/upload/decoders requiring a contiguous
- * byte-addressable buffer. The PSRAM address is never exposed to them.
- * Caller owns this SRAM copy and must use ai_video_jpeg_image_free.
+/* Some platforms map PSRAM so that only aligned word access is legal, while
+ * album/upload/decoder code reads JPEG bytes one at a time. Hand them an owned
+ * copy instead, which also keeps the data valid after the frame is released.
  */
-OPERATE_RET ai_video_photo_export_sram(TDL_CAMERA_FRAME_HANDLE_T photo, uint8_t **data, uint32_t *len)
+OPERATE_RET ai_video_photo_acquire(TDL_CAMERA_FRAME_HANDLE_T photo, AI_VIDEO_IMAGE_T *image)
 {
     TDL_CAMERA_FRAME_INFO_T info;
     OPERATE_RET             rt;
-    if (data == NULL || len == NULL) {
+    if (image == NULL) {
         return OPRT_INVALID_PARM;
     }
-    *data = NULL;
-    *len  = 0U;
+    image->data = NULL;
+    image->len  = 0U;
     rt    = tdl_camera_frame_get_info(photo, &info);
     if (rt != OPRT_OK || info.fmt != TUYA_FRAME_FMT_JPEG || info.data_len == 0U) {
         return OPRT_INVALID_PARM;
@@ -103,35 +103,36 @@ OPERATE_RET ai_video_photo_export_sram(TDL_CAMERA_FRAME_HANDLE_T photo, uint8_t 
         tal_free(copy);
         return rt;
     }
-    *data = copy;
-    *len  = info.data_len;
+    image->data = copy;
+    image->len  = info.data_len;
     return OPRT_OK;
 }
 
-OPERATE_RET ai_video_get_jpeg_frame(uint8_t **data, uint32_t *len)
+OPERATE_RET ai_video_get_jpeg_frame(AI_VIDEO_IMAGE_T *image)
 {
     TDL_CAMERA_FRAME_HANDLE_T photo = NULL;
     OPERATE_RET               rt;
-    if (data == NULL || len == NULL) {
+    if (image == NULL) {
         return OPRT_INVALID_PARM;
     }
-    *data = NULL;
-    *len  = 0U;
+    image->data = NULL;
+    image->len  = 0U;
     rt    = ai_video_take_photo(&photo);
     if (rt == OPRT_OK) {
-        rt = ai_video_photo_export_sram(photo, data, len);
+        rt = ai_video_photo_acquire(photo, image);
         tdl_camera_frame_release(photo);
     }
     return rt;
 }
 
-OPERATE_RET ai_video_jpeg_image_free(uint8_t **data)
+OPERATE_RET ai_video_photo_release(AI_VIDEO_IMAGE_T *image)
 {
-    if (data == NULL) {
+    if (image == NULL) {
         return OPRT_INVALID_PARM;
     }
-    tal_free(*data);
-    *data = NULL;
+    tal_free(image->data);
+    image->data = NULL;
+    image->len  = 0U;
     return OPRT_OK;
 }
 

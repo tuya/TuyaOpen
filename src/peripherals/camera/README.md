@@ -62,7 +62,7 @@ if (rt == OPRT_OK) {
 
 `your_chat_bot` 在 GD32 上使用 320×240 YUV 输入。Chatbot 本地预览使用 256×192 SRAM RGB565 双缓冲；微信和引导式微信预览宽度最多为 160 像素。它们均避免 LVGL 对受限 PSRAM 作半字读取。预览和照片分辨率彼此独立。
 
-现有相册、缩略图解码、MCP 和识别接口仍接收连续地址。`ai_video_photo_export_sram` 集中将 JPEG 读到 SRAM，作为过渡适配；`ai_video_get_jpeg_frame` 保留兼容封装。它们不暴露 PSRAM 地址，但消费阶段仍会额外占用一份实际 JPEG 大小的 SRAM，内存不足会返回错误。后续可以为消费者增加分块读取接口以取消这份 SRAM 副本。
+现有相册、缩略图解码、MCP 和识别接口仍接收连续地址。`ai_video_photo_acquire()` 集中取出一份可按字节访问的 JPEG，`ai_video_photo_release()` 成对释放；`ai_video_get_jpeg_frame()` 是拍照加取出的封装。之所以必须拷贝：GD32H77X 的 mapped PSRAM 只允许对齐 word 访问，帧指针不能直接交给这些按字节读的消费者。消费阶段会额外占用一份实际 JPEG 大小的内存，不足时返回错误。后续可以为消费者增加分块读取接口以取消这份副本。
 
 ## Windows 构建与验证
 

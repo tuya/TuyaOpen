@@ -73,14 +73,13 @@ static OPERATE_RET __get_device_info(const MCP_PROPERTY_LIST_T *properties, MCP_
 static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETURN_VALUE_T *ret_val, void *user_data)
 {
     OPERATE_RET rt = OPRT_OK;
-    uint8_t *image_data = NULL;
-    uint32_t image_size = 0;
+    AI_VIDEO_IMAGE_T image = {0};
 
     TUYA_CALL_ERR_LOG(ai_video_start());
 
     tal_system_sleep(3000);
 
-    rt = ai_video_get_jpeg_frame(&image_data, &image_size);
+    rt = ai_video_get_jpeg_frame(&image);
     if (OPRT_OK != rt) {
         PR_ERR("get jpeg frame err, rt:%d", rt);
         return rt;
@@ -88,7 +87,7 @@ static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETUR
 
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
     char name[AI_PICTURE_NAME_MAX_LEN + 1] = {0};
-    ai_picture_save_to_album(image_data, image_size, NULL, name);
+    ai_picture_save_to_album(image.data, image.len, NULL, name);
 
 #if defined(ENABLE_COMP_AI_DISPLAY) && (ENABLE_COMP_AI_DISPLAY == 1)
     ai_ui_disp_msg(AI_UI_DISP_USER_IMAGE_LINK, (uint8_t *)name, strlen(name)+1);
@@ -96,14 +95,14 @@ static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETUR
 
 #endif
 
-    rt = ai_mcp_return_value_set_image(ret_val, MCP_IMAGE_MIME_TYPE_JPEG, image_data, image_size);
+    rt = ai_mcp_return_value_set_image(ret_val, MCP_IMAGE_MIME_TYPE_JPEG, image.data, image.len);
     if (OPRT_OK != rt) {
         PR_ERR("set return image err, rt:%d", rt);
-        ai_video_jpeg_image_free(&image_data);
+        ai_video_photo_release(&image);
         return rt;
     }
 
-    ai_video_jpeg_image_free(&image_data);
+    ai_video_photo_release(&image);
 
     TUYA_CALL_ERR_LOG(ai_video_stop());
 
