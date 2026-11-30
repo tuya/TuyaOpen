@@ -1,0 +1,6 @@
+menu "Application config"
+    config DMA2D_SELFTEST
+        bool
+        default y
+        select ENABLE_DMA2D
+endmenu
