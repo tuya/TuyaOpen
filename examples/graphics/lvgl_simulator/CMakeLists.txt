@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/sim_config.cmake)
 get_filename_component(TUYAOPEN_ROOT
     "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 
-set(LVGL_DIR     "${TUYAOPEN_ROOT}/src/liblvgl/v9")
+set(LVGL_DIR     "${TUYAOPEN_ROOT}/src/third_party/liblvgl/v9")
 set(PLATFORM_DIR "${TUYAOPEN_ROOT}/platform/LINUX/tuyaos_adapter")
 set(TAL_DIR      "${TUYAOPEN_ROOT}/src/tal_system")
 set(COMMON_DIR   "${TUYAOPEN_ROOT}/src/common")

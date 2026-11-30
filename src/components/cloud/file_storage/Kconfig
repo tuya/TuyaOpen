@@ -1,0 +1,7 @@
+config ENABLE_FILE_STORAGE
+    bool "ENABLE_FILE_STORAGE: Enable Tuya cloud file storage (upload/download)"
+    default n
+    help
+        Tuya cloud file storage module: supports cloud-hosted file download
+        (MQTT/ATOP/HTTP) and file upload. Disable it to trim code size if
+        the device does not need cloud file storage.

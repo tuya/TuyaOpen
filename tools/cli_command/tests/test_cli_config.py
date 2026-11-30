@@ -162,5 +162,32 @@ class TestConfigMenuResyncsUsingConfigMtime(unittest.TestCase):
             "app_default.config")
 
 
+class TestNewestKconfigMtime(unittest.TestCase):
+
+    def test_detects_modified_kconfig_in_tuyaopen_core(self):
+        import time
+        import tools.cli_command.cli_config as m
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src_root = os.path.join(tmp, "src")
+            core_root = os.path.join(tmp, "tuyaopen-core")
+            os.makedirs(os.path.join(core_root, "iot-core"), exist_ok=True)
+            os.makedirs(src_root, exist_ok=True)
+            src_kconfig = os.path.join(src_root, "Kconfig")
+            core_kconfig = os.path.join(core_root, "iot-core", "Kconfig")
+            with open(src_kconfig, "w", encoding="utf-8") as f:
+                f.write("# src\n")
+            with open(core_kconfig, "w", encoding="utf-8") as f:
+                f.write("# core\n")
+            older = time.time() - 60
+            newer = time.time() - 5
+            os.utime(src_kconfig, (older, older))
+            os.utime(core_kconfig, (newer, newer))
+
+            newest = m._newest_kconfig_mtime(src_root, core_root)
+            self.assertGreaterEqual(newest, newer - 1e-3)
+            self.assertGreater(newest, older + 10)
+
+
 if __name__ == "__main__":
     unittest.main()

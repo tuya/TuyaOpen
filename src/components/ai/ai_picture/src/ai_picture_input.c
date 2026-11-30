@@ -153,7 +153,7 @@ OPERATE_RET ai_picture_input_from_album(void)
 
         has_data  = true;
         timestamp = tal_system_get_millisecond();
-        PR_DEBUG("ai_picture_input_send name:%s, file_size:%d", slot->pic.filename, &file_size);
+        PR_DEBUG("ai_picture_input_send name:%s, file_size:%zu", slot->pic.filename, file_size);
 
         TUYA_CALL_ERR_RETURN(tuya_ai_image_input(timestamp, file_data, file_size, file_size));
 

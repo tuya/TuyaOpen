@@ -1,0 +1,4 @@
+rsource "cloud/Kconfig"
+rsource "ai/Kconfig"
+rsource "media/Kconfig"
+rsource "peripherals/Kconfig"

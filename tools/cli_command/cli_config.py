@@ -120,6 +120,7 @@ def init_using_config(force=False):
     board_path = params["boards_root"]
     src_path = params["src_root"]
     app_root = params["app_root"]
+    core_root = os.path.join(os.path.dirname(src_path), "tuyaopen-core")
     catalog_kconfig = params["catalog_kconfig"]
     set_catalog_config(board_path, src_path, app_root, catalog_kconfig)
 
@@ -142,7 +143,7 @@ def init_using_config(force=False):
         derived_at = os.path.getmtime(using_config)
         stale = (
             os.path.getmtime(app_default_config) > derived_at
-            or _newest_kconfig_mtime(board_path, src_path, app_root) > derived_at
+            or _newest_kconfig_mtime(board_path, src_path, app_root, core_root) > derived_at
         )
     if force or stale:
         if stale and not force:
