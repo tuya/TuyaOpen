@@ -12,3 +12,10 @@ config BOARD_CONFIG
     select ENABLE_AUDIO_CODECS
     select ENABLE_AUDIO_AEC
     select AUDIO_MIC_INPUT_DUAL_DMIC
+
+config BOARD_LOG_UART_PORT
+    int
+    default 0
+    ---help---
+        Route the log/console UART to UART0, which is the CH343 port
+        shared with the T5 bootROM download pins.

@@ -146,6 +146,12 @@ choice
             rsource "./NICEMCU_T5_0_96ISP/Kconfig"
         endif
 
+    config BOARD_CHOICE_T5AI_DUAL_DMIC_TEST
+        bool "T5AI_DUAL_DMIC_TEST"
+        if (BOARD_CHOICE_T5AI_DUAL_DMIC_TEST)
+            rsource "./T5AI_DUAL_DMIC_TEST/Kconfig"
+        endif
+
 # <new-board-add: This line cannot be deleted or modified>
 
 endchoice

@@ -150,6 +150,7 @@ endforeach()
 target_include_directories(tuyaopen-headers INTERFACE
     ${TOP_BINARY_DIR}/include
     ${TOP_SOURCE_DIR}/src/common/include
+    ${TOP_SOURCE_DIR}/tuyaopen-core/port/tuyaopen/interface
     ${PLATFORM_PUBINC}
 )
 # Optional platform-owned lwIP view for core translation units only (it must

@@ -13,6 +13,8 @@
 
 #include "board_com_api.h"
 
+#define BOARD_SPEAKER_EN_PIN TUYA_GPIO_NUM_26
+
 OPERATE_RET __board_register_audio(void)
 {
     OPERATE_RET rt = OPRT_OK;
@@ -27,7 +29,7 @@ OPERATE_RET __board_register_audio(void)
     cfg.data_bits        = TKL_AUDIO_DATABITS_16;
     cfg.channel          = TKL_AUDIO_CHANNEL_MONO;
     cfg.spk_sample_rate  = TKL_AUDIO_SAMPLE_16K;
-    cfg.spk_pin          = -1;
+    cfg.spk_pin          = BOARD_SPEAKER_EN_PIN;
     cfg.spk_pin_polarity = TUYA_GPIO_LEVEL_LOW;
 
     TUYA_CALL_ERR_RETURN(tdd_audio_register(AUDIO_CODEC_NAME, cfg));
@@ -38,6 +40,8 @@ OPERATE_RET __board_register_audio(void)
 
 OPERATE_RET board_register_hardware(void)
 {
+    OPERATE_RET rt = OPRT_OK;
+
     TUYA_CALL_ERR_LOG(__board_register_audio());
 
     return OPRT_OK;
