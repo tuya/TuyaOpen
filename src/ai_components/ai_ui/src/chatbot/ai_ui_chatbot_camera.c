@@ -57,6 +57,7 @@ LV_IMG_DECLARE(icon_photo_app);
 #define CAMERA_SHUTTER_SIZE           64
 #define CAMERA_THUMB_BUTTON_SIZE      52
 #define CAMERA_CONTROL_BOTTOM_MARGIN  40
+#define CAMERA_TITLE_TOP_OFFSET       20
 
 static struct {
     lv_obj_t *entry;
@@ -791,7 +792,7 @@ void ai_ui_chatbot_camera_init(lv_obj_t *screen)
     lv_obj_set_style_pad_hor(title, 12, 0);
     lv_obj_set_style_pad_ver(title, 5, 0);
     lv_label_set_text(title, "相机");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, ALBUM_HEADER_TOP);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, CAMERA_TITLE_TOP_OFFSET);
 
     lv_obj_t *close = __overlay_button(sg_chatbot_camera.page, LV_ALIGN_TOP_LEFT, 60, 60,
                                        CAMERA_PAGE_BUTTON_SIZE);
