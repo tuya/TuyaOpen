@@ -403,8 +403,19 @@ static OPERATE_RET __jpeg_scale(const TAL_IMAGE_JPEG_SCALE_IN_T *in,
         return rt;
     }
 
-    /* Step 3: decode JPEG to full-resolution raw buffer */
-    uint32_t decode_size = (uint32_t)info.width * info.height * bpp;
+    /* Step 3: decode at the smallest power-of-two size that still covers the
+     * output. The decoder scales during decode, so the intermediate buffer
+     * stays small instead of always holding a full-resolution frame. */
+    uint16_t dec_w = info.width;
+    uint16_t dec_h = info.height;
+    uint8_t  dec_scale = 0;
+    while (dec_scale < 3 && (dec_w >> 1u) >= out_w && (dec_h >> 1u) >= out_h) {
+        dec_scale++;
+        dec_w = (uint16_t)(dec_w >> 1u);
+        dec_h = (uint16_t)(dec_h >> 1u);
+    }
+
+    uint32_t decode_size = (uint32_t)dec_w * dec_h * bpp;
     uint8_t *decode_buf  = (uint8_t *)Malloc(decode_size);
     if (!decode_buf) {
         PR_ERR("malloc %u bytes failed for JPEG decode", decode_size);
@@ -414,8 +425,8 @@ static OPERATE_RET __jpeg_scale(const TAL_IMAGE_JPEG_SCALE_IN_T *in,
     TAL_IMAGE_JPEG_OUTPUT_T jpeg_out = {
         .out_buf      = decode_buf,
         .out_buf_size = decode_size,
-        .out_width    = info.width,
-        .out_height   = info.height,
+        .out_width    = dec_w,
+        .out_height   = dec_h,
     };
 
     rt = decode(in->data, in->size, &jpeg_out);
@@ -430,8 +441,8 @@ static OPERATE_RET __jpeg_scale(const TAL_IMAGE_JPEG_SCALE_IN_T *in,
         .method     = in->method,
         .mode       = TAL_IMAGE_SCALE_MODE_SIZE,
         .buf        = decode_buf,
-        .width      = info.width,
-        .height     = info.height,
+        .width      = dec_w,
+        .height     = dec_h,
         .out_width  = out_w,
         .out_height = out_h,
     };

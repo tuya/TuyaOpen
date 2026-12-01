@@ -69,6 +69,57 @@ static void __jpeg_decode_mutex_ensure(void)
 }
 #endif
 
+/* Pick the smallest power-of-two decode scale that still covers the target,
+ * so callers never need a full-resolution intermediate buffer. */
+static uint8_t __jpeg_pick_scale(uint16_t src_w, uint16_t src_h, uint16_t out_w, uint16_t out_h,
+                                 uint16_t *dec_w, uint16_t *dec_h)
+{
+    uint8_t  scale = 0;
+    uint16_t w     = src_w;
+    uint16_t h     = src_h;
+
+    while (scale < 3 && (w >> 1u) >= out_w && (h >> 1u) >= out_h) {
+        scale++;
+        w = (uint16_t)(w >> 1u);
+        h = (uint16_t)(h >> 1u);
+    }
+    *dec_w = w;
+    *dec_h = h;
+    return scale;
+}
+
+/* Nearest-neighbor scale of RGB565 / RGB888 images */
+static void __rgb565_scale_nn(const uint8_t *src, uint16_t sw, uint16_t sh,
+                              uint8_t *dst, uint16_t dw, uint16_t dh)
+{
+    const uint16_t *s16 = (const uint16_t *)src;
+    uint16_t       *d16 = (uint16_t *)dst;
+
+    for (uint16_t dy = 0; dy < dh; dy++) {
+        uint32_t sy = (uint32_t)dy * sh / dh;
+        for (uint16_t dx = 0; dx < dw; dx++) {
+            uint32_t sx = (uint32_t)dx * sw / dw;
+            d16[(uint32_t)dy * dw + dx] = s16[sy * sw + sx];
+        }
+    }
+}
+
+static void __rgb888_scale_nn(const uint8_t *src, uint16_t sw, uint16_t sh,
+                              uint8_t *dst, uint16_t dw, uint16_t dh)
+{
+    for (uint16_t dy = 0; dy < dh; dy++) {
+        uint32_t sy = (uint32_t)dy * sh / dh;
+        for (uint16_t dx = 0; dx < dw; dx++) {
+            uint32_t sx = (uint32_t)dx * sw / dw;
+            const uint8_t *s = src + ((uint32_t)sy * sw + sx) * 3u;
+            uint8_t       *d = dst + ((uint32_t)dy * dw + dx) * 3u;
+            d[0] = s[0];
+            d[1] = s[1];
+            d[2] = s[2];
+        }
+    }
+}
+
 /* Nearest-neighbor scale of an 8-bit grayscale image */
 static void __gray_scale_nn(const uint8_t *src, uint16_t sw, uint16_t sh,
                              uint8_t *dst, uint16_t dw, uint16_t dh)
@@ -368,20 +419,47 @@ OPERATE_RET tal_image_jpeg_decode_rgb565(const uint8_t *jpeg_data,
             Free(workbuf);
             return OPRT_COM_ERROR;
         }
-        if (jd.width != out->out_width || jd.height != out->out_height) {
+        if (out->out_width == 0 || out->out_height == 0 ||
+            out->out_width > jd.width || out->out_height > jd.height) {
             Free(workbuf);
             return OPRT_INVALID_PARM;
         }
+
+        uint16_t dec_w = 0, dec_h = 0;
+        uint8_t  dec_scale = __jpeg_pick_scale(jd.width, jd.height, out->out_width, out->out_height,
+                                               &dec_w, &dec_h);
         __jpeg_decode_mutex_ensure();
-        tal_mutex_lock(sg_jpeg_decode_mutex);
-        s_out_ctx.out_buf    = out->out_buf;
-        s_out_ctx.out_width  = out->out_width;
-        s_out_ctx.out_height = out->out_height;
-        rc                   = jd_decomp(&jd, tjpgd_outfunc_rgb565, 0);
-        tal_mutex_unlock(sg_jpeg_decode_mutex);
-        Free(workbuf);
-        if (rc != JDR_OK) {
-            return OPRT_COM_ERROR;
+        if (dec_w == out->out_width && dec_h == out->out_height) {
+            tal_mutex_lock(sg_jpeg_decode_mutex);
+            s_out_ctx.out_buf    = out->out_buf;
+            s_out_ctx.out_width  = out->out_width;
+            s_out_ctx.out_height = out->out_height;
+            rc                   = jd_decomp(&jd, tjpgd_outfunc_rgb565, dec_scale);
+            tal_mutex_unlock(sg_jpeg_decode_mutex);
+            Free(workbuf);
+            if (rc != JDR_OK) {
+                return OPRT_COM_ERROR;
+            }
+        } else {
+            uint32_t tmp_size = (uint32_t)dec_w * dec_h * 2u;
+            uint8_t *tmp      = (uint8_t *)Malloc(tmp_size);
+            if (tmp == NULL) {
+                Free(workbuf);
+                return OPRT_MALLOC_FAILED;
+            }
+            tal_mutex_lock(sg_jpeg_decode_mutex);
+            s_out_ctx.out_buf    = tmp;
+            s_out_ctx.out_width  = dec_w;
+            s_out_ctx.out_height = dec_h;
+            rc                   = jd_decomp(&jd, tjpgd_outfunc_rgb565, dec_scale);
+            tal_mutex_unlock(sg_jpeg_decode_mutex);
+            Free(workbuf);
+            if (rc != JDR_OK) {
+                Free(tmp);
+                return OPRT_COM_ERROR;
+            }
+            __rgb565_scale_nn(tmp, dec_w, dec_h, out->out_buf, out->out_width, out->out_height);
+            Free(tmp);
         }
     }
 #endif
@@ -447,20 +525,47 @@ OPERATE_RET tal_image_jpeg_decode_rgb888(const uint8_t *jpeg_data,
             Free(workbuf);
             return OPRT_COM_ERROR;
         }
-        if (jd.width != out->out_width || jd.height != out->out_height) {
+        if (out->out_width == 0 || out->out_height == 0 ||
+            out->out_width > jd.width || out->out_height > jd.height) {
             Free(workbuf);
             return OPRT_INVALID_PARM;
         }
+
+        uint16_t dec_w = 0, dec_h = 0;
+        uint8_t  dec_scale = __jpeg_pick_scale(jd.width, jd.height, out->out_width, out->out_height,
+                                               &dec_w, &dec_h);
         __jpeg_decode_mutex_ensure();
-        tal_mutex_lock(sg_jpeg_decode_mutex);
-        s_out_ctx.out_buf    = out->out_buf;
-        s_out_ctx.out_width  = out->out_width;
-        s_out_ctx.out_height = out->out_height;
-        rc                   = jd_decomp(&jd, tjpgd_outfunc_rgb888, 0);
-        tal_mutex_unlock(sg_jpeg_decode_mutex);
-        Free(workbuf);
-        if (rc != JDR_OK) {
-            return OPRT_COM_ERROR;
+        if (dec_w == out->out_width && dec_h == out->out_height) {
+            tal_mutex_lock(sg_jpeg_decode_mutex);
+            s_out_ctx.out_buf    = out->out_buf;
+            s_out_ctx.out_width  = out->out_width;
+            s_out_ctx.out_height = out->out_height;
+            rc                   = jd_decomp(&jd, tjpgd_outfunc_rgb888, dec_scale);
+            tal_mutex_unlock(sg_jpeg_decode_mutex);
+            Free(workbuf);
+            if (rc != JDR_OK) {
+                return OPRT_COM_ERROR;
+            }
+        } else {
+            uint32_t tmp_size = (uint32_t)dec_w * dec_h * 3u;
+            uint8_t *tmp      = (uint8_t *)Malloc(tmp_size);
+            if (tmp == NULL) {
+                Free(workbuf);
+                return OPRT_MALLOC_FAILED;
+            }
+            tal_mutex_lock(sg_jpeg_decode_mutex);
+            s_out_ctx.out_buf    = tmp;
+            s_out_ctx.out_width  = dec_w;
+            s_out_ctx.out_height = dec_h;
+            rc                   = jd_decomp(&jd, tjpgd_outfunc_rgb888, dec_scale);
+            tal_mutex_unlock(sg_jpeg_decode_mutex);
+            Free(workbuf);
+            if (rc != JDR_OK) {
+                Free(tmp);
+                return OPRT_COM_ERROR;
+            }
+            __rgb888_scale_nn(tmp, dec_w, dec_h, out->out_buf, out->out_width, out->out_height);
+            Free(tmp);
         }
     }
 #endif
