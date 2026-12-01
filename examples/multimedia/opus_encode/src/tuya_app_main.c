@@ -61,6 +61,33 @@ static uint32_t benchmark_cycles(void)
 #endif
 }
 
+static OpusEncoder *benchmark_opus_create(int sample_rate, int channels, int application, int *error)
+{
+    int size = opus_encoder_get_size(channels);
+    if (size <= 0) {
+        *error = OPUS_BAD_ARG;
+        return NULL;
+    }
+
+    OpusEncoder *encoder = (OpusEncoder *)tal_malloc((uint32_t)size);
+    if (encoder == NULL) {
+        *error = OPUS_ALLOC_FAIL;
+        return NULL;
+    }
+
+    *error = opus_encoder_init(encoder, sample_rate, channels, application);
+    if (*error != OPUS_OK) {
+        tal_free(encoder);
+        return NULL;
+    }
+    return encoder;
+}
+
+static void benchmark_opus_destroy(OpusEncoder *encoder)
+{
+    tal_free(encoder);
+}
+
 #if defined(OPUS_BENCH_PROFILE) && OPUS_BENCH_PROFILE
 #include "opus_profile.h"
 static int      profile_active;
@@ -171,7 +198,7 @@ typedef struct {
 static int benchmark_round(int complexity, int round, OPUS_BENCH_RESULT_T *result)
 {
     int          error;
-    OpusEncoder *encoder = opus_encoder_create(TEST_AUDIO_SAMPLE_RATE, 1, OPUS_APPLICATION_VOIP, &error);
+    OpusEncoder *encoder = benchmark_opus_create(TEST_AUDIO_SAMPLE_RATE, 1, OPUS_APPLICATION_VOIP, &error);
     if (encoder == NULL || error != OPUS_OK) {
         PR_ERR("opus_encoder_create: %s", opus_strerror(error));
         return -1;
@@ -182,7 +209,7 @@ static int benchmark_round(int complexity, int round, OPUS_BENCH_RESULT_T *resul
         (error = opus_encoder_ctl(encoder, OPUS_SET_VBR(0))) != OPUS_OK ||
         (error = opus_encoder_ctl(encoder, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE))) != OPUS_OK) {
         PR_ERR("opus_encoder_ctl: %s", opus_strerror(error));
-        opus_encoder_destroy(encoder);
+        benchmark_opus_destroy(encoder);
         return -1;
     }
 
@@ -191,7 +218,7 @@ static int benchmark_round(int complexity, int round, OPUS_BENCH_RESULT_T *resul
     error = opus_encode(encoder, test_audio_pcm, TEST_AUDIO_FRAME_SIZE, packet, sizeof(packet));
     if (error < 0 || (error = opus_encoder_ctl(encoder, OPUS_RESET_STATE)) != OPUS_OK) {
         PR_ERR("Opus warmup/reset: %s", opus_strerror(error));
-        opus_encoder_destroy(encoder);
+        benchmark_opus_destroy(encoder);
         return -1;
     }
 
@@ -218,7 +245,7 @@ static int benchmark_round(int complexity, int round, OPUS_BENCH_RESULT_T *resul
             cycles += (uint32_t)(cycle_end - cycle_start);
             if (bytes < 0) {
                 PR_ERR("opus_encode frame %u: %s", frames, opus_strerror(bytes));
-                opus_encoder_destroy(encoder);
+        benchmark_opus_destroy(encoder);
                 return -1;
             }
             elapsed_us += duration;
@@ -252,7 +279,7 @@ static int benchmark_round(int complexity, int round, OPUS_BENCH_RESULT_T *resul
 #if defined(OPUS_BENCH_PROFILE) && OPUS_BENCH_PROFILE
     profile_active = 0;
 #endif
-    opus_encoder_destroy(encoder);
+    benchmark_opus_destroy(encoder);
 
     uint64_t audio_ms = (uint64_t)frames * TEST_AUDIO_FRAME_MS;
     uint64_t avg_us   = elapsed_us / frames;

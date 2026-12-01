@@ -1,0 +1,4 @@
+#ifndef TEST_TUYA_AI_PROTOCOL_H
+#define TEST_TUYA_AI_PROTOCOL_H
+
+#endif
