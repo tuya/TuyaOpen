@@ -119,6 +119,24 @@ OPERATE_RET ai_ui_page_close(void)
     return rt;
 }
 
+OPERATE_RET ai_ui_page_prev(void)
+{
+    if (sg_current_page < AI_UI_PAGE_MAX && sg_page_intfs[sg_current_page].prev) {
+        return sg_page_intfs[sg_current_page].prev();
+    }
+
+    return OPRT_NOT_SUPPORTED;
+}
+
+OPERATE_RET ai_ui_page_next(void)
+{
+    if (sg_current_page < AI_UI_PAGE_MAX && sg_page_intfs[sg_current_page].next) {
+        return sg_page_intfs[sg_current_page].next();
+    }
+
+    return OPRT_NOT_SUPPORTED;
+}
+
 AI_UI_PAGE_E ai_ui_page_get_current(void)
 {
     return sg_current_page;

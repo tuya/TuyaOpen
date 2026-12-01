@@ -414,11 +414,16 @@ static void __ui_disp_msg_handle(AI_UI_MSG_T *msg_data)
             break;
 
         case AI_UI_DISP_ALBUM_VIEW_NEXT:
-            ai_ui_image_album_view_next();
+            /* Prefer the active page's own navigation; fall back to the shared album view. */
+            if (ai_ui_page_next() != OPRT_OK) {
+                ai_ui_image_album_view_next();
+            }
             break;
 
         case AI_UI_DISP_ALBUM_VIEW_PREV:
-            ai_ui_image_album_view_prev();
+            if (ai_ui_page_prev() != OPRT_OK) {
+                ai_ui_image_album_view_prev();
+            }
             break;
 
         case AI_UI_DISP_ALBUM_VIEW_ALL:

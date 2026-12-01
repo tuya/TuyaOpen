@@ -35,6 +35,8 @@ typedef enum {
 typedef struct {
     OPERATE_RET (*open)(void *arg);
     OPERATE_RET (*close)(void);
+    OPERATE_RET (*prev)(void);
+    OPERATE_RET (*next)(void);
 } AI_UI_PAGE_INTFS_T;
 
 /***********************************************************
@@ -67,6 +69,22 @@ OPERATE_RET ai_ui_page_open(AI_UI_PAGE_E page, void *arg);
  * @return OPERATE_RET OPRT_OK on success.
  */
 OPERATE_RET ai_ui_page_close(void);
+
+/**
+ * @brief Show the previous item of the current page.
+ *        Only pages that provide a prev callback support this.
+ *
+ * @return OPERATE_RET OPRT_OK on success, OPRT_NOT_SUPPORTED otherwise.
+ */
+OPERATE_RET ai_ui_page_prev(void);
+
+/**
+ * @brief Show the next item of the current page.
+ *        Only pages that provide a next callback support this.
+ *
+ * @return OPERATE_RET OPRT_OK on success, OPRT_NOT_SUPPORTED otherwise.
+ */
+OPERATE_RET ai_ui_page_next(void);
 
 /**
  * @brief Get the currently active page.
