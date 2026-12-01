@@ -657,21 +657,12 @@ static OPERATE_RET __wait_spk_flow_ready(TY_UART_CTX_T *ctx)
         TUYA_GPIO_LEVEL_E level = TUYA_GPIO_LEVEL_LOW;
         TUYA_CALL_ERR_RETURN(tkl_gpio_read(ctx->cfg.spk_flow_pin, &level));
         if (level == ctx->cfg.spk_flow_active_level) {
-            if (ctx->spk_flow_waiting) {
-                ctx->spk_flow_waiting = false;
-                waited_ms = (uint32_t)(tal_system_get_millisecond() - start_ms);
-                PR_DEBUG("Tuya UART audio SPK flow resumed after %lums total=%lu",
-                         (unsigned long)waited_ms,
-                         (unsigned long)ctx->spk_flow_wait_count);
-            }
+            ctx->spk_flow_waiting = false;
             return OPRT_OK;
         }
         if (!ctx->spk_flow_waiting) {
             ctx->spk_flow_waiting = true;
             ctx->spk_flow_wait_count++;
-            PR_DEBUG("Tuya UART audio SPK flow wait start seq=%u total=%lu",
-                     (unsigned)ctx->spk_sequence,
-                     (unsigned long)ctx->spk_flow_wait_count);
         }
         waited_ms = (uint32_t)(tal_system_get_millisecond() - start_ms);
         if (waited_ms >= TY_UART_SPK_FLOW_TIMEOUT_MS) {
