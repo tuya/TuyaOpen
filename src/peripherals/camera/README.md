@@ -77,15 +77,15 @@ tos.py build
 
 示例周期性调用同步拍照并输出大小、CRC 和耗时。示例中的一秒间隔只用于测试节奏，不是拍照 API 的延时。
 
-聊天机器人仅本地预览配置（保留 Chatbot UI，圆屏摄像头图标）：
+聊天机器人统一使用 Desk Buddy 主配置（包含 Chatbot UI、预览、拍照和相册）：
 
 ```powershell
 Set-Location D:\TuyaOpen\apps\tuya.ai\your_chat_bot
-tos.py config choice -c GD32H77EI_DESK_BUDDY_CAMERA_PREVIEW.config
+tos.py config choice -c GD32H77EI_DESK_BUDDY.config
 tos.py build
 ```
 
-该配置默认预览 camera2，不启用拍照、JPEG 编码和相册。接入与操作说明见
+该配置默认使用 camera2，并启用预览、拍照、JPEG 编码和相册。接入与操作说明见
 [your_chat_bot 本地预览](../../../apps/tuya.ai/your_chat_bot/CAMERA_PREVIEW.md)。
 对应的预览 ARM 测试为：
 

@@ -3,7 +3,7 @@
 本配置保留 Chatbot 表情与聊天 UI，在圆屏下方中央增加摄像头图标。
 点击进入预览，点击下方关闭图标返回聊天界面。不使用微信式 UI。
 
-本轮只接本地预览，不启用拍照、JPEG 编码、相册或 MCP 拍照工具。
+当前统一使用 `GD32H77EI_DESK_BUDDY.config`，同时启用本地预览、拍照、JPEG 编码和相册。
 已知偶发绿线单独记录，暂缓排查，见
 [摄像头示例验证记录](../../../examples/peripherals/camera/output_display_roi/VALIDATION.md)。
 
@@ -14,14 +14,14 @@
 ```powershell
 . .\export.ps1
 Set-Location apps/tuya.ai/your_chat_bot
-tos.py config choice -c GD32H77EI_DESK_BUDDY_CAMERA_PREVIEW.config
+tos.py config choice -c GD32H77EI_DESK_BUDDY.config
 tos.py build
 $env:GD32H77X_SWD_FREQ_HZ='10000000'
 tos.py flash -p 202608131200
 ```
 
 设备 ID 为本次实机的 DAP，换调试器后需重新枚举。
-原 `GD32H77EI_DESK_BUDDY.config` 保留，预览版使用独立配置文件。
+Desk Buddy 只保留 `GD32H77EI_DESK_BUDDY.config` 一个主配置。
 
 ## 配置与数据路径
 
