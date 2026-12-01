@@ -41,6 +41,10 @@ static bool sg_camera_open;
 static TDL_BUTTON_HANDLE sg_button;
 static uint32_t sg_switch_requests;
 #endif
+volatile int32_t g_display_open_rt = 0x7FFFFFFF;
+volatile int32_t g_camera_open_rt = 0x7FFFFFFF;
+volatile uint32_t g_camera_frame_cb_calls;
+volatile uint32_t g_camera_last_frame_len;
 
 static uint8_t sg_yuv_band[CAMERA_WIDTH * SOURCE_BAND_LINES_MAX * 2U] __attribute__((aligned(32)));
 static uint8_t sg_source_band[CAMERA_WIDTH * SOURCE_BAND_LINES_MAX * 2U]
@@ -108,6 +112,8 @@ static OPERATE_RET __camera_render_frame(TDL_CAMERA_HANDLE_T camera,
     static uint32_t last_frame_ms;
 
     (void)camera;
+    ++g_camera_frame_cb_calls;
+    g_camera_last_frame_len = frame != NULL ? frame->data_len : 0U;
 
     if (frame == NULL || frame->data == NULL ||
         frame->width != CAMERA_WIDTH || frame->height != CAMERA_HEIGHT ||
@@ -261,6 +267,7 @@ static OPERATE_RET __display_init(void)
     }
 
     rt = tdl_disp_dev_open(sg_display);
+    g_display_open_rt = rt;
     if (rt != OPRT_OK) {
         return rt;
     }
@@ -321,6 +328,7 @@ static OPERATE_RET __camera_init(char *name)
     cfg.get_frame_cb = __camera_frame_cb;
 
     rt = tdl_camera_dev_open(sg_camera, &cfg);
+    g_camera_open_rt = rt;
     if (rt == OPRT_OK) {
         sg_frame_count = 0U;
         sg_camera_open = true;
