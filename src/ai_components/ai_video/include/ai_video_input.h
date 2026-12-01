@@ -44,6 +44,20 @@ typedef struct {
 */
 OPERATE_RET ai_video_init(void);
 OPERATE_RET ai_video_deinit(void);
+
+/**
+@brief Get the camera device name currently used for preview
+@return const char* Registered device name
+*/
+const char *ai_video_get_device(void);
+
+/**
+@brief Switch the preview camera device (e.g. front/back). Reopens an
+       already-running preview with the new device.
+@param name Registered camera device name
+@return OPERATE_RET Operation result
+*/
+OPERATE_RET ai_video_set_device(const char *name);
 /* Synchronous snapshot; application worker only. Release with
  * tdl_camera_frame_release(). */
 OPERATE_RET ai_video_take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo);

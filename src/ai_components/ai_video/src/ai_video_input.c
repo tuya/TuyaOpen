@@ -5,8 +5,10 @@
 #include "tal_api.h"
 #include "tdl_camera_manage.h"
 #include "ai_video_input.h"
+#include <string.h>
 
 static TDL_CAMERA_HANDLE_T sg_camera_hdl;
+static const char        *sg_device_name = COMP_AI_VIDEO_DEVICE_NAME;
 static AI_VIDEO_FLUSH_CB   sg_disp_flush_cb;
 static bool                sg_is_disp_started;
 
@@ -30,9 +32,9 @@ OPERATE_RET ai_video_init(void)
     if (sg_camera_hdl != NULL) {
         return OPRT_OK;
     }
-    TDL_CAMERA_HANDLE_T camera = tdl_camera_find_dev(COMP_AI_VIDEO_DEVICE_NAME);
+    TDL_CAMERA_HANDLE_T camera = tdl_camera_find_dev(sg_device_name);
     if (camera == NULL) {
-        PR_ERR("AI preview camera %s not found", COMP_AI_VIDEO_DEVICE_NAME);
+        PR_ERR("AI preview camera %s not found", sg_device_name);
         return OPRT_NOT_FOUND;
     }
     cfg.width               = COMP_AI_VIDEO_WIDTH;
@@ -43,7 +45,7 @@ OPERATE_RET ai_video_init(void)
     rt                      = tdl_camera_dev_open(camera, &cfg);
     if (rt == OPRT_OK) {
         sg_camera_hdl = camera;
-        PR_NOTICE("AI preview %s opened: %ux%u YUV422 @ %u fps", COMP_AI_VIDEO_DEVICE_NAME, cfg.width, cfg.height,
+        PR_NOTICE("AI preview %s opened: %ux%u YUV422 @ %u fps", sg_device_name, cfg.width, cfg.height,
                   cfg.fps);
     }
     return rt;
@@ -58,6 +60,34 @@ OPERATE_RET ai_video_deinit(void)
         sg_camera_hdl = NULL;
     }
     return rt;
+}
+
+/* Return the camera device currently selected for preview. */
+const char *ai_video_get_device(void)
+{
+    return sg_device_name;
+}
+
+/* Switch between the registered camera devices. Reopens the preview when it
+ * is already running; the flush callback is preserved. */
+OPERATE_RET ai_video_set_device(const char *name)
+{
+    if (name == NULL || name[0] == '\0') {
+        return OPRT_INVALID_PARM;
+    }
+    if (strcmp(name, sg_device_name) == 0) {
+        return OPRT_OK;
+    }
+
+    bool reopen = (sg_camera_hdl != NULL);
+    if (reopen) {
+        ai_video_deinit();
+    }
+    sg_device_name = name;
+    if (reopen) {
+        return ai_video_init();
+    }
+    return OPRT_OK;
 }
 
 OPERATE_RET ai_video_take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo)
