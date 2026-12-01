@@ -19,6 +19,9 @@
 #endif
 #include "tdd_audio_ty_uart.h"
 #include "tdd_button_gpio.h"
+#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1)
+#include "image_album.h"
+#endif
 
 #define BOARD_LCD_WIDTH                 360U
 #define BOARD_LCD_HEIGHT                360U
@@ -350,9 +353,28 @@ static OPERATE_RET __board_register_camera(void)
     return rt;
 }
 
+#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1) && \
+    defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
+static OPERATE_RET __board_register_image_album_memory(void)
+{
+    const IMAGE_ALBUM_MEM_OPS_T ops = {
+        .alloc = tkl_system_psram_malloc,
+        .free  = tkl_system_psram_free,
+        .copy  = tkl_system_psram_memcpy,
+    };
+
+    return image_album_mem_ops_register(&ops);
+}
+#endif
+
 OPERATE_RET board_register_hardware(void)
 {
     OPERATE_RET rt = OPRT_OK;
+
+#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1) && \
+    defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
+    TUYA_CALL_ERR_RETURN(__board_register_image_album_memory());
+#endif
 
     /* CH9114 channel 1 is wired to USART0 PF4/PF5. */
     TUYA_CALL_ERR_RETURN(tkl_io_pinmux_config(TUYA_GPIO_NUM_84, TUYA_UART0_TX));
