@@ -49,6 +49,18 @@ static AI_PLAYLIST_HANDLE __s_tone_playlist = NULL;
 static AI_PLAYER_HANDLE __s_music_player = NULL;
 static AI_PLAYLIST_HANDLE __s_music_playlist = NULL;
 static AI_PLAYER_ALERT_CUSTOM_CB __s_alert_custom_cb = NULL;
+
+typedef struct {
+    BOOL_T active;
+    uint64_t host_start_ms;
+    uint64_t first_play_ms;
+    uint32_t packets;
+    uint32_t bytes;
+    uint32_t max_feed_ms;
+    uint32_t slow_feeds;
+} TTS_FEED_STATS_T;
+
+static TTS_FEED_STATS_T __s_tts_feed_stats;
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
@@ -173,6 +185,16 @@ static OPERATE_RET __player_event(void *data)
     /* Player finished or failed */
     if (event->state == AI_PLAYER_STOPPED) {
         PR_DEBUG("audio player -> stop event");
+        if (event->handle == __s_tone_player && __s_tts_feed_stats.active) {
+            uint64_t now_ms = tal_system_get_millisecond();
+            uint64_t playback_ms = __s_tts_feed_stats.first_play_ms ? now_ms - __s_tts_feed_stats.first_play_ms : 0;
+            PR_NOTICE("[AI_DOWNLINK] feeder bytes=%u packets=%u host_span=%llu ms playback=%llu ms max_feed=%u ms slow_feeds=%u",
+                      __s_tts_feed_stats.bytes, __s_tts_feed_stats.packets,
+                      (unsigned long long)(now_ms - __s_tts_feed_stats.host_start_ms),
+                      (unsigned long long)playback_ms, __s_tts_feed_stats.max_feed_ms,
+                      __s_tts_feed_stats.slow_feeds);
+            __s_tts_feed_stats.active = FALSE;
+        }
         if (!ai_audio_player_is_playing()) {
             ai_user_event_notify(AI_USER_EVT_PLAY_END, NULL);
         } else if (event->handle == __s_tone_player) {
@@ -197,6 +219,9 @@ static OPERATE_RET __player_event(void *data)
     }
     else if (event->state == AI_PLAYER_PLAYING) {
         PR_DEBUG("audio player -> playing start event");
+        if (event->handle == __s_tone_player && __s_tts_feed_stats.active && __s_tts_feed_stats.first_play_ms == 0) {
+            __s_tts_feed_stats.first_play_ms = tal_system_get_millisecond();
+        }
         if (event->handle == __s_tone_player && AI_PLAYER_PLAYING == tuya_ai_player_get_state(__s_music_player)) {
             /* TTS started while music is playing: duck music digital gain */
             PR_DEBUG("audio player -> tts start, duck music digital gain to %d",
@@ -405,6 +430,9 @@ OPERATE_RET ai_audio_play_tts_stream(AI_AUDIO_PLAYER_TTS_STATE_E state, AI_AUDIO
     switch(state) {
     case AI_AUDIO_PLAYER_TTS_START:
         PR_DEBUG("audio player -> tts stream start");
+        memset(&__s_tts_feed_stats, 0, sizeof(__s_tts_feed_stats));
+        __s_tts_feed_stats.active = TRUE;
+        __s_tts_feed_stats.host_start_ms = tal_system_get_millisecond();
         __s_tts_play_flag = TRUE;
         __s_tts_passthrough = __audio_can_passthrough(codec);
         ai_user_event_notify(AI_USER_EVT_TTS_PRE, NULL);
@@ -419,7 +447,18 @@ OPERATE_RET ai_audio_play_tts_stream(AI_AUDIO_PLAYER_TTS_STATE_E state, AI_AUDIO
     case AI_AUDIO_PLAYER_TTS_DATA:
         // PR_DEBUG("audio player -> tts stream data %d", len);        
         if (data && len > 0 && __s_tts_play_flag) {
-            TUYA_CALL_ERR_LOG(tuya_ai_player_feed(__s_tone_player, (uint8_t *)data, len));
+            uint64_t feed_start_ms = tal_system_get_millisecond();
+            OPERATE_RET feed_rt = tuya_ai_player_feed(__s_tone_player, (uint8_t *)data, len);
+            uint64_t feed_ms = tal_system_get_millisecond() - feed_start_ms;
+            if (feed_ms > __s_tts_feed_stats.max_feed_ms) {
+                __s_tts_feed_stats.max_feed_ms = (uint32_t)feed_ms;
+            }
+            if (feed_ms >= 100) {
+                __s_tts_feed_stats.slow_feeds++;
+            }
+            __s_tts_feed_stats.packets++;
+            __s_tts_feed_stats.bytes += (uint32_t)len;
+            TUYA_CALL_ERR_LOG(feed_rt);
         }
         ai_user_event_notify(AI_USER_EVT_TTS_DATA, NULL);
         break;

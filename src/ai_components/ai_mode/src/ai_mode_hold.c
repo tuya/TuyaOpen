@@ -40,6 +40,7 @@ do { \
 }while (0)
 
 #define AI_CHAT_WAKEUP_TIME_MS     (30 * 1000)      // 30sec
+#define AI_CHAT_THINK_TIME_MS      (10 * 1000)      // 10sec without NLG/player start
 
 /***********************************************************
 ***********************typedef define***********************
@@ -58,6 +59,8 @@ static AI_MODE_STATE_E sg_mode_cur_state = AI_MODE_STATE_INVALID;
 static bool            sg_is_wakeup = false;
 static TIMER_ID        sg_enter_idle_timer = NULL;
 static uint32_t        sg_wakeup_time_ms = AI_CHAT_WAKEUP_TIME_MS;
+static uint64_t        sg_upload_done_ms = 0;
+static uint64_t        sg_asr_done_ms = 0;
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
@@ -89,10 +92,13 @@ static void __ai_mode_enter_listen(void)
 
     sg_is_wakeup = true;
     ai_audio_input_wakeup_set(true);
+    sg_upload_done_ms = 0;
+    sg_asr_done_ms = 0;
 }
 
 static void __ai_mode_enter_upload(void)
 {
+    uint64_t start_ms = tal_system_get_millisecond();
     /* LISTEN arms the 30 s idle timer. UPLOAD can legitimately wait for the
      * cloud ASR while a slow uplink drains; leaving the timer armed races the
      * later UPLOAD->IDLE transition with the timer callback. */
@@ -103,6 +109,16 @@ static void __ai_mode_enter_upload(void)
 
     // stop vad, stop session
     tuya_ai_input_stop();
+
+    sg_upload_done_ms = tal_system_get_millisecond();
+    PR_NOTICE("[AI_TIMING] audio upload drained in %llu ms",
+              (unsigned long long)(sg_upload_done_ms - start_ms));
+}
+
+static void __ai_mode_enter_wait_asr(void)
+{
+    tal_sw_timer_start(sg_enter_idle_timer, sg_wakeup_time_ms, TAL_TIMER_ONCE);
+    ai_audio_input_wakeup_set(false);
 }
 
 static void __ai_mode_enter_think(void)
@@ -113,7 +129,7 @@ static void __ai_mode_enter_think(void)
     }
 #endif
 
-    tal_sw_timer_start(sg_enter_idle_timer, sg_wakeup_time_ms, TAL_TIMER_ONCE);
+    tal_sw_timer_start(sg_enter_idle_timer, AI_CHAT_THINK_TIME_MS, TAL_TIMER_ONCE);
 
     ai_audio_input_wakeup_set(false);
 }
@@ -138,6 +154,7 @@ static void __ai_mode_enter_idle_time_cb(TIMER_ID timer_id, void *arg)
         return;
     } 
 
+    PR_WARN("mode hold %s timeout, returning to IDLE", ai_get_mode_state_str(sg_mode_set_state));
     MODE_STATE_CHANGE(sg_mode_set_state, AI_MODE_STATE_IDLE);
 }
 
@@ -206,6 +223,15 @@ static OPERATE_RET __ai_mode_hold_task(void *args)
         break;
         case AI_MODE_STATE_UPLOAD: {
             __ai_mode_enter_upload();
+            sg_mode_cur_state = AI_MODE_STATE_UPLOAD;
+            ai_user_event_notify(AI_USER_EVT_MODE_STATE_UPDATE, (void *)sg_mode_cur_state);
+            if (sg_mode_set_state == AI_MODE_STATE_UPLOAD) {
+                MODE_STATE_CHANGE(sg_mode_set_state, AI_MODE_STATE_WAIT_ASR);
+            }
+            return OPRT_OK;
+        }
+        case AI_MODE_STATE_WAIT_ASR: {
+            __ai_mode_enter_wait_asr();
         }
         break;
         case AI_MODE_STATE_THINK: {
@@ -236,16 +262,39 @@ static OPERATE_RET __ai_mode_hold_handle_event(AI_NOTIFY_EVENT_T *event)
     }
 
     switch (event->type) {
-        case AI_USER_EVT_ASR_EMPTY:
+        case AI_USER_EVT_ASR_EMPTY: {
+            if (sg_upload_done_ms != 0) {
+                PR_NOTICE("[AI_TIMING] empty ASR returned after upload drained in %llu ms",
+                          (unsigned long long)(tal_system_get_millisecond() - sg_upload_done_ms));
+            }
+            MODE_STATE_CHANGE(sg_mode_set_state, AI_MODE_STATE_IDLE);
+        }
+        break;
         case AI_USER_EVT_ASR_ERROR: {
             MODE_STATE_CHANGE(sg_mode_set_state, AI_MODE_STATE_IDLE);
         }
         break;
         case AI_USER_EVT_ASR_OK: {
+            sg_asr_done_ms = tal_system_get_millisecond();
+            if (sg_upload_done_ms != 0) {
+                PR_NOTICE("[AI_TIMING] ASR returned after upload drained in %llu ms",
+                          (unsigned long long)(sg_asr_done_ms - sg_upload_done_ms));
+            }
             MODE_STATE_CHANGE(sg_mode_set_state, AI_MODE_STATE_THINK);
         }
         break;
+        case AI_USER_EVT_TEXT_STREAM_START: {
+            if (sg_asr_done_ms != 0) {
+                PR_NOTICE("[AI_TIMING] NLG started after ASR in %llu ms",
+                          (unsigned long long)(tal_system_get_millisecond() - sg_asr_done_ms));
+            }
+        }
+        break;
         case AI_USER_EVT_TTS_PRE: {
+            if (sg_asr_done_ms != 0) {
+                PR_NOTICE("[AI_TIMING] TTS started after ASR in %llu ms",
+                          (unsigned long long)(tal_system_get_millisecond() - sg_asr_done_ms));
+            }
             MODE_STATE_CHANGE(sg_mode_set_state, AI_MODE_STATE_SPEAK);
         }
         break;

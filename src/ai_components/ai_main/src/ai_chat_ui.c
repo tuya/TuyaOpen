@@ -85,6 +85,15 @@ static void __ai_chat_disp_mode_state(AI_MODE_STATE_E state)
 #endif
         ai_ui_disp_msg(AI_UI_DISP_STATUS, (uint8_t *)status, strlen(status));
         break;
+    case AI_MODE_STATE_WAIT_ASR:
+    case AI_MODE_STATE_THINK:
+#if defined(ENABLE_AI_CHAT_GUI_GUIDED_WECHAT) && (ENABLE_AI_CHAT_GUI_GUIDED_WECHAT == 1)
+        status = ai_ui_locale_tr(THINKING, "Thinking");
+#else
+        status = THINKING;
+#endif
+        ai_ui_disp_msg(AI_UI_DISP_STATUS, (uint8_t *)status, strlen(status));
+        break;
     default:
         break;
     }

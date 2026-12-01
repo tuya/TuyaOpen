@@ -47,6 +47,66 @@
 ***********************************************************/
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
 static uint16_t __s_audio_codec_type = AI_AUDIO_CODEC_MP3;
+
+typedef struct {
+    BOOL_T active;
+    uint64_t start_ms;
+    uint64_t first_data_ms;
+    uint64_t last_data_ms;
+    uint32_t packets;
+    uint32_t bytes;
+    uint32_t max_gap_ms;
+} AI_DOWNLINK_STATS_T;
+
+static AI_DOWNLINK_STATS_T __s_downlink_stats;
+
+static void __downlink_stats_reset(void)
+{
+    memset(&__s_downlink_stats, 0, sizeof(__s_downlink_stats));
+    __s_downlink_stats.start_ms = tal_system_get_millisecond();
+    __s_downlink_stats.active = TRUE;
+}
+
+static void __downlink_stats_update(uint32_t len)
+{
+    uint64_t now_ms = tal_system_get_millisecond();
+
+    if (!__s_downlink_stats.active) {
+        __downlink_stats_reset();
+    }
+    if (__s_downlink_stats.packets > 0) {
+        uint64_t gap_ms = now_ms - __s_downlink_stats.last_data_ms;
+        if (gap_ms > __s_downlink_stats.max_gap_ms) {
+            __s_downlink_stats.max_gap_ms = (uint32_t)gap_ms;
+        }
+    } else {
+        __s_downlink_stats.first_data_ms = now_ms;
+    }
+    __s_downlink_stats.packets++;
+    __s_downlink_stats.bytes += len;
+    __s_downlink_stats.last_data_ms = now_ms;
+}
+
+static void __downlink_stats_report(void)
+{
+    if (!__s_downlink_stats.active) {
+        return;
+    }
+
+    uint64_t now_ms = tal_system_get_millisecond();
+    uint64_t first_ms = __s_downlink_stats.packets ? __s_downlink_stats.first_data_ms - __s_downlink_stats.start_ms : 0;
+    uint64_t span_ms = __s_downlink_stats.packets ? __s_downlink_stats.last_data_ms - __s_downlink_stats.first_data_ms : 0;
+    PR_NOTICE("[AI_DOWNLINK] codec=%u bytes=%u packets=%u first_data=%llu ms span=%llu ms max_gap=%u ms total=%llu ms",
+              __s_audio_codec_type, __s_downlink_stats.bytes, __s_downlink_stats.packets,
+              (unsigned long long)first_ms, (unsigned long long)span_ms,
+              __s_downlink_stats.max_gap_ms, (unsigned long long)(now_ms - __s_downlink_stats.start_ms));
+    __s_downlink_stats.active = FALSE;
+}
+#endif
+
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+#define AI_AGENT_OPUS_FRAME_MS 40U
+#define AI_AGENT_OPUS_BITRATE   16000U
 #endif
 /***********************************************************
 ***********************function define**********************
@@ -65,6 +125,7 @@ OPERATE_RET __ai_agent_event_cb(AI_EVENT_TYPE type, AI_PACKET_PT ptype, AI_EVENT
     if (AI_EVENT_START == type) {
         if (AI_PT_AUDIO == ptype) {
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
+            __downlink_stats_reset();
             /* Start audio player */
             ai_audio_play_tts_stream(AI_AUDIO_PLAYER_TTS_START, __s_audio_codec_type, NULL, 0);
 #endif
@@ -82,6 +143,7 @@ OPERATE_RET __ai_agent_event_cb(AI_EVENT_TYPE type, AI_PACKET_PT ptype, AI_EVENT
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
             /* Stop audio player */
             ai_audio_play_tts_stream(AI_AUDIO_PLAYER_TTS_STOP, __s_audio_codec_type, NULL, 0);
+            __downlink_stats_report();
 #endif
         }
     } else if (AI_EVENT_CHAT_EXIT == type) {
@@ -133,6 +195,9 @@ OPERATE_RET __ai_agent_media_data_cb(AI_PACKET_PT type, char *data, uint32_t len
     OPERATE_RET rt = OPRT_OK;
     if(type == AI_PT_AUDIO) {
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
+        if (len > 0) {
+            __downlink_stats_update(len);
+        }
         rt = ai_audio_play_tts_stream(AI_AUDIO_PLAYER_TTS_DATA, __s_audio_codec_type, (char*)data, len);
 #endif
     } else if(type == AI_PT_VIDEO) {
@@ -224,6 +289,19 @@ OPERATE_RET ai_agent_init(void)
     ai_agent_cfg.attr.audio.sample_rate = audio_info.capture.sample_rate;
     ai_agent_cfg.attr.audio.channels = audio_info.capture.sample_ch_num;
     ai_agent_cfg.attr.audio.bit_depth = audio_info.capture.sample_bits;
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+    ai_agent_cfg.attr.audio.frame_size =
+        (uint16_t)(audio_info.capture.sample_rate / 1000U * AI_AGENT_OPUS_FRAME_MS);
+    ai_agent_cfg.attr.audio.bitrate = AI_AGENT_OPUS_BITRATE;
+    ai_agent_cfg.attr.audio.vbr = 0U;
+    ai_agent_cfg.attr.audio.dtx = 0U;
+    ai_agent_cfg.attr.audio.complexity = 0U;
+    PR_NOTICE("audio uplink: opus %u Hz %u ch %u bps %u ms CBR; downlink: mp3",
+              (unsigned int)ai_agent_cfg.attr.audio.sample_rate,
+              (unsigned int)ai_agent_cfg.attr.audio.channels,
+              (unsigned int)ai_agent_cfg.attr.audio.bitrate,
+              (unsigned int)AI_AGENT_OPUS_FRAME_MS);
+#endif
 
     ai_agent_cfg.codec_enable         = TRUE;
 #endif

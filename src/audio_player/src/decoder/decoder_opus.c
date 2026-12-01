@@ -9,7 +9,7 @@
 
 #include "tal_api.h"
 
-#if defined(ENABLE_AI_PLAYER_DECODER_OGGOPUS) && (ENABLE_AI_PLAYER_DECODER_OGGOPUS == 1)
+#if defined(ENABLE_AI_PLAYER_DECODER_OPUS) && (ENABLE_AI_PLAYER_DECODER_OPUS == 1)
 #include "decoder_cfg.h"
 #include "./opus/opus.h"
 #include <string.h>
@@ -95,7 +95,7 @@ static int decoder_opus_process(void* handle, uint8_t *in_buf, int in_len,
                                      uint8_t *out_buf, int out_size, DECODER_OUTPUT_T *output)
 {
     DECODER_RAWOPUS_CTX_T *ctx = (DECODER_RAWOPUS_CTX_T *)handle;
-    if (!ctx || !out_buf || out_size <= 0 || !output) {
+    if (!ctx || !in_buf || in_len <= 0 || !out_buf || out_size <= 0 || !output) {
         return -1;
     }
 

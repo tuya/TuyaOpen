@@ -2649,6 +2649,7 @@ OPERATE_RET tuya_ai_basic_uuid_short(CHAR_T *uuid_str)
 STATIC OPERATE_RET __default_write(AI_PACKET_WRITER_T *writer, VOID *buf, UINT_T buf_len)
 {
     OPERATE_RET rt = OPRT_OK;
+    uint64_t start_ms = tal_system_get_millisecond();
     tuya_transporter_t transporter = (tuya_transporter_t)writer->user_data;
     if ((!transporter) || (!buf) || (buf_len == 0)) {
         PR_ERR("invalid parameter, transporter:%p, buf:%p, buf_len:%d", transporter, buf, buf_len);
@@ -2669,10 +2670,18 @@ STATIC OPERATE_RET __default_write(AI_PACKET_WRITER_T *writer, VOID *buf, UINT_T
                 tal_system_sleep(100);
             }
         } else {
-            PR_ERR("send to cloud failed, rt:%d, len:%d, err:%d", rt, remaining_len, tal_net_get_errno());
+            PR_ERR("send to cloud failed, rt:%d, len:%d, err:%d, elapsed=%llu ms", rt,
+                   remaining_len, tal_net_get_errno(),
+                   (unsigned long long)(tal_system_get_millisecond() - start_ms));
             return OPRT_COM_ERROR;
         }
     }
-    PR_TRACE("send success, total bytes sent: %d, sequence %d", bytes_sent, ai_basic_proto->sequence_out);
+    uint64_t elapsed_ms = tal_system_get_millisecond() - start_ms;
+    if (elapsed_ms >= 100) {
+        PR_NOTICE("[AI_NET] packet write bytes=%u elapsed=%llu ms sequence=%u", bytes_sent,
+                  (unsigned long long)elapsed_ms, ai_basic_proto->sequence_out);
+    }
+    PR_TRACE("send success, total bytes sent: %d, sequence %d elapsed: %llu ms", bytes_sent,
+             ai_basic_proto->sequence_out, (unsigned long long)elapsed_ms);
     return OPRT_OK;
 }

@@ -356,6 +356,7 @@ char *ai_get_mode_state_str(AI_MODE_STATE_E state)
         "IDLE",
         "LISTEN",
         "UPLOAD",
+        "WAIT_ASR",
         "THINK",
         "SPEAK",
         "UNKNOWN"

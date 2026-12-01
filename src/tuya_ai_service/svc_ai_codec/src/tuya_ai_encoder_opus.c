@@ -29,6 +29,11 @@ typedef struct {
 STATIC OPERATE_RET _encoder_opus_create(AI_ENCODE_HANDLE_T *handle, TUYA_AI_ENCODER_INFO_T *info)
 {
     OPERATE_RET rt = OPRT_OK;
+    if (handle == NULL || info == NULL) {
+        return OPRT_INVALID_PARM;
+    }
+    *handle = NULL;
+
     const INT_T application = OPUS_APPLICATION_VOIP;
     opus_int32 sample_rate = (opus_int32)info->sample_rate;
     int variable_duration = OPUS_FRAMESIZE_ARG;
@@ -43,7 +48,11 @@ STATIC OPERATE_RET _encoder_opus_create(AI_ENCODE_HANDLE_T *handle, TUYA_AI_ENCO
         ENC_PR_D("opus supported sample rates are 8000,12000,16000,24000 and 48000.");
         return OPRT_INVALID_PARM;
     }
-    // Default frame size is 20ms, can be 10, 20, 40 or 60ms
+    if (info->bits_per_sample != 16) {
+        ENC_PR_D("current opus encoder supports only 16-bit PCM.");
+        return OPRT_INVALID_PARM;
+    }
+    // Default frame size is 40 ms; Opus also accepts 10, 20, 40, or 60 ms.
     if (info->frame_size == 0) {
         info->frame_size = (UINT16_T)(sample_rate / 1000 * 40); // 40ms
     }
@@ -70,7 +79,20 @@ STATIC OPERATE_RET _encoder_opus_create(AI_ENCODE_HANDLE_T *handle, TUYA_AI_ENCO
     }
     memset(opus, 0, sizeof(TUYA_AI_OPUS_CONTEXT_T));
     INT_T err = 0;
-    OpusEncoder *enc = opus_encoder_create(sample_rate, channels, application, &err);
+    INT_T encoder_size = opus_encoder_get_size(channels);
+    if (encoder_size <= 0) {
+        ENC_PR_D("invalid opus encoder size: %d", encoder_size);
+        rt = OPRT_COM_ERROR;
+        goto FAILURE_EXIT;
+    }
+    OpusEncoder *enc = (OpusEncoder *)OS_Malloc((UINT_T)encoder_size);
+    if (enc == NULL) {
+        ENC_PR_D("malloc opus encoder state failed.");
+        rt = OPRT_MALLOC_FAILED;
+        goto FAILURE_EXIT;
+    }
+    opus->codec = enc;
+    err = opus_encoder_init(enc, sample_rate, channels, application);
     if (err != OPUS_OK) {
         ENC_PR_D("can't create encoder: %s", opus_strerror(err));
         rt = OPRT_COM_ERROR;
@@ -132,7 +154,7 @@ FAILURE_EXIT:
         opus->out_buf = NULL;
     }
     if (opus && opus->codec) {
-        opus_encoder_destroy(opus->codec);
+        OS_Free(opus->codec);
         opus->codec = NULL;
     }
     OS_Free(opus);
@@ -155,7 +177,7 @@ STATIC OPERATE_RET _encoder_opus_destroy(AI_ENCODE_HANDLE_T handle)
         opus->out_buf = NULL;
     }
     if (opus->codec) {
-        opus_encoder_destroy(opus->codec);
+        OS_Free(opus->codec);
         opus->codec = NULL;
     }
     OS_Free(opus);
@@ -198,8 +220,11 @@ STATIC OPERATE_RET _encoder_opus_encode(AI_ENCODE_HANDLE_T handle, UCHAR_T *in_b
         if (len < 0) {
             return OPRT_COM_ERROR;
         }
-        cb(AUDIO_CODEC_OPUS, opus->out_buf, len, usr_data);
         opus->buf_offset = 0;
+        OPERATE_RET rt = cb(AUDIO_CODEC_OPUS, opus->out_buf, len, usr_data);
+        if (rt != OPRT_OK) {
+            return rt;
+        }
     }
     return OPRT_OK;
 }

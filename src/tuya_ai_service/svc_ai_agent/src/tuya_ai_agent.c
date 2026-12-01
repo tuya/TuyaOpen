@@ -506,10 +506,8 @@ STATIC OPERATE_RET __ai_parse_asr(ty_cJSON *root, BOOL_T eof)
     PR_DEBUG("ASR text: %s", ty_cJSON_GetStringValue(node));
     if (eof && (!node || !node->valuestring || strlen(node->valuestring) == 0)) {
         tuya_ai_output_alert(AT_PLEASE_AGAIN);
-    } else {
-        tuya_ai_output_text(AI_TEXT_ASR, node, eof);
     }
-    return OPRT_OK;
+    return tuya_ai_output_text(AI_TEXT_ASR, node, eof);
 }
 
 STATIC OPERATE_RET __ai_parse_nlg(ty_cJSON *root, BOOL_T eof)
@@ -1553,7 +1551,11 @@ OPERATE_RET tuya_ai_agent_upload_stream(CHAR_T *scode, AI_PACKET_PT ptype, AI_BI
             }
             return rt;
         } else {
-            return __ai_upload_stream(scode, ptype, biz, data, len, total_len);
+            uint64_t start_ms = tal_system_get_millisecond();
+            OPERATE_RET rt = __ai_upload_stream(scode, ptype, biz, data, len, total_len);
+            PR_NOTICE("[AI_TIMING] audio stream end rt=%d write elapsed=%llu ms", rt,
+                      (unsigned long long)(tal_system_get_millisecond() - start_ms));
+            return rt;
         }
     } else {
         return __ai_upload_stream(scode, ptype, biz, data, len, total_len);
