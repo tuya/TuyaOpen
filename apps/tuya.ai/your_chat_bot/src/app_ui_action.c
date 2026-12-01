@@ -91,7 +91,6 @@ static void __app_ui_action_handle(AI_UI_ACTION_E action, uint8_t *data, uint32_
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
             char name[AI_PICTURE_NAME_MAX_LEN + 1] = {0};
             ai_picture_save_to_album(jpeg.data, jpeg.len, NULL, name);
-            ai_ui_disp_msg_sync(AI_UI_DISP_CAMERA_THUMB, jpeg.data, jpeg.len);
 #endif
             if (sg_ai_vision_enabled) {
                 /* Close camera so the user sees the AI response in chat */
@@ -125,6 +124,25 @@ static void __app_ui_action_handle(AI_UI_ACTION_E action, uint8_t *data, uint32_
     case AI_UI_ACT_CAMERA_AI_OFF:
         sg_ai_vision_enabled = false;
         break;
+
+    case AI_UI_ACT_SWITCH_CAMERA: {
+#if defined(ENABLE_CAMERA_2) && (ENABLE_CAMERA_2 == 1)
+        const char *current = ai_video_get_device();
+        const char *next    = (current != NULL && strcmp(current, CAMERA_NAME) == 0) ? CAMERA_NAME_2
+                                                                                   : CAMERA_NAME;
+        /* Pause frame callbacks while the device is closed and reopened. */
+        ai_video_set_yuv_frame_flush_cb(NULL);
+        OPERATE_RET switch_rt = ai_video_set_device(next);
+        if (switch_rt != OPRT_OK && current != NULL) {
+            (void)ai_video_set_device(current);
+        }
+        ai_video_set_yuv_frame_flush_cb(__display_camera_yuv_fram);
+        ai_video_start();
+        PR_NOTICE("camera switch %s -> %s: %d", current ? current : "?", next, switch_rt);
+#else
+        PR_WARN("camera switch: only one camera is registered");
+#endif
+    } break;
 #endif /* ENABLE_COMP_AI_VIDEO */
 
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
