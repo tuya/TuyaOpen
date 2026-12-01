@@ -80,8 +80,6 @@
 extern "C" {
 #endif
 
-
-
 /** Sensor description and requested outputs.
  *
  *  @note @ref outputs is a caller-allocated array of TUYA_MEDIA_OUTPUT_CFG_T,
@@ -94,12 +92,12 @@ extern "C" {
  *        rules.
  */
 typedef struct {
-    TUYA_CAMERA_FRAME_CFG_T   sensor_cfg;
+    TUYA_CAMERA_FRAME_CFG_T sensor_cfg;
 
-    UINT8_T                   output_num;
-    TUYA_MEDIA_OUTPUT_CFG_T  *outputs;
-    TUYA_CAMERA_EVENT_CB      event_cb;
-    VOID_T                   *event_arg;
+    UINT8_T                  output_num;
+    TUYA_MEDIA_OUTPUT_CFG_T *outputs;
+    TUYA_CAMERA_EVENT_CB     event_cb;
+    VOID_T                  *event_arg;
 } TUYA_MIPI_CSI_BASE_CFG_T;
 
 /**
@@ -113,7 +111,7 @@ typedef struct {
  * @return OPRT_OK on success. Others on error, please refer to
  *         tuya_error_code.h
  */
-OPERATE_RET tkl_mipi_csi_init(CONST TUYA_MIPI_CSI_BASE_CFG_T *cfg);
+OPERATE_RET tkl_mipi_csi_init(const TUYA_MIPI_CSI_BASE_CFG_T *cfg);
 
 /**
  * @brief Start all enabled outputs.
@@ -217,8 +215,7 @@ OPERATE_RET tkl_mipi_csi_force_idr(VOID_T);
  * @return OPRT_OK on success. Others on error, please refer to
  *         tuya_error_code.h
  */
-OPERATE_RET tkl_mipi_csi_set_osd(TUYA_CAMERA_FRAME_CHANNEL_E channel,
-                                 CONST TUYA_OSD_T *osd);
+OPERATE_RET tkl_mipi_csi_set_osd(TUYA_CAMERA_FRAME_CHANNEL_E channel, const TUYA_OSD_T *osd);
 
 /**
  * @brief Pull one complete frame from a pull channel.

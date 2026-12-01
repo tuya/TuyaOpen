@@ -24,9 +24,9 @@ typedef struct {
 } tkl_mipi_dsi_flush_frame_t;
 
 OPERATE_RET tkl_mipi_dsi_set_input_mode(BOOL_T decompress);
-OPERATE_RET tkl_mipi_dsi_init(CONST TUYA_MIPI_BASE_CFG_T *base_cfg);
+OPERATE_RET tkl_mipi_dsi_init(const TUYA_MIPI_BASE_CFG_T *base_cfg);
 OPERATE_RET tkl_mipi_dsi_deinit(VOID_T);
-OPERATE_RET tkl_mipi_dsi_tx_cmd(UINT8_T cmd, CONST VOID_T *param, UINT32_T size);
+OPERATE_RET tkl_mipi_dsi_tx_cmd(UINT8_T cmd, const VOID_T *param, UINT32_T size);
 
 /**
  * @brief Queue one frame for display.

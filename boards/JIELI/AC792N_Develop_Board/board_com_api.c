@@ -22,22 +22,25 @@
 #endif
 
 #if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
-#include "tdd_disp_mipi_dsi.h"
+#include "tdd_disp_mipi_st7701s.h"
 
 #ifndef DISPLAY_NAME
 #define DISPLAY_NAME "display"
 #endif
 
-/* Panel geometry and the backlight/power lines. The reset and backlight pins
- * live in the platform board profile, not here: the vendor LCD driver drives
- * them from the panel's own board config, and duplicating them in the TuyaOpen
- * board would let the two drift apart.
- *
- * The panel is fixed on this board, so the geometry is stated once rather than
- * probed. It matches the MIPI_480x800_ST7701S panel the platform profile
- * selects; a different panel would need both sides changed together. */
-#define JIELI_DISPLAY_WIDTH  480
-#define JIELI_DISPLAY_HEIGHT 800
+/* AC792N_Develop_Board ST7701S wiring:
+ * - Reset: IO_PORTB_00 (GPIO 16), active low
+ * - Backlight: IO_PORTB_01 (GPIO 17), active high */
+#define JIELI_DISPLAY_RESET_PIN TUYA_GPIO_NUM_16
+#define JIELI_DISPLAY_BL_PIN    TUYA_GPIO_NUM_17
+#endif
+
+#if defined(ENABLE_MIPI_CSI) && (ENABLE_MIPI_CSI == 1)
+#include "tdd_camera_mipi_csi.h"
+
+#ifndef CAMERA_NAME
+#define CAMERA_NAME "camera"
+#endif
 #endif
 
 /***********************************************************
@@ -86,19 +89,43 @@ OPERATE_RET board_register_hardware(void)
 
 #if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
     {
-        /* The backlight is a plain GPIO on this board, driven by the vendor
-         * panel config; the TDL brightness control is left to that path rather
-         * than claimed here. */
-        TDD_DISP_MIPI_CFG_T disp_cfg = {
-            .width    = JIELI_DISPLAY_WIDTH,
-            .height   = JIELI_DISPLAY_HEIGHT,
-            .fmt      = TUYA_PIXEL_FMT_RGB565,
-            .rotation = TUYA_DISPLAY_ROTATION_0,
-            .is_swap  = false,
-            .bl       = {.type = TUYA_DISP_BL_TP_NONE},
-            .power    = {.pin = TUYA_GPIO_NUM_MAX, .active_level = TUYA_GPIO_LEVEL_LOW},
+        TDD_DISP_MIPI_BOARD_IO_T io;
+        memset(&io, 0, sizeof(io));
+
+        io.reset.pin            = JIELI_DISPLAY_RESET_PIN;
+        io.reset.active_level   = TUYA_GPIO_LEVEL_LOW;
+        io.power.pin            = TUYA_GPIO_NUM_MAX;
+        io.power.active_level   = TUYA_GPIO_LEVEL_LOW;
+        io.bl.type              = TUYA_DISP_BL_TP_GPIO;
+        io.bl.gpio.pin          = JIELI_DISPLAY_BL_PIN;
+        io.bl.gpio.active_level = TUYA_GPIO_LEVEL_HIGH;
+        io.rotation             = TUYA_DISPLAY_ROTATION_0;
+        io.is_swap              = false;
+        io.input_decompress     = false;
+
+        ret = tdd_disp_mipi_st7701s_register((char *)DISPLAY_NAME, &io);
+        if (ret != OPRT_OK) {
+            return ret;
+        }
+    }
+#endif
+
+#if defined(ENABLE_MIPI_CSI) && (ENABLE_MIPI_CSI == 1)
+    {
+        TDD_CAMERA_MIPI_CSI_CFG_T cam_cfg = {
+            .sensor_cfg =
+                {
+                    .width  = 1280,
+                    .height = 720,
+                    .fps    = 20,
+                    .format = TUYA_FRAME_FMT_YUV420,
+                },
+            .max_width  = 1280,
+            .max_height = 720,
+            .max_fps    = 30,
+            .pull_fmt   = TUYA_FRAME_FMT_YUV420,
         };
-        ret = tdd_disp_mipi_device_register((char *)DISPLAY_NAME, &disp_cfg);
+        ret = tdd_camera_mipi_csi_register((char *)CAMERA_NAME, &cam_cfg);
         if (ret != OPRT_OK) {
             return ret;
         }
