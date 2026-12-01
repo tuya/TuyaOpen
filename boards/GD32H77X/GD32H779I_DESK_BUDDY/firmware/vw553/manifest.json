@@ -1,9 +1,9 @@
 {
-  "id": "vw553-desk-buddy-spi-v2-v1.0.3g-20261127",
+  "id": "vw553-desk-buddy-spi-v2-1fa0376-20261201",
   "board": "GD32H779I_DESK_BUDDY",
   "file": "vw553_desk_buddy_spi_v2.bin",
-  "bytes": 1051284,
-  "sha256": "97caeaccb62282113c157fafd870d12d845698d1be6ab91c9ad58d217cec8016",
+  "bytes": 1052308,
+  "sha256": "da4734ef3529ae720707ac06309598d4989d2ca5460d6d662c6d4e1f59354a32",
   "image_type": "full_image_with_bootloader",
   "flash_address": "0x08000000",
   "source_project": "platform/GD32/gd32_os/MSDK/vw553_at_gateway",
@@ -45,31 +45,44 @@
     "other_observation": "One zero-length text end-marker logged as invalid text data after successful AI reply; separate from AT transport fix",
     "ble_provisioning_user_report": "2026-11-20 用户确认：本次蓝牙配网没有报错；手机复测过程未由助手采集串口日志",
     "latest_flash_validation": {
-      "date": "2026-11-27",
-      "port_interface": "if06",
-      "port_selector": "/dev/serial/by-id/usb-wch.cn_USB_Quad_Serial_*-if06",
-      "port_selector_note": "Matches the CH9114 interface role only; it is not a persistent board identity. Verify the ISP handshake and chip ID before flashing.",
-      "port_enumeration_snapshot": "/dev/serial/by-id/usb-wch.cn_USB_Quad_Serial_BC773180ABCD99C4-if06",
+      "date": "2026-11-30",
+      "source_commit": "1fa0376c544b986fcaad96827becc3d31562fb55",
+      "image_sha256": "ef5369fcb4deee8f2624ab6c6bef96713b8e374b222359eaa57dab78c3cf09cd",
       "chip_id": "374B4D50",
       "flash_sha256_verified": true,
       "application_started": true,
-      "download_seconds": 16.1
+      "download_seconds": 20.1,
+      "boot_mode": "external BOOT0 high + manual RESET, ROM ISP",
+      "runtime_validation": {
+        "h77_reboot_spi_reconnect_ms": 435,
+        "asr_returned_after_upload_drained_ms": 224,
+        "nlg_started_after_asr_ms": 984,
+        "tts_started_after_asr_ms": 1799,
+        "remaining_length_errors": 0,
+        "txq_block_events": 1
+      },
+      "note": "Validated image was built from the same source tree before the reproducible 2026-12-01 rebuild; build timestamp differs."
     }
   },
   "notes": [
     "BLE +BLEDATA 为异步事件，帧尾只有 CRLF，不附加命令结束 OK；正常命令响应保持不变。",
     "该镜像含诊断功能，不作为量产或长稳验收声明。",
     "H779 设备授权保存在其 KV 中，不包含在本固件内。",
-    "2026-11-27 已烧录带 TX_ERROR 快速失败修复的镜像，芯片端 SHA-256 与 AT 应用启动均已确认；联网、BLE 与长稳回归仍需继续验证。"
+    "2026-11-27 已烧录带 TX_ERROR 快速失败修复的镜像，芯片端 SHA-256 与 AT 应用启动均已确认；联网、BLE 与长稳回归仍需继续验证。",
+    "2026-12-01 从 platform/GD32 1fa0376 干净源码重建；包含 VW553 RX DMA 无效帧重对齐和 lwIP TX 单 pbuf 修复。同源码镜像实板验证 ASR 224 ms、H77 单核重启 SPI 重连 435 ms、无 remaining length 丢包；当前精确构建文件因新板未成功进入 ROM ISP，尚未在新板烧录验证。"
   ],
-  "fix": "2026-11-27 AT gateway CIPSEND TX_ERROR fast-fail and host recovery update",
-  "build_version": "v1.0.3g-20261127-at-tx-failure",
-  "build_date": "2026-11-27 10:19:24",
+  "fix": "2026-12-01 VW553 SPI RX DMA rearm and lwIP TX single-pbuf fixes",
+  "build_version": "v1.0.3g-1fa0376-20261201-spi-tx-fix",
+  "build_date": "2026-12-01 10:28:16",
   "build_validation": {
-    "date": "2026-11-27",
-    "status": "flash_and_application_start_verified",
-    "source_commit": "259b8dae81c01990",
-    "working_tree_changes": true,
-    "sha256_verified": true
+    "date": "2026-12-01",
+    "status": "clean_build_and_equivalent_source_hardware_validated",
+    "source_commit": "1fa0376c544b986fcaad96827becc3d31562fb55",
+    "source_branch": "master",
+    "working_tree_changes": false,
+    "sha256_verified": true,
+    "hardware_validation_image_sha256": "ef5369fcb4deee8f2624ab6c6bef96713b8e374b222359eaa57dab78c3cf09cd",
+    "current_file_flash_verified": false,
+    "current_file_flash_note": "New Desk Buddy did not enter ROM ISP; no erase or write was attempted."
   }
 }
