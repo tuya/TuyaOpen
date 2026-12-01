@@ -39,6 +39,12 @@ extern "C" {
 ***********************************************************/
 
 /**
+ * @brief Get the active allocation hooks for the in-memory backend.
+ * @return Never NULL; defaults to Malloc/Free/memcpy.
+ */
+const IMAGE_ALBUM_MEM_OPS_T *image_album_mem_ops_get(void);
+
+/**
  * @brief Register built-in RAM storage backend
  * @return OPRT_OK on success
  */

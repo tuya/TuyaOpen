@@ -107,9 +107,34 @@ typedef struct {
     ALBUM_IMAGE_ATTR_T      attr;
 } ALBUM_IMAGE_ITEM_T;
 
+/**
+ * @brief Allocation hooks used by the in-memory storage backend.
+ *
+ * Register these before image_album_init() to place picture payloads in a
+ * custom heap, for example external PSRAM. Unregistered hooks fall back to
+ * Malloc/Free/memcpy.
+ */
+typedef struct {
+    void *(*alloc)(size_t size);
+    void  (*free)(void *ptr);
+    void *(*copy)(void *dst, const void *src, size_t size);
+} IMAGE_ALBUM_MEM_OPS_T;
+
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
+
+/**
+ * @brief Register allocation hooks for the in-memory storage backend.
+ *
+ * All three callbacks must be provided. If this API is never called, the
+ * backend uses Malloc(), Free() and memcpy().
+ *
+ * @param[in] ops Hook table, copied during this call
+ * @return OPRT_OK on success, OPRT_INVALID_PARM if any callback is NULL
+ */
+OPERATE_RET image_album_mem_ops_register(const IMAGE_ALBUM_MEM_OPS_T *ops);
+
 /**
  * @brief Album initialization
  *

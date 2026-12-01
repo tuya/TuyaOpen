@@ -601,6 +601,42 @@ static void __album_recover_sync_backends(IMAGE_ALBUM_NODE_T *album)
  * @param[out] album_handle Output handle to the album manager
  * @return OPRT_OK on success, error code on failure
  */
+static void *__album_mem_default_alloc(size_t size)
+{
+    return Malloc(size);
+}
+
+static void __album_mem_default_free(void *ptr)
+{
+    Free(ptr);
+}
+
+static void *__album_mem_default_copy(void *dst, const void *src, size_t size)
+{
+    return memcpy(dst, src, size);
+}
+
+static IMAGE_ALBUM_MEM_OPS_T sg_album_mem_ops = {
+    .alloc = __album_mem_default_alloc,
+    .free  = __album_mem_default_free,
+    .copy  = __album_mem_default_copy,
+};
+
+OPERATE_RET image_album_mem_ops_register(const IMAGE_ALBUM_MEM_OPS_T *ops)
+{
+    if (ops == NULL || ops->alloc == NULL || ops->free == NULL || ops->copy == NULL) {
+        return OPRT_INVALID_PARM;
+    }
+
+    sg_album_mem_ops = *ops;
+    return OPRT_OK;
+}
+
+const IMAGE_ALBUM_MEM_OPS_T *image_album_mem_ops_get(void)
+{
+    return &sg_album_mem_ops;
+}
+
 OPERATE_RET image_album_init(char *name, const IMAGE_ALBUM_INIT_CFG_T *cfg, IMAGE_ALBUM_HANDLE *album_handle)
 {
     if (name == NULL || album_handle == NULL) {

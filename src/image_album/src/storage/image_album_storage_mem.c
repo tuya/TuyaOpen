@@ -12,6 +12,9 @@
 #include "image_album_storage.h"
 #include "tal_log.h"
 #include "tal_memory.h"
+#include "image_album_priv.h"
+
+#define ALBUM_MEM_ALIGN_UP(n) (((n) + 3U) & ~(size_t)3U)
 
 /***********************************************************
 ************************macro define************************
@@ -62,11 +65,15 @@ static OPERATE_RET __mem_save(void *handle, const char *filename,
     }
     *path = NULL;
 
-    uint8_t *buf = (uint8_t *)Malloc(size);
+    const IMAGE_ALBUM_MEM_OPS_T *ops = image_album_mem_ops_get();
+    uint8_t                     *buf = (uint8_t *)ops->alloc(ALBUM_MEM_ALIGN_UP(size));
     if (buf == NULL) {
         return OPRT_MALLOC_FAILED;
     }
-    memcpy(buf, data, size);
+    if (ops->copy(buf, data, size) == NULL) {
+        ops->free(buf);
+        return OPRT_COM_ERROR;
+    }
     *path = buf;
 
     PR_NOTICE("save image, path:%p", buf);
@@ -90,7 +97,9 @@ static OPERATE_RET __mem_read(void *handle, void *path, size_t size, uint8_t *bu
         return OPRT_INVALID_PARM;
     }
 
-    memcpy(buf, (uint8_t *)path, size);
+    if (image_album_mem_ops_get()->copy(buf, (const uint8_t *)path, size) == NULL) {
+        return OPRT_COM_ERROR;
+    }
     return OPRT_OK;
 }
 
@@ -109,7 +118,7 @@ static OPERATE_RET __mem_remove(void *handle, void *path)
     }
 
     PR_NOTICE("remove image, path:%p", path);
-    Free(path);
+    image_album_mem_ops_get()->free(path);
     return OPRT_OK;
 }
 
