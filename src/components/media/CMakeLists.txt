@@ -1,0 +1,5 @@
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/audio_player)
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/image_album)
+
+set(COMPONENT_LIBS "${COMPONENT_LIBS}" PARENT_SCOPE)
+set(COMPONENT_PUBINC "${COMPONENT_PUBINC}" PARENT_SCOPE)

@@ -17,7 +17,7 @@ platforms:
 - name: ESP32
   repo: https://github.com/tuya/TuyaOpen-esp32
   branch: master
-  commit: b4e609ba8a360b42c6e877bbc8860b9745ce188f
+  commit: b2dcf1f5b7c41cb78ca292e9a1f59d9aea9a7397
 
 - name: GD32
   repo: https://github.com/tuya/TuyaOpen-GigaDevice
@@ -27,7 +27,7 @@ platforms:
 - name: SIWX917
   repo: https://github.com/tuya/TuyaOpen-SiliconLabs
   branch: master
-  commit: 8092b5cbdac0367abbe997b64f57f75a1f16758d
+  commit: aad3032358ec54ac2bccb9bd3f54093ed9ccb265
 
 - name: T9
   repo: https://github.com/tuya/TuyaOpen-T9
