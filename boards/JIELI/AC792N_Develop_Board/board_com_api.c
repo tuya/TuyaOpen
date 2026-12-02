@@ -41,11 +41,18 @@
 #ifndef CAMERA_NAME
 #define CAMERA_NAME "camera"
 #endif
-#elif defined(ENABLE_DVP) && (ENABLE_DVP == 1)
+#endif
+
+#if 0
+/* AC792N_Develop_Board defaults to CAM1 MIPI-CSI2. Set to 1 (with
+ * CONFIG_ENABLE_DVP=y and CONFIG_ENABLE_BOARD_CAMERA_DVP0=y) to register the
+ * CAM2 DVP0 camera instead. */
+#if defined(ENABLE_DVP) && (ENABLE_DVP == 1)
 #include "tdd_camera_dvp.h"
 
 #ifndef CAMERA_NAME
 #define CAMERA_NAME "camera"
+#endif
 #endif
 #endif
 
@@ -136,7 +143,10 @@ OPERATE_RET board_register_hardware(void)
             return ret;
         }
     }
-#elif defined(ENABLE_DVP) && (ENABLE_DVP == 1)
+#endif
+
+#if 0
+#if defined(ENABLE_DVP) && (ENABLE_DVP == 1)
     {
         TDD_DVP_SR_CFG_T dvp_cfg = {
             .usr_cfg =
@@ -158,6 +168,7 @@ OPERATE_RET board_register_hardware(void)
             return ret;
         }
     }
+#endif
 #endif
 
     return ret;
