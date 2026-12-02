@@ -19,6 +19,7 @@
 
 #include "tkl_gpio.h"
 #include "tkl_mipi_dsi.h"
+#include "tkl_system.h"
 
 #include "tdd_display_mipi.h"
 
@@ -112,7 +113,7 @@ static DISP_MIPI_SLOT_RET_E __tdd_display_mipi_frame_add(TDL_DISP_FRAME_BUFF_T *
     DISP_MIPI_SLOT_RET_E ret = DISP_MIPI_SLOT_FULL;
     uint32_t             irq_mask;
 
-    irq_mask = tal_system_enter_critical();
+    irq_mask = tkl_system_enter_critical();
     for (uint8_t i = 0; i < sg_display_mipi.slot_num; i++) {
         if (sg_display_mipi.slots[i].owner == frame) {
             ret = DISP_MIPI_SLOT_BUSY;
@@ -133,7 +134,7 @@ static DISP_MIPI_SLOT_RET_E __tdd_display_mipi_frame_add(TDL_DISP_FRAME_BUFF_T *
     }
 
 exit:
-    tal_system_exit_critical(irq_mask);
+    tkl_system_exit_critical(irq_mask);
 
     return ret;
 }
@@ -143,7 +144,7 @@ static TDL_DISP_FRAME_BUFF_T *__tdd_display_mipi_frame_take(uint8_t *buffer)
     TDL_DISP_FRAME_BUFF_T *frame = NULL;
     uint32_t               irq_mask;
 
-    irq_mask = tal_system_enter_critical();
+    irq_mask = tkl_system_enter_critical();
     for (uint8_t i = 0; i < sg_display_mipi.slot_num; i++) {
         if (sg_display_mipi.slots[i].owner != NULL && sg_display_mipi.slots[i].buffer == buffer) {
             frame                           = sg_display_mipi.slots[i].owner;
@@ -152,7 +153,7 @@ static TDL_DISP_FRAME_BUFF_T *__tdd_display_mipi_frame_take(uint8_t *buffer)
             break;
         }
     }
-    tal_system_exit_critical(irq_mask);
+    tkl_system_exit_critical(irq_mask);
 
     return frame;
 }
@@ -173,7 +174,7 @@ static void __tdd_display_mipi_frames_drain(void)
     uint8_t                num = 0;
     uint32_t               irq_mask;
 
-    irq_mask = tal_system_enter_critical();
+    irq_mask = tkl_system_enter_critical();
     for (uint8_t i = 0; i < sg_display_mipi.slot_num; i++) {
         if (sg_display_mipi.slots[i].owner != NULL) {
             frames[num++]                   = sg_display_mipi.slots[i].owner;
@@ -181,7 +182,7 @@ static void __tdd_display_mipi_frames_drain(void)
             sg_display_mipi.slots[i].buffer = NULL;
         }
     }
-    tal_system_exit_critical(irq_mask);
+    tkl_system_exit_critical(irq_mask);
 
     for (uint8_t i = 0; i < num; i++) {
         if (frames[i]->free_cb != NULL) {
