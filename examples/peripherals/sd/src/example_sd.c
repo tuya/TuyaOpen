@@ -93,15 +93,21 @@ __EXIT:
 static void __example_sd_task(void *param)
 {
     OPERATE_RET rt = OPRT_OK;
-    
-    TUYA_CALL_ERR_LOG(tkl_fs_mount(SDCARD_MOUNT_PATH, DEV_SDCARD));
+
+    rt = tkl_fs_mount(SDCARD_MOUNT_PATH, DEV_SDCARD);
     if (rt != OPRT_OK) {
         PR_ERR("Mount SD card failed: %d", rt);
         while (1) {
-            TUYA_CALL_ERR_LOG(tkl_fs_mount(SDCARD_MOUNT_PATH, DEV_SDCARD));
+            rt = tkl_fs_mount(SDCARD_MOUNT_PATH, DEV_SDCARD);
+            if (rt == OPRT_OK) {
+                PR_NOTICE("Mount SD card success");
+                break;
+            }
+            PR_ERR("Mount SD card failed: %d", rt);
             tal_system_sleep(3 * 1000);
         }
-
+    } else {
+        PR_NOTICE("Mount SD card success");
     }
 
     while (1) {
