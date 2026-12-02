@@ -75,6 +75,7 @@ static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETUR
     OPERATE_RET rt = OPRT_OK;
     AI_VIDEO_IMAGE_T image = {0};
 
+    TUYA_CALL_ERR_LOG(ai_video_init());
     TUYA_CALL_ERR_LOG(ai_video_start());
 
     tal_system_sleep(3000);

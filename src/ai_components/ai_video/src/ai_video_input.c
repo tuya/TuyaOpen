@@ -42,6 +42,7 @@ OPERATE_RET ai_video_init(void)
     cfg.fps                 = COMP_AI_VIDEO_FPS;
     cfg.out_fmt             = TDL_CAMERA_FMT_YUV422;
     cfg.get_frame_handle_cb = __get_raw_frame_cb;
+    cfg.defer_start         = true;
     rt                      = tdl_camera_dev_open(camera, &cfg);
     if (rt == OPRT_OK) {
         sg_camera_hdl = camera;
@@ -168,13 +169,22 @@ OPERATE_RET ai_video_photo_release(AI_VIDEO_IMAGE_T *image)
 
 OPERATE_RET ai_video_start(void)
 {
+    OPERATE_RET rt;
+
     if (sg_camera_hdl == NULL) {
         return OPRT_RESOURCE_NOT_READY;
     }
+
     TAL_ENTER_CRITICAL();
     sg_is_disp_started = true;
     TAL_EXIT_CRITICAL();
-    return OPRT_OK;
+    rt = tdl_camera_dev_start(sg_camera_hdl);
+    if (rt != OPRT_OK) {
+        TAL_ENTER_CRITICAL();
+        sg_is_disp_started = false;
+        TAL_EXIT_CRITICAL();
+    }
+    return rt;
 }
 
 OPERATE_RET ai_video_stop(void)
@@ -182,7 +192,10 @@ OPERATE_RET ai_video_stop(void)
     TAL_ENTER_CRITICAL();
     sg_is_disp_started = false;
     TAL_EXIT_CRITICAL();
-    return OPRT_OK;
+    if (sg_camera_hdl == NULL) {
+        return OPRT_OK;
+    }
+    return tdl_camera_dev_stop(sg_camera_hdl);
 }
 
 OPERATE_RET ai_video_set_yuv_frame_flush_cb(AI_VIDEO_FLUSH_CB cb)

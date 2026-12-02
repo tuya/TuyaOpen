@@ -18,7 +18,9 @@
     } while (0)
 static uint8_t                   heap[128 * 1024] __attribute__((aligned(32)));
 static uint32_t                  heap_used, psram_used;
-static int                       live, fail_alloc, fail_read, fail_find, fail_open, opens, closes, flushes;
+static int                       live, fail_alloc, fail_read, fail_find, fail_open, opens, closes, starts, stops,
+    flushes;
+static bool                      test_streaming;
 static TDL_CAMERA_CFG_T          opened_cfg;
 static TDL_CAMERA_FRAME_HANDLE_T flushed_frame;
 static char                      selected_name[32];
@@ -102,12 +104,29 @@ OPERATE_RET tdl_camera_dev_open(TDL_CAMERA_HANDLE_T camera, TDL_CAMERA_CFG_T *cf
     (void)camera;
     ++opens;
     opened_cfg = *cfg;
+    test_streaming = !cfg->defer_start;
     return fail_open ? OPRT_COM_ERROR : OPRT_OK;
 }
 OPERATE_RET tdl_camera_dev_close(TDL_CAMERA_HANDLE_T camera)
 {
     (void)camera;
     ++closes;
+    return OPRT_OK;
+}
+OPERATE_RET tdl_camera_dev_start(TDL_CAMERA_HANDLE_T camera)
+{
+    (void)camera;
+    ++starts;
+    test_streaming = true;
+    return OPRT_OK;
+}
+OPERATE_RET tdl_camera_dev_stop(TDL_CAMERA_HANDLE_T camera)
+{
+    (void)camera;
+    if (test_streaming) {
+        ++stops;
+        test_streaming = false;
+    }
     return OPRT_OK;
 }
 static void flush(TDL_CAMERA_FRAME_HANDLE_T frame)
@@ -132,7 +151,8 @@ int test_main(void)
     CHECK(ai_video_init() == OPRT_OK && opens == 2);
     CHECK(strcmp(selected_name, COMP_AI_VIDEO_DEVICE_NAME) == 0);
     CHECK(ai_video_init() == OPRT_OK && opens == 2);
-    CHECK(opened_cfg.out_fmt == TDL_CAMERA_FMT_YUV422 && opened_cfg.get_frame_cb == NULL);
+    CHECK(opened_cfg.out_fmt == TDL_CAMERA_FMT_YUV422 && opened_cfg.get_frame_cb == NULL &&
+          opened_cfg.defer_start);
     CHECK(opened_cfg.get_frame_handle_cb != NULL && opened_cfg.width == 320 && opened_cfg.height == 240);
     CHECK(ai_video_take_photo(&frame) == OPRT_NOT_SUPPORTED && frame == NULL);
     CHECK(ai_video_take_photo(NULL) == OPRT_INVALID_PARM);
@@ -142,9 +162,11 @@ int test_main(void)
     opened_cfg.get_frame_handle_cb(NULL, frame);
     CHECK(flushes == 0);
     CHECK(ai_video_start() == OPRT_OK);
+    CHECK(starts == 1 && test_streaming);
     opened_cfg.get_frame_handle_cb(NULL, frame);
     CHECK(flushes == 1 && flushed_frame == frame);
     CHECK(ai_video_stop() == OPRT_OK);
+    CHECK(stops == 1 && !test_streaming);
     opened_cfg.get_frame_handle_cb(NULL, frame);
     CHECK(flushes == 1);
     for (unsigned order = 0; order < 2; ++order) {

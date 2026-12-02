@@ -191,7 +191,7 @@ static OPERATE_RET __tdd_camera_dvp_open(TDD_CAMERA_DEV_HANDLE_T device, TDD_CAM
     p_usr_cfg = &(dvp_dev->sensor.usr_cfg);
 
     if (dvp_dev->is_inited) {
-        return tkl_dvp_start();
+        return cfg->defer_start ? OPRT_OK : tkl_dvp_start();
     }
 
     if (p_usr_cfg->i2c.port < TUYA_I2C_NUM_MAX) {
@@ -229,9 +229,11 @@ static OPERATE_RET __tdd_camera_dvp_open(TDD_CAMERA_DEV_HANDLE_T device, TDD_CAM
         }
     }
 
-    rt = tkl_dvp_start();
-    if (rt != OPRT_OK) {
-        goto __OPEN_FAIL;
+    if (!cfg->defer_start) {
+        rt = tkl_dvp_start();
+        if (rt != OPRT_OK) {
+            goto __OPEN_FAIL;
+        }
     }
 
     dvp_dev->is_inited = true;
@@ -244,6 +246,26 @@ __OPEN_FAIL:
         tkl_gpio_write(p_usr_cfg->rst.pin, p_usr_cfg->rst.active_level);
     }
     return rt;
+}
+
+static OPERATE_RET __tdd_camera_dvp_start(TDD_CAMERA_DEV_HANDLE_T device)
+{
+    CAMERA_DVP_DEV_T *dvp_dev = (CAMERA_DVP_DEV_T *)device;
+
+    if (dvp_dev == NULL || !dvp_dev->is_inited) {
+        return OPRT_RESOURCE_NOT_READY;
+    }
+    return tkl_dvp_start();
+}
+
+static OPERATE_RET __tdd_camera_dvp_stop(TDD_CAMERA_DEV_HANDLE_T device)
+{
+    CAMERA_DVP_DEV_T *dvp_dev = (CAMERA_DVP_DEV_T *)device;
+
+    if (dvp_dev == NULL || !dvp_dev->is_inited) {
+        return OPRT_OK;
+    }
+    return tkl_dvp_stop();
 }
 
 /**
@@ -309,6 +331,8 @@ OPERATE_RET tdl_camera_dvp_device_register(char *name, TDD_DVP_SR_CFG_T *sr_cfg,
     TDD_CAMERA_INTFS_T camera_intfs = {
         .open  = __tdd_camera_dvp_open,
         .close = __tdd_camera_dvp_close,
+        .start = __tdd_camera_dvp_start,
+        .stop  = __tdd_camera_dvp_stop,
     };
 
     return tdl_camera_device_register(name, (TDD_CAMERA_DEV_HANDLE_T)dvp_dev, &camera_intfs, &dev_info);

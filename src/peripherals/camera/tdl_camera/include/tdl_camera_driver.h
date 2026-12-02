@@ -14,6 +14,8 @@
 #ifndef __TDL_CAMERA_DRIVER_H__
 #define __TDL_CAMERA_DRIVER_H__
 
+#include <stdbool.h>
+
 #include "tuya_cloud_types.h"
 #include "tdl_camera_manage.h"
 
@@ -94,11 +96,14 @@ typedef struct {
     uint16_t                  height;
     TDL_CAMERA_FMT_E          out_fmt;
     TUYA_DVP_ENCODED_QUALITY  encoded_quality;
+    bool                      defer_start; /* true: open() prepares only; call start() to stream. */
 } TDD_CAMERA_OPEN_CFG_T;
 
 typedef struct {
     OPERATE_RET (*open )(TDD_CAMERA_DEV_HANDLE_T device, TDD_CAMERA_OPEN_CFG_T *cfg);
     OPERATE_RET (*close)(TDD_CAMERA_DEV_HANDLE_T device);
+    OPERATE_RET (*start)(TDD_CAMERA_DEV_HANDLE_T device);
+    OPERATE_RET (*stop )(TDD_CAMERA_DEV_HANDLE_T device);
 } TDD_CAMERA_INTFS_T;
 
 typedef struct {

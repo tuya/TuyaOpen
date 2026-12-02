@@ -153,10 +153,6 @@ OPERATE_RET app_chat_bot_init(void)
     app_ui_action_register();
 #endif
 
-#if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
-    TUYA_CALL_ERR_LOG(ai_video_init());
-#endif
-
 #if defined(ENABLE_COMP_AI_MCP) && (ENABLE_COMP_AI_MCP == 1)
     TUYA_CALL_ERR_RETURN(ai_mcp_init());
 #endif

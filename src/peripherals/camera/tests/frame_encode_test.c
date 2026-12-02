@@ -261,6 +261,7 @@ int test_main(void)
     INIT_LIST_HEAD(&test_device.encoded_frame_node_list);
     test_device.tdd_hdl = &test_device;
     test_device.is_open = true;
+    test_device.is_streaming = true;
     tuya_list_add(&test_device.node, &sg_camera_list);
     CAMERA_FRAME_NODE_T *nodes[2] = {&first_node, &next_node};
     for (unsigned i = 0; i < 2; ++i) {

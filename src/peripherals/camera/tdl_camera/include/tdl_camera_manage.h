@@ -14,6 +14,8 @@
 #ifndef __TDL_CAMERA_MANAGE_H__
 #define __TDL_CAMERA_MANAGE_H__
 
+#include <stdbool.h>
+
 #include "tuya_cloud_types.h"
 #include "tuya_media_types.h"
 #include "tdl_camera_frame.h"
@@ -87,6 +89,7 @@ typedef struct {
     TDL_CAMERA_GET_FRAME_CB   get_frame_cb;
     TDL_CAMERA_GET_FRAME_CB   get_encoded_frame_cb;
     TDL_CAMERA_GET_FRAME_HANDLE_CB get_frame_handle_cb; /* Borrowed, callback scope only. */
+    bool                      defer_start; /* true: open() prepares only; call tdl_camera_dev_start(). */
 }TDL_CAMERA_CFG_T;
 
 
@@ -117,6 +120,20 @@ OPERATE_RET tdl_camera_dev_get_info(TDL_CAMERA_HANDLE_T camera_hdl, TDL_CAMERA_D
  *         or other error codes on initialization failure
  */
 OPERATE_RET tdl_camera_dev_open(TDL_CAMERA_HANDLE_T camera_hdl,  TDL_CAMERA_CFG_T *cfg);
+
+/**
+ * @brief Start camera streaming after a deferred open
+ * @param camera_hdl Camera handle
+ * @return OPRT_OK on success, OPRT_RESOURCE_NOT_READY if not open
+ */
+OPERATE_RET tdl_camera_dev_start(TDL_CAMERA_HANDLE_T camera_hdl);
+
+/**
+ * @brief Stop camera streaming without releasing the camera device
+ * @param camera_hdl Camera handle
+ * @return OPRT_OK on success
+ */
+OPERATE_RET tdl_camera_dev_stop(TDL_CAMERA_HANDLE_T camera_hdl);
 
 /**
  * @brief Close camera device
