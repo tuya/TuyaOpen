@@ -76,7 +76,9 @@ static void __netconn_wifi_connect_process(void *msg)
         /* ULP: keep awake while associating; released in __netconn_wifi_event
          * (TY_LP_NETCONN also self-releases via its 3min timeout). */
         tuya_dev_evt_notify(DEV_EVT_STA_CONNECT, ACTION_BEFORE, NULL);
-        tal_wifi_station_connect((int8_t *)wifi->conn.wifi_conn_info.ssid, (int8_t *)wifi->conn.wifi_conn_info.pswd);
+        OPERATE_RET rt = tal_wifi_station_connect((int8_t *)wifi->conn.wifi_conn_info.ssid,
+                                                  (int8_t *)wifi->conn.wifi_conn_info.pswd);
+        PR_DEBUG("wifi station connect returned %d", rt);
         break;
 
     case NETCONN_WIFI_MSG_DISCONNECT:

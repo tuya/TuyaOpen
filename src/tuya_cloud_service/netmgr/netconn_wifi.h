@@ -70,7 +70,10 @@ typedef enum {
  *
  */
 #define NETCONN_WIFI_CONN_TABLE 16
-#define WIFI_CONN_TIMEOUT_MAX   20
+/* AT association has a 30 s budget and DHCP another 10 s. Keep the guard
+ * above the complete connect path so it cannot queue a duplicate connect
+ * while the first one is still legitimate. */
+#define WIFI_CONN_TIMEOUT_MAX   45
 typedef struct {
     char ssid[WIFI_SSID_LEN + 1];   // wifi ap ssid
     char pswd[WIFI_PASSWD_LEN + 1]; // wifi passwd
