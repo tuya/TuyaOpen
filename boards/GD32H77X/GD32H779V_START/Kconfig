@@ -1,5 +1,5 @@
 config CHIP_CHOICE
-    string
+    string "GD32H77X chip"
     default "GD32H779VW"
 
 config BOARD_CHOICE

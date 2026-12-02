@@ -16,8 +16,6 @@ target_sources(${MODULE_NAME}
         ${LIB_SRCS}
     )
 
-target_compile_definitions(${MODULE_NAME} PRIVATE GD32H77EXW)
-
 target_include_directories(${MODULE_NAME}
     PRIVATE
         ${LIB_PRIVATE_INC}
