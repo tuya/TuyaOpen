@@ -13,8 +13,8 @@ config ENABLE_TUYAOPEN_OPUS
         disabled. Opus objects are included in the SDK tuyaos archive.
 
 config ENABLE_TUYAOPEN_OPUS_ARM_DSP
-    bool "Use ARM DSP inline assembly for TuyaOpen Opus on T5AI"
-    depends on ENABLE_TUYAOPEN_OPUS && PLATFORM_CHOICE = "T5AI"
+    bool "Use ARM DSP inline assembly for TuyaOpen Opus on ARMv7E-M"
+    depends on ENABLE_TUYAOPEN_OPUS && (PLATFORM_CHOICE = "T5AI" || PLATFORM_CHOICE = "GD32H77X")
     default n
     help
         Use upstream ARM fixed-point multiply and saturating arithmetic.
