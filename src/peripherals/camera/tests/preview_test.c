@@ -129,6 +129,16 @@ OPERATE_RET tdl_camera_dev_stop(TDL_CAMERA_HANDLE_T camera)
     }
     return OPRT_OK;
 }
+OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_PHOTO_CFG_T *cfg,
+                                  TDL_CAMERA_FRAME_HANDLE_T *out_photo)
+{
+    (void)camera;
+    (void)cfg;
+    if (out_photo != NULL) {
+        *out_photo = NULL;
+    }
+    return OPRT_NOT_SUPPORTED;
+}
 static void flush(TDL_CAMERA_FRAME_HANDLE_T frame)
 {
     ++flushes;
