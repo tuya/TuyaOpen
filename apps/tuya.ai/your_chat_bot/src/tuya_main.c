@@ -475,7 +475,7 @@ static void tuya_app_thread(void *arg)
 void tuya_app_main(void)
 {
     THREAD_CFG_T thrd_param = {0};
-    thrd_param.stackDepth   = 4096;
+    thrd_param.stackDepth   = 8 * 1024;
     thrd_param.priority     = 4;
     thrd_param.thrdname     = "tuya_app_main";
     /* Stack must be internal DRAM: esp_partition_mmap / flash pause cache (ESP-SR) asserts
