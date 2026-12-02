@@ -199,11 +199,13 @@ config JIELI_BOARD_IIC0_SDA_PIN
 config JIELI_BOARD_IIC1_SCL_PIN
     int "IIC1 SCL pin (flat GPIO number)"
     range 0 127
+    default 72 if ENABLE_DVP
     default 6
 
 config JIELI_BOARD_IIC1_SDA_PIN
     int "IIC1 SDA pin (flat GPIO number)"
     range 0 127
+    default 71 if ENABLE_DVP
     default 7
 
 config JIELI_BOARD_IIC2_SCL_PIN
@@ -221,4 +223,9 @@ config JIELI_BOARD_IIC2_SDA_PIN
 config ENABLE_BOARD_CAMERA_CSI2
     bool "AC792N CAM1 MIPI-CSI2 connector (J47)"
     default y if ENABLE_MIPI_CSI
+    default n
+
+config ENABLE_BOARD_CAMERA_DVP0
+    bool "AC792N CAM2 DVP0 connector (J49)"
+    default y if ENABLE_DVP
     default n

@@ -41,6 +41,12 @@
 #ifndef CAMERA_NAME
 #define CAMERA_NAME "camera"
 #endif
+#elif defined(ENABLE_DVP) && (ENABLE_DVP == 1)
+#include "tdd_camera_dvp.h"
+
+#ifndef CAMERA_NAME
+#define CAMERA_NAME "camera"
+#endif
 #endif
 
 /***********************************************************
@@ -126,6 +132,28 @@ OPERATE_RET board_register_hardware(void)
             .pull_fmt   = TUYA_FRAME_FMT_YUV420,
         };
         ret = tdd_camera_mipi_csi_register((char *)CAMERA_NAME, &cam_cfg);
+        if (ret != OPRT_OK) {
+            return ret;
+        }
+    }
+#elif defined(ENABLE_DVP) && (ENABLE_DVP == 1)
+    {
+        TDD_DVP_SR_CFG_T dvp_cfg = {
+            .usr_cfg =
+                {
+                    .pwr = {.pin = TUYA_GPIO_NUM_MAX},
+                    .rst = {.pin = TUYA_GPIO_NUM_MAX},
+                    .i2c = {.port = TUYA_I2C_NUM_MAX, .clk = TUYA_GPIO_NUM_MAX, .sda = TUYA_GPIO_NUM_MAX},
+                    .clk = 24000000,
+                },
+            .max_fps    = 30,
+            .max_width  = 1280,
+            .max_height = 800,
+            .fmt        = TUYA_FRAME_FMT_YUV422,
+        };
+        TDD_DVP_SR_INTFS_T dvp_intfs = {0};
+
+        ret = tdl_camera_dvp_device_register((char *)CAMERA_NAME, &dvp_cfg, &dvp_intfs);
         if (ret != OPRT_OK) {
             return ret;
         }

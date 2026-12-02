@@ -93,15 +93,14 @@ config ENABLE_DVP
     default n
     help
         Compile tuyaos_adapter/src/driver/tkl_dvp.c, the bridge between the
-        camera TDD and the vendor video pipeline. It is implemented for WL82
-        only; the board declares which camera module it carries (see the
-        JIELI_BOARD_CAMERA_* choice in the board Kconfig). This is a
-        compile-time switch: it does not claim that the selected board has a
-        camera connector or a sensor fitted.
+        camera TDD and the vendor video pipeline. Supported on WL82 (where the
+        board declares JIELI_BOARD_CAMERA_*) and WL83 DVP0 (CAM2 / J49). This
+        is a compile-time switch: it does not claim that the selected board has
+        a camera connector or a sensor fitted.
 
 config ENABLE_MIPI_CSI
     bool "Compile Jieli TKL MIPI-CSI camera adapter"
-    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && ENABLE_CAMERA
+    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && ENABLE_CAMERA && !ENABLE_DVP
     default n
     help
         Compile tuyaos_adapter/src/driver/tkl_mipi_csi.c, the standard MIPI-CSI2
