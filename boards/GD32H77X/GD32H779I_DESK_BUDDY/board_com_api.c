@@ -83,7 +83,8 @@
 #define BOARD_TP_I2C_SCL_PIN         TUYA_GPIO_NUM_119 /* PH7 */
 #define BOARD_TP_I2C_SDA_PIN         TUYA_GPIO_NUM_120 /* PH8 */
 #define BOARD_TP_RST_PIN             TUYA_GPIO_NUM_115 /* PH3 */
-#define BOARD_TP_INTR_PIN            TUYA_GPIO_NUM_116 /* PH4 */
+/* 779I TP_INT is PA0_C rather than PH4; use I2C polling. */
+#define BOARD_TP_INTR_PIN            TUYA_GPIO_NUM_MAX
 #define BOARD_TP_WIDTH               360U
 #define BOARD_TP_HEIGHT              360U
 #endif
@@ -200,8 +201,9 @@ static OPERATE_RET __board_register_tp(void)
             .x_max = BOARD_TP_WIDTH,
             .y_max = BOARD_TP_HEIGHT,
             .flags = {
-                .swap_xy = 1,
-                .mirror_x = 1,
+                /* Match 77E: report native coordinates; LVGL owns display rotation. */
+                .swap_xy = 0,
+                .mirror_x = 0,
                 .mirror_y = 0,
             },
         },
