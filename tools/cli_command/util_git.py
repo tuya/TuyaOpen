@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from typing import Dict, List, Optional, Sequence, Tuple
 from git import Repo, Git
 from git import RemoteProgress
@@ -25,7 +26,16 @@ _LOCAL_GIT_ERROR_RE = re.compile(
     r"(permission denied|no space left on device|read-only file system|"
     r"disk full|not a git repository|would be overwritten by checkout|"
     r"please commit your changes or stash them|cannot lock ref|"
-    r"unable to create .+\.lock)",
+    r"unable to create .+\.lock|local changes to the following files)",
+    re.IGNORECASE,
+)
+
+_NETWORK_GIT_ERROR_RE = re.compile(
+    r"(could not resolve host|failed to connect|connection timed out|"
+    r"connection reset|recv failure|operation timed out|timed out|"
+    r"unable to access|ssl|tls|gnutls|schannel|early eof|"
+    r"the remote end hung up unexpectedly|50[0-9]|502|503|504|429|"
+    r"rpc failed|network is unreachable|no route to host)",
     re.IGNORECASE,
 )
 
@@ -117,23 +127,38 @@ def _is_local_git_error(err) -> bool:
     return bool(_LOCAL_GIT_ERROR_RE.search(str(err)))
 
 
+def _is_network_error(output: str) -> bool:
+    return bool(_NETWORK_GIT_ERROR_RE.search(output or ""))
+
+
 def _is_shallow_sha_rejected(output: str) -> bool:
     return bool(_SHALLOW_SHA_REJECTED_RE.search(output or ""))
 
 
+def _apply_english_git_locale(env: Dict[str, str]) -> Dict[str, str]:
+    """Force English Git messages without touching LC_ALL (keeps UTF-8 filenames intact)."""
+    env["LC_MESSAGES"] = "C"
+    env["LANGUAGE"] = "C"
+    return env
+
+
 def _safe_rmtree(path: str) -> None:
-    """Remove a directory tree cleanly, clearing Windows read-only bits in .git/objects."""
+    """Remove a file, symlink (including broken), or directory tree cleanly.
+
+    Handles Windows read-only .git/objects files and POSIX read-only directories
+    (ensuring S_IRWXU on directories and their parents). Uses `onexc` on Python 3.12+.
+    """
     if not path or not os.path.lexists(path):
         return
 
-    def _on_error(func, target, exc_info):
+    if os.path.islink(path):
         try:
-            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
-            func(target)
+            os.unlink(path)
         except OSError:
             pass
+        return
 
-    if os.path.isfile(path) or os.path.islink(path):
+    if os.path.isfile(path):
         try:
             os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
             os.remove(path)
@@ -141,15 +166,124 @@ def _safe_rmtree(path: str) -> None:
             pass
         return
 
-    shutil.rmtree(path, onerror=_on_error)
+    def _fix_and_retry(func, target, exc=None):
+        try:
+            parent = os.path.dirname(target)
+            if parent and os.path.isdir(parent):
+                os.chmod(parent, os.stat(parent).st_mode | stat.S_IRWXU)
+            if os.path.islink(target):
+                os.unlink(target)
+                return
+            if os.path.isdir(target):
+                os.chmod(target, os.stat(target).st_mode | stat.S_IRWXU)
+            elif os.path.exists(target):
+                os.chmod(target, os.stat(target).st_mode | stat.S_IWRITE | stat.S_IREAD)
+            func(target)
+        except OSError:
+            pass
+
+    try:
+        os.chmod(path, os.stat(path).st_mode | stat.S_IRWXU)
+    except OSError:
+        pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_fix_and_retry)
+    else:
+        shutil.rmtree(path, onerror=lambda f, t, ei: _fix_and_retry(f, t, ei[1]))
 
 
-def _staging_dir_for(target_path: str) -> str:
-    """Return a deterministic sibling staging directory on the same filesystem."""
-    abs_target = os.path.abspath(target_path)
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if sys.platform == "win32":
+        # Conservative on Windows: rely on mtime check for stale tmp dirs.
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _staging_dir_for(target_path: str, unique: bool = True) -> str:
+    """Return a sibling staging directory on the same filesystem."""
+    abs_target = os.path.abspath(target_path.rstrip("/\\") or target_path)
     parent = os.path.dirname(abs_target)
     base = os.path.basename(abs_target)
-    return os.path.join(parent, f".{base}.tmp")
+    if not unique:
+        return os.path.join(parent, f".{base}.tmp")
+    return os.path.join(parent, f".{base}.tmp.{os.getpid()}.{uuid.uuid4().hex[:6]}")
+
+
+def _cleanup_stale_staging_dirs(abs_target: str) -> None:
+    """Remove leftover staging dirs from prior abrupt exits (e.g. SIGKILL)."""
+    parent = os.path.dirname(abs_target)
+    base = os.path.basename(abs_target)
+    if not parent or not os.path.isdir(parent):
+        return
+    exact_legacy = f".{base}.tmp"
+    prefix = f".{base}.tmp."
+    now = time.time()
+    try:
+        entries = os.listdir(parent)
+    except OSError:
+        return
+    for name in entries:
+        full = os.path.join(parent, name)
+        if name == exact_legacy:
+            _safe_rmtree(full)
+            continue
+        if not name.startswith(prefix):
+            continue
+        rest = name[len(prefix):]
+        pid_part = rest.split(".", 1)[0]
+        try:
+            pid = int(pid_part)
+        except ValueError:
+            continue
+        if pid == os.getpid():
+            continue
+        if sys.platform == "win32":
+            try:
+                if (now - os.path.getmtime(full)) > 3600:
+                    _safe_rmtree(full)
+            except OSError:
+                pass
+        elif not _pid_is_alive(pid):
+            _safe_rmtree(full)
+
+
+def _atomic_promote_dir(
+    staging_dir: str,
+    abs_target: str,
+    *,
+    retries: int = 4,
+    delay: float = 0.2,
+) -> bool:
+    """Atomically rename `staging_dir` to `abs_target`, retrying transient AV locks on Windows."""
+    logger = get_logger()
+    for attempt in range(max(1, retries)):
+        try:
+            os.replace(staging_dir, abs_target)
+            return True
+        except (PermissionError, OSError) as e:
+            # Another concurrent process may have finished populating abs_target.
+            if os.path.exists(os.path.join(abs_target, ".git")):
+                _safe_rmtree(staging_dir)
+                return True
+            if attempt + 1 < retries:
+                time.sleep(delay * (2 ** attempt))
+            else:
+                logger.error(f"Failed to promote staging dir [{staging_dir}] -> [{abs_target}]: {e}")
+                return False
+    return False
 
 
 def _protocol_v2_args() -> List[str]:
@@ -165,14 +299,15 @@ def _run_git_cmd(
     env: Optional[Dict[str, str]] = None,
     stream: bool = False,
 ) -> Tuple[int, str]:
-    """Execute `git <args>` and return (returncode, combined_output)."""
+    """Execute `git <args>` with English messages and return (returncode, output)."""
     cmd = ["git", *args]
+    run_env = _apply_english_git_locale(dict(os.environ if env is None else env))
     if not stream:
         try:
             proc = subprocess.run(
                 cmd,
                 cwd=cwd,
-                env=env,
+                env=run_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -182,26 +317,33 @@ def _run_git_cmd(
         except OSError as e:
             return 1, str(e)
 
-    diag_lines: List[str] = []
+    chunks: List[str] = []
+    buffered_len = 0
     try:
+        # Read raw bytes so `\r` progress updates stay single-line on interactive terminals.
         with subprocess.Popen(
             cmd,
             cwd=cwd,
-            env=env,
+            env=run_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
         ) as proc:
             assert proc.stdout is not None
-            for line in proc.stdout:
-                diag_lines.append(line)
-                if len(diag_lines) > 200:
-                    diag_lines = diag_lines[-200:]
-                sys.stderr.write(line)
+            while True:
+                raw = proc.stdout.read(256)
+                if not raw:
+                    break
+                chunk = raw.decode("utf-8", errors="replace")
+                sys.stderr.write(chunk)
                 sys.stderr.flush()
+                chunks.append(chunk)
+                buffered_len += len(chunk)
+                if buffered_len > 32768:
+                    joined = "".join(chunks)[-16384:]
+                    chunks = [joined]
+                    buffered_len = len(joined)
             rc = proc.wait()
-        return rc, "".join(diag_lines)
+        return rc, "".join(chunks)
     except OSError as e:
         return 1, str(e)
 
@@ -214,6 +356,29 @@ def _commit_exists_locally(repo_path: str, commit: str) -> bool:
         cwd=repo_path,
     )
     return rc == 0
+
+
+def _is_shallow_repository(repo_path: str, git_dir: Optional[str] = None) -> bool:
+    if git_dir:
+        return os.path.isfile(os.path.join(git_dir, "shallow"))
+    rc, out = _run_git_cmd(["rev-parse", "--is-shallow-repository"], cwd=repo_path)
+    if rc == 0:
+        return out.strip().lower() == "true"
+    return os.path.isfile(os.path.join(repo_path, ".git", "shallow"))
+
+
+def _ensure_standard_origin_config(repo_path: str, env: Optional[Dict[str, str]] = None) -> None:
+    """Ensure origin has standard multi-branch fetch refspec and no sticky --no-tags."""
+    _run_git_cmd(
+        ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+        cwd=repo_path,
+        env=env,
+    )
+    _run_git_cmd(
+        ["config", "--unset", "remote.origin.tagOpt"],
+        cwd=repo_path,
+        env=env,
+    )
 
 
 def get_git_mirror_pairs() -> List[Tuple[str, str]]:
@@ -277,8 +442,8 @@ def build_git_env(
     use_mirror: bool = True,
     base_env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, str]:
-    """Return an env dict for git subprocesses / GitPython with optional mirrors."""
-    env = dict(os.environ if base_env is None else base_env)
+    """Return an env dict for git subprocesses / GitPython with optional mirrors & C locale."""
+    env = _apply_english_git_locale(dict(os.environ if base_env is None else base_env))
     params = build_git_config_parameters(use_mirror=use_mirror, base_env=env)
     if params:
         env["GIT_CONFIG_PARAMETERS"] = params
@@ -317,12 +482,13 @@ def resolve_effective_git_url(repo_url, use_mirror: Optional[bool] = None):
     """Apply Git's url.<base>.insteadOf rules (global + process-scoped mirrors).
 
     Chooses the longest matching old-prefix when multiple rules apply so logs
-    match the real fetch URL.
+    match the real fetch URL. Warns if a stale global ~/.gitconfig Gitee rule
+    still redirects when `use_mirror=False`.
     """
     if not repo_url:
         return repo_url
 
-    rules: List[Tuple[str, str]] = []
+    global_rules: List[Tuple[str, str]] = []
     try:
         out = Git().config("--get-regexp", r"url\..*\.insteadOf")
         for line in out.splitlines():
@@ -332,10 +498,11 @@ def resolve_effective_git_url(repo_url, use_mirror: Optional[bool] = None):
             parts = line.split(None, 1)
             if len(parts) < 2:
                 continue
-            rules.append((parts[0], parts[1].strip()))
+            global_rules.append((parts[0], parts[1].strip()))
     except (GitCommandError, Exception):
         pass
 
+    rules = list(global_rules)
     apply_mirror = is_china_region() if use_mirror is None else bool(use_mirror)
     if apply_mirror:
         rules.extend(get_git_mirror_pairs())
@@ -351,13 +518,23 @@ def resolve_effective_git_url(repo_url, use_mirror: Optional[bool] = None):
             best_len = len(old_prefix)
             resolved = new_base + repo_url[len(old_prefix):]
 
-    return resolved if resolved is not None else repo_url
+    effective = resolved if resolved is not None else repo_url
+    if (
+        use_mirror is False
+        and effective != repo_url
+        and "gitee.com/tuya-open/" in effective
+    ):
+        get_logger().warning(
+            "Detected stale global git insteadOf rule rewriting to Gitee "
+            f"({effective}). Remove old url.https://gitee.com/tuya-open.*.insteadOf "
+            "entries from ~/.gitconfig to allow direct GitHub failover."
+        )
+    return effective
 
 
 def get_git_tag_describe(repo_path):
     logger = get_logger()
 
-    # Check if repository path exists
     if not os.path.exists(repo_path):
         logger.error(f"Repository path not found: {repo_path}")
         return ""
@@ -400,7 +577,7 @@ def _run_with_retries(
     """Run `fn() -> (rc, output)` with backoff retries.
 
     Returns ``(ok, last_output, stop_all)`` where ``stop_all=True`` indicates a
-    local FS error that must abort immediately without fallback.
+    local FS/worktree error that must abort immediately without fallback.
     """
     logger = get_logger()
     max_attempts = max(1, int(retries))
@@ -413,7 +590,7 @@ def _run_with_retries(
         if _is_local_git_error(out):
             return False, out, True
         if _is_shallow_sha_rejected(out):
-            # Server policy rejection won't improve on retry; escalate immediately.
+            # Server policy rejection or missing ref won't improve on retry.
             return False, out, False
         if attempt < max_attempts:
             delay = retry_delay * attempt
@@ -446,11 +623,7 @@ def _shallow_fetch_commit_into(
     if rc != 0:
         return False, out, _is_local_git_error(out)
 
-    _run_git_cmd(
-        ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
-        cwd=staging_dir,
-        env=env,
-    )
+    _ensure_standard_origin_config(staging_dir, env=env)
 
     fetch_args = [*_protocol_v2_args(), "fetch", "--depth", "1", "--no-tags"]
     if stream:
@@ -483,10 +656,12 @@ def _shallow_branch_clone_into(
     retries: int,
     retry_delay: float,
 ) -> Tuple[bool, str, bool]:
-    """Tier 2: single-branch shallow clone (--depth 1), unshallowing only if commit != tip."""
+    """Tier 2: single-branch shallow clone (--depth 1), restoring full refspec cleanly."""
     def _do_clone() -> Tuple[int, str]:
         _safe_rmtree(staging_dir)
-        args = [*_protocol_v2_args(), "clone", "--depth", "1", "--single-branch", "--no-tags"]
+        # Do NOT pass `--no-tags` to `git clone`, which permanently writes
+        # `remote.origin.tagOpt=--no-tags` into `.git/config`.
+        args = [*_protocol_v2_args(), "clone", "--depth", "1", "--single-branch"]
         if branch:
             args.extend(["-b", branch])
         if stream:
@@ -503,19 +678,26 @@ def _shallow_branch_clone_into(
     if not ok:
         return False, out, stop_all
 
+    # Restore multi-branch refspec so future `tos.py update` is never trapped on one branch.
+    _ensure_standard_origin_config(staging_dir, env=env)
+
     if not commit:
         return True, "", False
 
     if not _commit_exists_locally(staging_dir, commit):
-        # Target commit is older than branch tip; deepen to full history on this branch.
-        unshallow_args = [*_protocol_v2_args(), "fetch", "--unshallow"]
+        # Target commit/tag is not at branch tip; deepen only if repository is actually shallow
+        # (a 1-commit repo is already complete and rejects `--unshallow`).
+        fetch_args = [*_protocol_v2_args(), "fetch", "--tags"]
+        if _is_shallow_repository(staging_dir):
+            fetch_args.append("--unshallow")
         if stream:
-            unshallow_args.append("--progress")
+            fetch_args.append("--progress")
+        fetch_args.append("origin")
         ok, out, stop_all = _run_with_retries(
-            lambda: _run_git_cmd(unshallow_args, cwd=staging_dir, env=env, stream=stream),
+            lambda: _run_git_cmd(fetch_args, cwd=staging_dir, env=env, stream=stream),
             retries=retries,
             retry_delay=retry_delay,
-            label="Git unshallow fetch",
+            label="Git deepen fetch",
         )
         if not ok:
             return False, out, stop_all
@@ -557,11 +739,23 @@ def _full_clone_into(
 
     target_ref = commit or branch
     if target_ref:
-        checkout_args = ["checkout", "--detach", target_ref] if _is_full_sha(target_ref) else ["checkout", target_ref]
+        checkout_args = (
+            ["checkout", "--detach", target_ref]
+            if (commit and (_is_full_sha(target_ref) or not _is_remote_branch(staging_dir, target_ref)))
+            else ["checkout", target_ref]
+        )
         rc, out = _run_git_cmd(checkout_args, cwd=staging_dir, env=env)
         if rc != 0:
             return False, out, _is_local_git_error(out)
     return True, "", False
+
+
+def _is_remote_branch(repo_path: str, ref: str) -> bool:
+    rc, _ = _run_git_cmd(
+        ["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{ref}"],
+        cwd=repo_path,
+    )
+    return rc == 0
 
 
 def git_clone(
@@ -574,13 +768,19 @@ def git_clone(
     retries: int = DEFAULT_CLONE_RETRIES,
     retry_delay: float = DEFAULT_RETRY_DELAY_SEC,
 ):
-    """Clone a repository atomically via a sibling staging dir with shallow tiers and failover.
+    """Clone atomically via a unique sibling staging dir with cross-source shallow priority.
 
-    Pre-cleans any leftover staging directory before starting so a prior SIGKILL
-    or power loss can never poison a subsequent run, and atomically moves the
-    completed checkout into `target_path` via `os.replace`.
+    Phase 1 tries Tier 1 (exact 40-char SHA shallow fetch) across all candidate
+    sources first so a lagging Gitee mirror fails over to a fast GitHub shallow
+    fetch instead of unshallowing Gitee. Phase 2 falls back to Tier 2 (branch
+    shallow clone) and Tier 3 (full clone) only if Phase 1 cannot satisfy it.
     """
     logger = get_logger()
+    repo_url = (repo_url or "").strip()
+    target_path = (target_path or "").strip()
+    branch = (branch or "").strip()
+    commit = (commit or "").strip()
+
     if not repo_url or not target_path:
         logger.error(f"Git clone parameters error:\n\
 repo_url: {repo_url}\n\
@@ -591,14 +791,14 @@ target_path: {target_path}")
         logger.debug(f"git clone path is exists [{target_path}]")
         return True
 
-    abs_target = os.path.abspath(target_path)
+    abs_target = os.path.abspath(target_path.rstrip("/\\") or target_path)
     parent_dir = os.path.dirname(abs_target)
     if parent_dir:
         os.makedirs(parent_dir, exist_ok=True)
 
-    staging_dir = _staging_dir_for(abs_target)
-    # Pre-clean any leftover temp dir from a previous abrupt exit / SIGKILL.
-    _safe_rmtree(staging_dir)
+    # Clean stale staging dirs from prior abrupt exits (e.g. SIGKILL).
+    _cleanup_stale_staging_dirs(abs_target)
+    staging_dir = _staging_dir_for(abs_target, unique=True)
 
     is_ci = bool(
         os.getenv("CI")
@@ -609,23 +809,21 @@ target_path: {target_path}")
     attempts = get_mirror_attempt_order(repo_url, use_mirror=use_mirror)
 
     try:
-        for idx, mirror in enumerate(attempts):
-            effective_url = resolve_effective_git_url(repo_url, use_mirror=mirror)
-            if effective_url != repo_url:
-                logger.info(
-                    f"Git clone {effective_url} {target_path} (resolved from {repo_url})"
-                )
-            else:
-                logger.info(f"Git clone {repo_url} {target_path}")
+        # Phase 1: try Tier 1 exact-commit shallow fetch across all sources first.
+        tier1_eligible = shallow and _is_full_sha(commit) and git_supports_shallow_sha_fetch()
+        tier1_last_out: Dict[bool, str] = {}
+        if tier1_eligible:
+            for idx, mirror in enumerate(attempts):
+                effective_url = resolve_effective_git_url(repo_url, use_mirror=mirror)
+                if effective_url != repo_url:
+                    logger.info(
+                        f"Git clone {effective_url} {target_path} (resolved from {repo_url})"
+                    )
+                else:
+                    logger.info(f"Git clone {repo_url} {target_path}")
 
-            env = build_git_env(use_mirror=mirror)
-            ok = False
-            last_out = ""
-            stop_all = False
-
-            # Tier 1: exact commit shallow fetch (saves 80-96% history traffic).
-            if shallow and _is_full_sha(commit) and git_supports_shallow_sha_fetch():
-                ok, last_out, stop_all = _shallow_fetch_commit_into(
+                env = build_git_env(use_mirror=mirror)
+                ok, out, stop_all = _shallow_fetch_commit_into(
                     repo_url,
                     staging_dir,
                     commit,
@@ -634,17 +832,52 @@ target_path: {target_path}")
                     retries=retries,
                     retry_delay=retry_delay,
                 )
-                if not ok and not stop_all and _is_shallow_sha_rejected(last_out):
-                    logger.warning(
-                        "Remote rejected shallow SHA fetch; falling back to branch shallow clone ..."
-                    )
+                if ok:
+                    if _atomic_promote_dir(staging_dir, abs_target):
+                        print("Success.")
+                        return True
+                    return False
 
-            # Tier 2: shallow branch clone (when no commit, or Tier 1 rejected/skipped).
-            if not ok and not stop_all and shallow and (
-                not _is_full_sha(commit)
-                or not git_supports_shallow_sha_fetch()
-                or _is_shallow_sha_rejected(last_out)
+                tier1_last_out[mirror] = out
+                _safe_rmtree(staging_dir)
+                if stop_all:
+                    logger.error(f"Git clone error: {out.strip()}")
+                    return False
+                if idx + 1 < len(attempts):
+                    next_src = "Gitee mirror" if attempts[idx + 1] else "GitHub upstream"
+                    logger.warning(f"Shallow SHA fetch failed; retrying via {next_src} ...")
+
+            # If every source failed purely due to network errors, no point retrying
+            # full clones on unreachable remotes.
+            if tier1_last_out and all(
+                _is_network_error(msg) and not _is_shallow_sha_rejected(msg)
+                for msg in tier1_last_out.values()
             ):
+                last_msg = list(tier1_last_out.values())[-1]
+                logger.error(f"Git clone error: {last_msg.strip()}")
+                return False
+
+            logger.warning(
+                "Shallow SHA fetch unavailable on remote; falling back to branch/full clone ..."
+            )
+
+        # Phase 2: Tier 2 (branch shallow clone) -> Tier 3 (full clone) per source.
+        for idx, mirror in enumerate(attempts):
+            if not tier1_eligible:
+                effective_url = resolve_effective_git_url(repo_url, use_mirror=mirror)
+                if effective_url != repo_url:
+                    logger.info(
+                        f"Git clone {effective_url} {target_path} (resolved from {repo_url})"
+                    )
+                else:
+                    logger.info(f"Git clone {repo_url} {target_path}")
+
+            env = build_git_env(use_mirror=mirror)
+            ok = False
+            last_out = ""
+            stop_all = False
+
+            if shallow:
                 ok, last_out, stop_all = _shallow_branch_clone_into(
                     repo_url,
                     staging_dir,
@@ -655,14 +888,13 @@ target_path: {target_path}")
                     retries=retries,
                     retry_delay=retry_delay,
                 )
-                if not ok and not stop_all and _is_shallow_sha_rejected(last_out):
+                if not ok and not stop_all and not _is_network_error(last_out):
                     logger.warning(
-                        "Remote rejected shallow clone; falling back to full clone ..."
+                        "Branch shallow clone could not resolve target ref; falling back to full clone ..."
                     )
 
-            # Tier 3: full clone fallback (when shallow=False or shallow unsupported).
             if not ok and not stop_all and (
-                not shallow or _is_shallow_sha_rejected(last_out)
+                not shallow or not _is_network_error(last_out)
             ):
                 ok, last_out, stop_all = _full_clone_into(
                     repo_url,
@@ -676,9 +908,10 @@ target_path: {target_path}")
                 )
 
             if ok:
-                os.replace(staging_dir, abs_target)
-                print("Success.")
-                return True
+                if _atomic_promote_dir(staging_dir, abs_target):
+                    print("Success.")
+                    return True
+                return False
 
             logger.error(f"Git clone error: {last_out.strip()}")
             _safe_rmtree(staging_dir)
@@ -690,8 +923,7 @@ target_path: {target_path}")
 
         return False
     finally:
-        # Clean up staging directory on normal failure or KeyboardInterrupt.
-        if os.path.exists(staging_dir):
+        if os.path.lexists(staging_dir):
             _safe_rmtree(staging_dir)
 
 
@@ -727,8 +959,9 @@ remote_name: {remote_name}")
         return False
 
     try:
-        current_branch = repo.active_branch
-        pull_branch = branch if branch else current_branch.name
+        # Only inspect repo.active_branch when no explicit branch was given
+        # (avoids crashing on detached HEAD shallow clones).
+        pull_branch = branch.strip() if branch else repo.active_branch.name
     except Exception as e:
         logger.error(f"Git pull error: {str(e)}")
         return False
@@ -739,7 +972,9 @@ remote_name: {remote_name}")
     for idx, mirror in enumerate(attempts):
         logger.info(f"Git pull {remote_name} {pull_branch}")
         params = build_git_config_parameters(use_mirror=mirror)
-        env_kwargs = {"GIT_CONFIG_PARAMETERS": params} if params else {}
+        env_kwargs = {"LC_MESSAGES": "C", "LANGUAGE": "C"}
+        if params:
+            env_kwargs["GIT_CONFIG_PARAMETERS"] = params
         try:
             with repo.git.custom_environment(**env_kwargs):
                 remote.pull(refspec=pull_branch, progress=GitProgress())
@@ -756,6 +991,52 @@ remote_name: {remote_name}")
     return False
 
 
+def _fetch_head_is_branch(git_dir: str, target: str) -> bool:
+    """Inspect .git/FETCH_HEAD to tell whether a fetched ref is a branch."""
+    fh_path = os.path.join(git_dir, "FETCH_HEAD")
+    try:
+        with open(fh_path, "r", encoding="utf-8", errors="replace") as f:
+            first_line = f.readline()
+        return f"branch '{target}'" in first_line
+    except OSError:
+        return False
+
+
+def _checkout_fetched_target(
+    repo_path: str,
+    git_dir: str,
+    target: str,
+    *,
+    env: Dict[str, str],
+    from_fetch_head: bool,
+) -> Tuple[bool, str, bool]:
+    """Checkout `target` accurately after fetch (advancing local branches instead of staying stale)."""
+    if _is_full_sha(target):
+        co_ref = "FETCH_HEAD" if from_fetch_head else target
+        rc, out = _run_git_cmd(["checkout", "--detach", co_ref], cwd=repo_path, env=env)
+        return rc == 0, out, _is_local_git_error(out)
+
+    if from_fetch_head:
+        if _fetch_head_is_branch(git_dir, target):
+            # Advance or create local branch to the freshly fetched tip.
+            rc, out = _run_git_cmd(["checkout", "-B", target, "FETCH_HEAD"], cwd=repo_path, env=env)
+            return rc == 0, out, _is_local_git_error(out)
+        rc, out = _run_git_cmd(["checkout", "--detach", "FETCH_HEAD"], cwd=repo_path, env=env)
+        return rc == 0, out, _is_local_git_error(out)
+
+    # Full-fetch fallback path: advance branch if refs/remotes/origin/<target> exists.
+    if _is_remote_branch(repo_path, target):
+        rc, out = _run_git_cmd(
+            ["checkout", "-B", target, f"refs/remotes/origin/{target}"],
+            cwd=repo_path,
+            env=env,
+        )
+        return rc == 0, out, _is_local_git_error(out)
+
+    rc, out = _run_git_cmd(["checkout", "--detach", target], cwd=repo_path, env=env)
+    return rc == 0, out, _is_local_git_error(out)
+
+
 def git_checkout(
     repo_path,
     target,
@@ -764,8 +1045,10 @@ def git_checkout(
     retries: int = DEFAULT_CLONE_RETRIES,
     retry_delay: float = DEFAULT_RETRY_DELAY_SEC,
 ):
-    """Switch repository to `target`, preserving shallowness and zero-network local hits."""
+    """Switch repository to `target`, preferring cross-source shallow fetch and preserving shallowness."""
     logger = get_logger()
+    repo_path = (repo_path or "").strip()
+    target = (target or "").strip()
     if not repo_path or not target:
         logger.error(f"Git checkout parameters error:\n\
 repo_path: {repo_path}\n\
@@ -780,6 +1063,8 @@ target: {target}")
     if repo.bare:
         logger.error(f"[{repo_path}] is bare repository.")
         return False
+
+    git_dir = repo.git_dir
 
     # Fast path: immutable 40-char commit already present locally -> 0 network calls.
     if _is_full_sha(target) and _commit_exists_locally(repo_path, target):
@@ -798,73 +1083,95 @@ target: {target}")
 
     remote_url = _remote_url_or_none(origin)
     attempts = get_mirror_attempt_order(remote_url, use_mirror=use_mirror)
+    last_out = ""
 
-    for idx, mirror in enumerate(attempts):
-        env = build_git_env(use_mirror=mirror)
-        fetched = False
-        last_out = ""
-        stop_all = False
+    # Phase 1: try shallow fetch across ALL candidate sources first so a lagging
+    # Gitee mirror fails over cleanly to GitHub without destroying `.git/shallow`.
+    shallow_eligible = shallow and ((not _is_full_sha(target)) or git_supports_shallow_sha_fetch())
+    shallow_outputs: Dict[bool, str] = {}
+    if shallow_eligible:
+        for idx, mirror in enumerate(attempts):
+            env = build_git_env(use_mirror=mirror)
+            fetch_args = [*_protocol_v2_args(), "fetch", "--depth", "1"]
+            if _is_full_sha(target):
+                fetch_args.append("--no-tags")
+            fetch_args.extend(["origin", target])
 
-        # Prefer shallow fetch of the exact commit/ref so shallow repos stay shallow.
-        if shallow and (
-            (not _is_full_sha(target)) or git_supports_shallow_sha_fetch()
-        ):
-            fetch_args = [*_protocol_v2_args(), "fetch", "--depth", "1", "--no-tags", "origin", target]
-            fetched, last_out, stop_all = _run_with_retries(
+            fetched, out, stop_all = _run_with_retries(
                 lambda: _run_git_cmd(fetch_args, cwd=repo_path, env=env),
                 retries=retries,
                 retry_delay=retry_delay,
                 label=f"Git shallow fetch {target[:12]}",
             )
             if fetched:
-                co_ref = "FETCH_HEAD" if _is_full_sha(target) else target
-                co_args = ["checkout", "--detach", co_ref] if _is_full_sha(target) else ["checkout", co_ref]
-                rc, co_out = _run_git_cmd(co_args, cwd=repo_path, env=env)
-                if rc != 0 and not _is_full_sha(target):
-                    rc, co_out = _run_git_cmd(["checkout", "FETCH_HEAD"], cwd=repo_path, env=env)
-                if rc == 0:
+                co_ok, co_out, co_stop = _checkout_fetched_target(
+                    repo_path, git_dir, target, env=env, from_fetch_head=True
+                )
+                if co_ok:
                     logger.info(f"Git checkout {target}.")
                     return True
                 last_out = co_out
-                if _is_local_git_error(co_out):
+                if co_stop:
                     logger.error(f"Git checkout erorr: {co_out.strip()}.")
                     return False
-
-        # Fallback: standard origin fetch (unshallow if repo is currently shallow
-        # so historical commits beyond the shallow boundary become reachable).
-        if not stop_all and (not shallow or not fetched or _is_shallow_sha_rejected(last_out)):
-            is_shallow_repo = os.path.isfile(os.path.join(repo_path, ".git", "shallow"))
-            fallback_fetch_args = [*_protocol_v2_args(), "fetch"]
-            if is_shallow_repo:
-                fallback_fetch_args.append("--unshallow")
-            fallback_fetch_args.append("origin")
-            ok_full, out_full, stop_full = _run_with_retries(
-                lambda: _run_git_cmd(fallback_fetch_args, cwd=repo_path, env=env),
-                retries=retries,
-                retry_delay=retry_delay,
-                label="Git fetch origin",
-            )
-            if ok_full:
-                co_args = ["checkout", "--detach", target] if _is_full_sha(target) else ["checkout", target]
-                rc, co_out = _run_git_cmd(co_args, cwd=repo_path, env=env)
-                if rc == 0:
-                    logger.info(f"Git checkout {target}.")
-                    return True
-                last_out = co_out
-                if _is_local_git_error(co_out):
-                    logger.error(f"Git checkout erorr: {co_out.strip()}.")
-                    return False
+                shallow_outputs[mirror] = co_out
             else:
-                last_out = out_full
-                stop_all = stop_full
+                last_out = out
+                shallow_outputs[mirror] = out
+                if stop_all:
+                    logger.error(f"Git checkout erorr: {out.strip()}.")
+                    return False
 
-        logger.error(f"Git checkout erorr: {last_out.strip()}.")
-        if stop_all:
+            if idx + 1 < len(attempts):
+                next_src = "Gitee mirror" if attempts[idx + 1] else "GitHub upstream"
+                logger.warning(f"Shallow fetch/checkout failed; retrying via {next_src} ...")
+
+        # If every remote failed purely due to network errors, do not waste time unshallowing.
+        if shallow_outputs and all(
+            _is_network_error(msg) and not _is_shallow_sha_rejected(msg)
+            for msg in shallow_outputs.values()
+        ):
+            logger.error(f"Git checkout erorr: {last_out.strip()}.")
             return False
+
+    # Phase 2: full fetch fallback (unshallowing only when all shallow fetches failed).
+    for idx, mirror in enumerate(attempts):
+        env = build_git_env(use_mirror=mirror)
+        _ensure_standard_origin_config(repo_path, env=env)
+        is_shallow_repo = _is_shallow_repository(repo_path, git_dir=git_dir)
+        fallback_fetch_args = [*_protocol_v2_args(), "fetch", "--tags"]
+        if is_shallow_repo:
+            fallback_fetch_args.append("--unshallow")
+        fallback_fetch_args.append("origin")
+
+        ok_full, out_full, stop_full = _run_with_retries(
+            lambda: _run_git_cmd(fallback_fetch_args, cwd=repo_path, env=env),
+            retries=retries,
+            retry_delay=retry_delay,
+            label="Git fetch origin",
+        )
+        if ok_full:
+            co_ok, co_out, co_stop = _checkout_fetched_target(
+                repo_path, git_dir, target, env=env, from_fetch_head=False
+            )
+            if co_ok:
+                logger.info(f"Git checkout {target}.")
+                return True
+            last_out = co_out
+            if co_stop:
+                logger.error(f"Git checkout erorr: {co_out.strip()}.")
+                return False
+        else:
+            last_out = out_full
+            if stop_full:
+                logger.error(f"Git checkout erorr: {out_full.strip()}.")
+                return False
+
         if idx + 1 < len(attempts):
             next_src = "Gitee mirror" if attempts[idx + 1] else "GitHub upstream"
             logger.warning(f"Retrying git fetch/checkout via {next_src} ...")
 
+    logger.error(f"Git checkout erorr: {last_out.strip()}.")
     return False
 
 
@@ -876,6 +1183,70 @@ def git_get_commit(repo_path):
         return ""
 
     return repo.head.commit.hexsha
+
+
+def _unshallow_or_clean_shallow_submodules(
+    git_dir: str,
+    env: Dict[str, str],
+) -> None:
+    """Clear shallow boundaries left by a failed `--depth 1` submodule update.
+
+    Recursively finds every `.git/modules/.../shallow` file (including nested
+    submodules). Uninitialized/broken module gitdirs are removed cleanly so the
+    subsequent full `git submodule update` clones fresh; initialized shallow
+    modules are unshallowed so historical pinned commits become reachable.
+    """
+    modules_root = os.path.join(git_dir, "modules")
+    if not os.path.isdir(modules_root):
+        return
+
+    shallow_gitdirs: List[str] = []
+    for root, dirs, files in os.walk(modules_root):
+        if "shallow" in files:
+            shallow_gitdirs.append(root)
+
+    for mod_gitdir in shallow_gitdirs:
+        rc_head, _ = _run_git_cmd(
+            ["--git-dir", mod_gitdir, "rev-parse", "--verify", "--quiet", "HEAD"],
+            env=env,
+        )
+        if rc_head != 0:
+            # Half-initialized shallow module: remove both broken gitdir and
+            # its worktree pointer (if any) so full update clones cleanly.
+            rc_wt, wt_rel = _run_git_cmd(
+                ["--git-dir", mod_gitdir, "config", "--get", "core.worktree"],
+                env=env,
+            )
+            wt_abs = (
+                os.path.normpath(os.path.join(mod_gitdir, wt_rel.strip()))
+                if rc_wt == 0 and wt_rel.strip()
+                else ""
+            )
+            _safe_rmtree(mod_gitdir)
+            if wt_abs and os.path.isdir(wt_abs):
+                _safe_rmtree(wt_abs)
+            continue
+
+        _run_git_cmd(
+            [
+                "--git-dir",
+                mod_gitdir,
+                "config",
+                "remote.origin.fetch",
+                "+refs/heads/*:refs/remotes/origin/*",
+            ],
+            env=env,
+        )
+        rc_unsh, _ = _run_git_cmd(
+            [*_protocol_v2_args(), "--git-dir", mod_gitdir, "fetch", "--unshallow", "origin"],
+            env=env,
+        )
+        if rc_unsh != 0:
+            # Fallback: remove stuck shallow boundary file if unshallow failed.
+            try:
+                os.remove(os.path.join(mod_gitdir, "shallow"))
+            except OSError:
+                pass
 
 
 def download_submoudules(
@@ -912,8 +1283,42 @@ def download_submoudules(
     )
     attempts = get_mirror_attempt_order(None, use_mirror=use_mirror)
 
+    # Phase 1: try shallow submodule update across candidate sources first.
+    if shallow:
+        for idx, mirror in enumerate(attempts):
+            shallow_cmd = [
+                "git",
+                *protocol_args,
+                *build_git_mirror_args(use_mirror=mirror),
+                "submodule",
+                "update",
+                "--init",
+                "--recursive",
+                "--depth",
+                "1",
+                *job_args,
+            ]
+            if 0 == do_subprocess(shallow_cmd, cwd=repo_path):
+                logger.note("Download submoudules successfully.")
+                return True
+            if idx + 1 < len(attempts):
+                next_src = "Gitee mirror" if attempts[idx + 1] else "GitHub upstream"
+                logger.warning(
+                    f"Shallow submodule update failed; retrying shallow via {next_src} ..."
+                )
+
+        logger.warning(
+            "Shallow submodule update failed (possibly non-tip pinned commit); "
+            "unshallowing stuck submodules and falling back to full update ..."
+        )
+
+    # Phase 2: clear stuck shallow boundaries and run full submodule update.
     for idx, mirror in enumerate(attempts):
-        base_cmd = [
+        if shallow:
+            _unshallow_or_clean_shallow_submodules(
+                repo.git_dir, env=build_git_env(use_mirror=mirror)
+            )
+        full_cmd = [
             "git",
             *protocol_args,
             *build_git_mirror_args(use_mirror=mirror),
@@ -921,23 +1326,11 @@ def download_submoudules(
             "update",
             "--init",
             "--recursive",
+            *job_args,
         ]
-
-        if shallow:
-            shallow_cmd = [*base_cmd, "--depth", "1", *job_args]
-            if 0 == do_subprocess(shallow_cmd, cwd=repo_path):
-                logger.note("Download submoudules successfully.")
-                return True
-            logger.warning(
-                "Shallow submodule update failed (possibly non-tip pinned commit); "
-                "falling back to full submodule update ..."
-            )
-
-        full_cmd = [*base_cmd, *job_args]
         if 0 == do_subprocess(full_cmd, cwd=repo_path):
             logger.note("Download submoudules successfully.")
             return True
-
         if idx + 1 < len(attempts):
             next_src = "Gitee mirror" if attempts[idx + 1] else "GitHub upstream"
             logger.warning(f"Submodule download failed; retrying via {next_src} ...")
