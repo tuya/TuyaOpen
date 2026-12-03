@@ -28,6 +28,7 @@ typedef struct {
     tuya_ota_event_t event;
     uint8_t channel;
     uint8_t progress_percent;
+    uint8_t start_notified;
     THREAD_HANDLE upgrade_thrd;
     TKL_HASH_HANDLE sha256;
 } tuya_ota_t;
@@ -51,6 +52,8 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
         PR_DEBUG("DL_EVENT_START");
         tuya_dev_evt_notify(DEV_EVT_OTA, ACTION_BEFORE, NULL);
         tuya_ota_upgrade_status_report(ota, TUS_UPGRDING);
+        ota->start_notified = 0U;
+        ota->progress_percent = 0U;
         tal_sha256_create_init(&ota->sha256);
         tal_sha256_starts_ret(ota->sha256, 0);
         break;
@@ -58,7 +61,15 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
     case DL_EVENT_ON_FILESIZE:
         PR_DEBUG("DL_EVENT_ON_FILESIZE");
         if (0 == ota->channel) {
-            tal_ota_start_notify(event->file_size, TUYA_OTA_FULL, TUYA_OTA_PATH_AIR);
+            if (!ota->start_notified) {
+                OPERATE_RET rt = tal_ota_start_notify(event->file_size, TUYA_OTA_FULL,
+                                                       TUYA_OTA_PATH_AIR);
+                if (rt == OPRT_OK) {
+                    ota->start_notified = 1U;
+                } else {
+                    PR_ERR("ota start_notify failed:%d", rt);
+                }
+            }
         } else if (event_cb) {
             ota->event.id = TUYA_OTA_EVENT_START;
             ota->event.file_size = event->file_size;
@@ -68,8 +79,8 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
         break;
 
     case DL_EVENT_ON_DATA: {
-        PR_DEBUG("DL_EVENT_ON_DATA:%d", event->data_len);
-        PR_DEBUG("event->file_size %d, offset:%d, last remain %d", event->file_size, event->offset, event->remain_len);
+        PR_TRACE("DL_EVENT_ON_DATA:%d offset:%d remain:%d", event->data_len,
+                 event->offset, event->remain_len);
         if (0 == ota->channel) {
             TUYA_OTA_DATA_T ota_pack;
 
