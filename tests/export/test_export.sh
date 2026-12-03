@@ -235,6 +235,7 @@ tuya_load_uv_manifest "\$ROOT"
 TUYAOPEN_CN_DOWNLOAD=1
 export TUYAOPEN_CN_DOWNLOAD
 tuya_detect_region
+echo "CC_FROM_CN1=\${OPEN_COUNTRY_CODE:-}"
 tuya_new_uv_context "\$ROOT"
 dl_cn=\$(tuya_get_uv_download_urls | head -n1)
 echo "DL_CN=\$dl_cn"
@@ -242,10 +243,27 @@ echo "DL_CN=\$dl_cn"
 TUYAOPEN_CN_DOWNLOAD=0
 export TUYAOPEN_CN_DOWNLOAD
 tuya_detect_region
+echo "CC_FROM_CN0=\${OPEN_COUNTRY_CODE:-}"
 dl_os=\$(tuya_get_uv_download_urls | head -n1)
 echo "DL_OS=\$dl_os"
 first_intl=\$(tuya_get_release_urls "\$_tuya_uv_ver" | head -n1)
 echo "INTL_FIRST=\$first_intl"
+
+unset TUYAOPEN_CN_DOWNLOAD _TUYA_EXPORTED_COUNTRY_CODE
+OPEN_COUNTRY_CODE=China
+export OPEN_COUNTRY_CODE
+tuya_detect_region
+echo "CC_OVERRIDE_CN=\$_tuya_use_cn_download"
+OPEN_COUNTRY_CODE=Other
+export OPEN_COUNTRY_CODE
+tuya_detect_region
+echo "CC_OVERRIDE_OS=\$_tuya_use_cn_download"
+
+echo "PROBE_ONLY_GT=\$(tuya_decide_region_from_probe '' '60' 0 || echo FAIL)"
+echo "PROBE_ONLY_GH=\$(tuya_decide_region_from_probe '80' '' 1 || echo FAIL)"
+echo "PROBE_FAST_GH=\$(tuya_decide_region_from_probe '150' '50' 1 || echo FAIL)"
+echo "PROBE_SLOW_GH=\$(tuya_decide_region_from_probe '900' '60' 0 || echo FAIL)"
+echo "PROBE_BOTH_FAIL=\$(tuya_decide_region_from_probe '' '' 1 || echo NONE)"
 UNIT_EOF
 ) || unit_rc=$?
 
@@ -269,9 +287,9 @@ else
     plan1=$(echo "$unit_out" | sed -n 's/^PLAN1=//p')
     plan0=$(echo "$unit_out" | sed -n 's/^PLAN0=//p')
     pland=$(echo "$unit_out" | sed -n 's/^PLAND=//p')
-    assert_eq 'unit: sync plan mirror=1' 'sync mirror' "$plan1"
-    assert_eq 'unit: sync plan mirror=0' 'sync --frozen' "$plan0"
-    assert_eq 'unit: sync plan default' 'sync --frozen' "$pland"
+    assert_eq 'unit: sync plan mirror=1' 'mirror' "$plan1"
+    assert_eq 'unit: sync plan mirror=0' 'default' "$plan0"
+    assert_eq 'unit: sync plan default' 'default' "$pland"
 
     pkg_cnt=$(echo "$unit_out" | sed -n 's/^PKG_CNT=//p')
     if [ "${pkg_cnt:-0}" -ge 1 ] 2>/dev/null; then
@@ -354,6 +372,16 @@ else
     else
         fail 'unit: overseas override skips tuyacn' "got '$dl_os_val'"
     fi
+
+    assert_eq 'unit: CN=1 exports OPEN_COUNTRY_CODE=China' 'China' "$(echo "$unit_out" | sed -n 's/^CC_FROM_CN1=//p' | head -n1)"
+    assert_eq 'unit: CN=0 exports OPEN_COUNTRY_CODE=Other' 'Other' "$(echo "$unit_out" | sed -n 's/^CC_FROM_CN0=//p' | head -n1)"
+    assert_eq 'unit: OPEN_COUNTRY_CODE=China honored' '1' "$(echo "$unit_out" | sed -n 's/^CC_OVERRIDE_CN=//p' | head -n1)"
+    assert_eq 'unit: OPEN_COUNTRY_CODE=Other honored' '0' "$(echo "$unit_out" | sed -n 's/^CC_OVERRIDE_OS=//p' | head -n1)"
+    assert_eq 'unit: bare-metal probe only gitee -> China' 'China' "$(echo "$unit_out" | sed -n 's/^PROBE_ONLY_GT=//p' | head -n1)"
+    assert_eq 'unit: bare-metal probe only github -> Other' 'Other' "$(echo "$unit_out" | sed -n 's/^PROBE_ONLY_GH=//p' | head -n1)"
+    assert_eq 'unit: bare-metal probe fast github -> Other' 'Other' "$(echo "$unit_out" | sed -n 's/^PROBE_FAST_GH=//p' | head -n1)"
+    assert_eq 'unit: bare-metal probe slow github -> China' 'China' "$(echo "$unit_out" | sed -n 's/^PROBE_SLOW_GH=//p' | head -n1)"
+    assert_eq 'unit: bare-metal probe both fail -> fallback' 'NONE' "$(echo "$unit_out" | sed -n 's/^PROBE_BOTH_FAIL=//p' | head -n1)"
 
     intl_first=$(echo "$unit_out" | sed -n 's/^INTL_FIRST=//p' | head -n1)
     if [[ "$intl_first" == *github.com* ]]; then
@@ -445,6 +473,145 @@ PYHOME_EOF
 assert_contains 'pythonhome: cleared for the session' "$pythonhome_out" 'CLEARED=1'
 assert_contains 'pythonhome: old value saved' "$pythonhome_out" 'SAVED=1'
 assert_contains 'pythonhome: restored by teardown' "$pythonhome_out" 'RESTORED=1'
+
+# ---------------------------------------------------------------------------
+# 5c. Bare-metal cold probe & OPEN_COUNTRY_CODE hygiene
+# ---------------------------------------------------------------------------
+section 'Bare-metal probe & OPEN_COUNTRY_CODE hygiene'
+
+bare_probe_out=""
+bare_probe_out=$(bash --norc --noprofile <<BARE_EOF
+ROOT='$ROOT'
+unset OPEN_COUNTRY_CODE TUYAOPEN_CN_DOWNLOAD
+TUYAOPEN_EXPORT_SKIP_MAIN=1 . "\$ROOT/export.sh"
+OPEN_SDK_ROOT="\$ROOT"
+
+# Simulate bare host with no Python: override tuya_find_any_python + tuya_probe_url_ms
+tuya_find_any_python() { return 1; }
+tuya_has_cmd() { [ "\$1" = 'curl' ] && return 0; command -v "\$1" >/dev/null 2>&1; }
+tuya_probe_url_ms() {
+    case "\$1" in
+        *github.com*) return 1 ;;
+        *gitee.com*) echo 55; return 0 ;;
+    esac
+}
+tuya_detect_region full
+echo "BARE_CN_FLAG=\$_tuya_use_cn_download"
+echo "BARE_CN_CC=\${OPEN_COUNTRY_CODE:-}"
+echo "BARE_CN_PROBED=\$_tuya_region_probed"
+
+# Fast GitHub on bare host -> Other
+tuya_probe_url_ms() {
+    case "\$1" in
+        *github.com*) echo 110; return 0 ;;
+        *gitee.com*) echo 60; return 0 ;;
+    esac
+}
+tuya_detect_region full
+echo "BARE_OS_FLAG=\$_tuya_use_cn_download"
+echo "BARE_OS_CC=\${OPEN_COUNTRY_CODE:-}"
+echo "BARE_OS_PROBED=\$_tuya_region_probed"
+
+# Both endpoints unreachable on bare host -> timezone fallback with probed=0
+tuya_probe_url_ms() { return 1; }
+tuya_detect_region full
+echo "BARE_OFFLINE_PROBED=\$_tuya_region_probed"
+
+# Teardown clears OPEN_COUNTRY_CODE when caller did not set it originally
+tuya_teardown --silent 2>/dev/null
+echo "TEARDOWN_CLEARED=\${OPEN_COUNTRY_CODE:-EMPTY}"
+BARE_EOF
+)
+assert_contains 'bare-metal cold start (only gitee): CN flag=1' "$bare_probe_out" 'BARE_CN_FLAG=1'
+assert_contains 'bare-metal cold start (only gitee): exports China' "$bare_probe_out" 'BARE_CN_CC=China'
+assert_contains 'bare-metal cold start (only gitee): marks probed=1' "$bare_probe_out" 'BARE_CN_PROBED=1'
+assert_contains 'bare-metal cold start (fast github): CN flag=0' "$bare_probe_out" 'BARE_OS_FLAG=0'
+assert_contains 'bare-metal cold start (fast github): exports Other' "$bare_probe_out" 'BARE_OS_CC=Other'
+assert_contains 'bare-metal cold start (fast github): marks probed=1' "$bare_probe_out" 'BARE_OS_PROBED=1'
+assert_contains 'bare-metal cold start (offline): leaves probed=0 for post-python refresh' "$bare_probe_out" 'BARE_OFFLINE_PROBED=0'
+assert_contains 'teardown: clears auto-exported OPEN_COUNTRY_CODE' "$bare_probe_out" 'TEARDOWN_CLEARED=EMPTY'
+
+cc_restore_out=""
+cc_restore_out=$(bash --norc --noprofile <<CC_RESTORE_EOF
+ROOT='$ROOT'
+export OPEN_COUNTRY_CODE=Other
+unset TUYAOPEN_CN_DOWNLOAD
+TUYAOPEN_EXPORT_SKIP_MAIN=1 . "\$ROOT/export.sh"
+OPEN_SDK_ROOT="\$ROOT"
+tuya_detect_region warm
+echo "DURING=\${OPEN_COUNTRY_CODE:-}"
+tuya_teardown --silent 2>/dev/null
+echo "AFTER=\${OPEN_COUNTRY_CODE:-EMPTY}"
+CC_RESTORE_EOF
+)
+assert_contains 'teardown: preserves caller OPEN_COUNTRY_CODE during session' "$cc_restore_out" 'DURING=Other'
+assert_contains 'teardown: restores caller OPEN_COUNTRY_CODE on exit' "$cc_restore_out" 'AFTER=Other'
+
+# Re-sourcing with explicit caller OPEN_COUNTRY_CODE must NOT flip override precedence
+reentry_out=""
+reentry_out=$(bash --norc --noprofile <<REENTRY_EOF
+ROOT='$ROOT'
+export OPEN_COUNTRY_CODE=China
+export TUYAOPEN_CN_DOWNLOAD=0
+TUYAOPEN_EXPORT_SKIP_MAIN=1 . "\$ROOT/export.sh"
+OPEN_SDK_ROOT="\$ROOT"
+tuya_detect_region warm
+echo "FIRST=\$_tuya_use_cn_download"
+tuya_detect_region warm
+echo "SECOND=\$_tuya_use_cn_download"
+tuya_is_mainland_china && echo "IS_CN=1" || echo "IS_CN=0"
+
+# Boolean text flag parsing (false/true)
+unset OPEN_COUNTRY_CODE _TUYA_EXPORTED_COUNTRY_CODE
+TUYAOPEN_CN_DOWNLOAD=false
+export TUYAOPEN_CN_DOWNLOAD
+tuya_detect_region warm
+echo "FLAG_FALSE=\$_tuya_use_cn_download"
+TUYAOPEN_CN_DOWNLOAD=true
+export TUYAOPEN_CN_DOWNLOAD
+tuya_detect_region warm
+echo "FLAG_TRUE=\$_tuya_use_cn_download"
+
+# Non-CN UTC+8 timezone exclusion
+unset TUYAOPEN_CN_DOWNLOAD _TUYA_EXPORTED_COUNTRY_CODE
+TZ=Asia/Singapore tuya_is_non_cn_utc8_tz && echo "SG_EXCLUDED=1" || echo "SG_EXCLUDED=0"
+TZ=Asia/Shanghai tuya_is_non_cn_utc8_tz && echo "SH_EXCLUDED=1" || echo "SH_EXCLUDED=0"
+
+# Abort cleanup rolls back auto-exported OPEN_COUNTRY_CODE on mid-setup failure
+unset OPEN_COUNTRY_CODE _TUYA_COUNTRY_CODE_SAVED _OLD_TUYA_COUNTRY_CODE _TUYA_EXPORTED_COUNTRY_CODE
+TUYAOPEN_CN_DOWNLOAD=1
+tuya_detect_region warm
+tuya_abort_cleanup
+echo "AFTER_ABORT=\${OPEN_COUNTRY_CODE:-EMPTY}"
+REENTRY_EOF
+)
+assert_contains 're-entry: first call honors explicit OPEN_COUNTRY_CODE=China over CN=0' "$reentry_out" 'FIRST=1'
+assert_contains 're-entry: second call keeps explicit OPEN_COUNTRY_CODE=China' "$reentry_out" 'SECOND=1'
+assert_contains 're-entry: tuya_is_mainland_china agrees with explicit override' "$reentry_out" 'IS_CN=1'
+assert_contains 'flag: TUYAOPEN_CN_DOWNLOAD=false -> 0' "$reentry_out" 'FLAG_FALSE=0'
+assert_contains 'flag: TUYAOPEN_CN_DOWNLOAD=true -> 1' "$reentry_out" 'FLAG_TRUE=1'
+assert_contains 'tz: Asia/Singapore excluded from CN UTC+8' "$reentry_out" 'SG_EXCLUDED=1'
+assert_contains 'tz: Asia/Shanghai not excluded' "$reentry_out" 'SH_EXCLUDED=0'
+assert_contains 'abort cleanup: rolls back auto-exported OPEN_COUNTRY_CODE' "$reentry_out" 'AFTER_ABORT=EMPTY'
+
+# Proxy error codes (407, 502, 503) must be rejected by tuya_probe_url_ms
+proxy_err_out=""
+proxy_err_out=$(bash --norc --noprofile <<PROXY_ERR_EOF
+ROOT='$ROOT'
+TUYAOPEN_EXPORT_SKIP_MAIN=1 . "\$ROOT/export.sh"
+tuya_has_cmd() { [ "\$1" = 'curl' ] && return 0; command -v "\$1" >/dev/null 2>&1; }
+curl() { echo "502 0.004"; }
+tuya_probe_url_ms 'https://github.com' >/dev/null && echo "CODE_502=REACHABLE" || echo "CODE_502=REJECTED"
+curl() { echo "407 0.003"; }
+tuya_probe_url_ms 'https://github.com' >/dev/null && echo "CODE_407=REACHABLE" || echo "CODE_407=REJECTED"
+curl() { echo "301 0.055"; }
+ms=\$(tuya_probe_url_ms 'https://github.com' || echo FAIL)
+echo "CODE_301=\$ms"
+PROXY_ERR_EOF
+)
+assert_contains 'probe_url_ms: rejects HTTP 502 proxy error' "$proxy_err_out" 'CODE_502=REJECTED'
+assert_contains 'probe_url_ms: rejects HTTP 407 proxy auth' "$proxy_err_out" 'CODE_407=REJECTED'
+assert_contains 'probe_url_ms: accepts HTTP 301 redirect latency' "$proxy_err_out" 'CODE_301=55'
 
 # ---------------------------------------------------------------------------
 # 6. Full integration (subshell)

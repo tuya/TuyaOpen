@@ -12,9 +12,10 @@ from typing import Callable, List, Optional, Tuple
 import click
 
 from tools.cli_command.util import (
-    get_logger, get_global_params, env_write, get_country_code,
+    get_logger, get_global_params, env_write, export_country_code,
 )
 from tools.cli_command.util_tyutool import _download_file
+from tools.cli_command import util_uv_sync
 
 MAKE_TOOL_NAME = "make"
 MAKE_VERSION = "4.4.1"
@@ -295,12 +296,15 @@ def ensure_venv_tool(pkg: str, binary: str) -> Tuple[bool, Optional[str]]:
     if uv and open_root and os.path.isdir(os.path.join(open_root, ".venv")):
         logger.warning(
             f"[{binary}] dependency missing or broken; reinstalling {pkg} ...")
-        cmd = [uv, "sync", "--frozen", "--reinstall-package", pkg]
-        if get_country_code() == "China":
-            cmd += ["--default-index",
-                    "https://mirrors.aliyun.com/pypi/simple/"]
+        export_country_code()
+        venv_python = os.environ.get("OPEN_SDK_PYTHON") or sys.executable
         try:
-            subprocess.run(cmd, cwd=open_root)
+            util_uv_sync.sync_dependencies(
+                uv_exe=uv,
+                project_root=open_root,
+                venv_python=venv_python,
+                reinstall_package=pkg,
+            )
         except OSError as e:
             logger.error(f"[{binary}] reinstall failed to start: {e}")
         exe = resolve_venv_tool(binary)

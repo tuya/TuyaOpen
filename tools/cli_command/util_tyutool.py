@@ -108,7 +108,7 @@ def _select_download_urls(cli_info: dict) -> list:
     url_github = cli_info.get("url_github") or cli_info.get("url", "")
     url_tuya = cli_info.get("url_tuya") or cli_info.get("url", "")
 
-    if "China" in get_country_code():
+    if get_country_code() == "China":
         urls = [url_tuya, url_github]
     else:
         urls = [url_github, url_tuya]

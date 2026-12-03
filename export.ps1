@@ -1,10 +1,10 @@
-<#
+﻿<#
     Usage:
       . .\export.ps1      - dot-source into the current session (recommended)
 
     Set $env:TUYAOPEN_EXPORT_VERBOSE = "1" before running for full diagnostics.
     Set $env:TUYAOPEN_EXPORT_IDE = "1" when invoked by TuyaOpen IDE (line-based progress, stderr logs).
-    Set $env:TUYAOPEN_CN_DOWNLOAD = "1" or "0" to force CN / overseas uv download mirrors (default: auto via timezone).
+    Set $env:TUYAOPEN_CN_DOWNLOAD = "1" or "0" (or $env:OPEN_COUNTRY_CODE = "China" / "Other") to force CN / overseas download mirrors.
 
     This script:
       * locates the TuyaOpen project root (this script's directory),
@@ -100,32 +100,271 @@ function Test-TuyaCnTzRange {
     return ($Offset -ge $min -and $Offset -le $max)
 }
 
+function Get-TuyaAnyPythonExe {
+    param([string]$Root)
+    if ($Root) {
+        $venvPy = Join-Path $Root '.venv\Scripts\python.exe'
+        if (Test-Path -LiteralPath $venvPy -PathType Leaf) { return $venvPy }
+    }
+    foreach ($name in 'python', 'python3') {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -and ($cmd.Source -notmatch 'WindowsApps')) {
+            return $cmd.Source
+        }
+    }
+    return $null
+}
+
+function Test-TuyaNonCnUtc8Timezone {
+    $tzId = [System.TimeZoneInfo]::Local.Id
+    $nonCn = @(
+        'Singapore Standard Time',
+        'Taipei Standard Time',
+        'W. Australia Standard Time',
+        'Malay Peninsula Standard Time',
+        'North Asia East Standard Time',
+        'Ulaanbaatar Standard Time'
+    )
+    return ($nonCn -contains $tzId)
+}
+
+function ConvertFrom-TuyaCnDownloadFlag {
+    param([string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
+    switch ($Value.Trim().ToLowerInvariant()) {
+        '1'     { return $true }
+        'true'  { return $true }
+        'yes'   { return $true }
+        'on'    { return $true }
+        '0'     { return $false }
+        'false' { return $false }
+        'no'    { return $false }
+        'off'   { return $false }
+        default { return $null }
+    }
+}
+
 function Test-TuyaMainlandChina {
-    if ($env:TUYAOPEN_CN_DOWNLOAD -eq '1') { return $true }
-    if ($env:TUYAOPEN_CN_DOWNLOAD -eq '0') { return $false }
+    if ($env:OPEN_COUNTRY_CODE -and ($env:OPEN_COUNTRY_CODE -ne $env:_TUYA_EXPORTED_COUNTRY_CODE)) {
+        $low = $env:OPEN_COUNTRY_CODE.Trim().ToLowerInvariant()
+        return ($low -in @('china', 'cn', 'prc', 'zh_cn', 'zh-cn'))
+    }
+    $cnFlag = ConvertFrom-TuyaCnDownloadFlag -Value $env:TUYAOPEN_CN_DOWNLOAD
+    if ($null -ne $cnFlag) { return $cnFlag }
+    if (Test-TuyaNonCnUtc8Timezone) { return $false }
     return (Test-TuyaCnTzRange -Offset (Get-TuyaUtcOffsetMinutes))
 }
 
+function Resolve-TuyaRegionFromProbe {
+    param(
+        $GithubMs,
+        $GiteeMs,
+        [bool]$TzIsCn = $false
+    )
+    if ($null -eq $GithubMs -and $null -eq $GiteeMs) { return $null }
+    if ($null -eq $GithubMs -and $null -ne $GiteeMs) { return 'China' }
+    if ($null -ne $GithubMs -and $null -eq $GiteeMs) { return 'Other' }
+    if ([double]$GithubMs -le 350.0) { return 'Other' }
+    if ([double]$GiteeMs -lt ([double]$GithubMs * 0.6)) { return 'China' }
+    if (([double]$GiteeMs -lt [double]$GithubMs) -and $TzIsCn) { return 'China' }
+    return 'Other'
+}
+
+function Test-TuyaReachableHttpStatus {
+    param([int]$StatusCode)
+    return ($StatusCode -ge 200 -and $StatusCode -lt 500 -and $StatusCode -ne 407)
+}
+
+function Invoke-TuyaProbeRegionNative {
+    param(
+        [bool]$TzIsCn = $false,
+        [int]$TimeoutMs = 1500
+    )
+    # PowerShell 5.1 defaults to SSL3/TLS1.0; enable TLS 1.2 for GitHub/Gitee.
+    try {
+        [System.Net.ServicePointManager]::SecurityProtocol = (
+            [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+        )
+    } catch {}
+
+    $urls = @{
+        github = 'https://github.com'
+        gitee  = 'https://gitee.com'
+    }
+    $reqs = @{}
+    $tasks = @{}
+    $watches = @{}
+    foreach ($k in $urls.Keys) {
+        try {
+            $req = [System.Net.HttpWebRequest]::Create($urls[$k])
+            $req.Method = 'HEAD'
+            $req.UserAgent = 'TuyaOpen-RegionProbe/1.0'
+            $req.AllowAutoRedirect = $false
+            $req.Timeout = $TimeoutMs
+            $req.ReadWriteTimeout = $TimeoutMs
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $reqs[$k] = $req
+            $watches[$k] = $sw
+            $tasks[$k] = $req.GetResponseAsync()
+        } catch {
+            $tasks[$k] = $null
+        }
+    }
+
+    $deadline = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($deadline.ElapsedMilliseconds -lt $TimeoutMs) {
+        $allDone = $true
+        foreach ($k in $urls.Keys) {
+            $t = $tasks[$k]
+            if (-not $t) { continue }
+            if ($t.IsCompleted) {
+                if ($watches[$k].IsRunning) { $watches[$k].Stop() }
+            } else {
+                $allDone = $false
+            }
+        }
+        if ($allDone) { break }
+        Start-Sleep -Milliseconds 15
+    }
+
+    $latencies = @{ github = $null; gitee = $null }
+    foreach ($k in $urls.Keys) {
+        $t = $tasks[$k]
+        $sw = $watches[$k]
+        $req = $reqs[$k]
+        if (-not $t) { continue }
+        if (-not $t.IsCompleted) {
+            try { $req.Abort() } catch {}
+            continue
+        }
+        if ($sw.IsRunning) { $sw.Stop() }
+        if ($t.Status -eq [System.Threading.Tasks.TaskStatus]::RanToCompletion) {
+            $resp = $t.Result
+            $code = 200
+            try {
+                if ($resp -is [System.Net.HttpWebResponse]) { $code = [int]$resp.StatusCode }
+            } finally {
+                try { $resp.Close() } catch {}
+            }
+            if (Test-TuyaReachableHttpStatus -StatusCode $code) {
+                $latencies[$k] = [double]$sw.ElapsedMilliseconds
+            }
+        } elseif ($t.IsFaulted -and $t.Exception) {
+            $inner = $t.Exception.InnerException
+            if ($inner -is [System.Net.WebException] -and $null -ne $inner.Response) {
+                $code = 0
+                try {
+                    if ($inner.Response -is [System.Net.HttpWebResponse]) {
+                        $code = [int]$inner.Response.StatusCode
+                    }
+                } finally {
+                    try { $inner.Response.Close() } catch {}
+                }
+                if (Test-TuyaReachableHttpStatus -StatusCode $code) {
+                    $latencies[$k] = [double]$sw.ElapsedMilliseconds
+                }
+            }
+        }
+    }
+
+    return (Resolve-TuyaRegionFromProbe -GithubMs $latencies.github -GiteeMs $latencies.gitee -TzIsCn $TzIsCn)
+}
+
 function Invoke-TuyaRegionDetect {
+    param(
+        [string]$Root = $env:OPEN_SDK_ROOT,
+        [string]$ColdKind = 'warm',
+        [string]$PythonExeOverride = ''
+    )
     Write-TuyaOpenStage -StageId 'region'
+    $script:TuyaRegionProbed = $false
+    $script:TuyaRegionOverride = $false
+    $script:TuyaRegionProbeOrigin = 'tz'
+    $callerExplicitCc = $false
+
+    if (-not $env:_TUYA_COUNTRY_CODE_SAVED) {
+        $env:_TUYA_COUNTRY_CODE_SAVED = '1'
+        $env:_OLD_TUYA_COUNTRY_CODE = if ($env:OPEN_COUNTRY_CODE) { $env:OPEN_COUNTRY_CODE } else { '' }
+    }
+
     $override = ''
     $offset = $null
-    if ($env:TUYAOPEN_CN_DOWNLOAD -eq '1') {
-        $script:TuyaUseCnDownload = $true
-        $override = ' (override)'
-    } elseif ($env:TUYAOPEN_CN_DOWNLOAD -eq '0') {
-        $script:TuyaUseCnDownload = $false
-        $override = ' (override)'
+    $cnFlag = ConvertFrom-TuyaCnDownloadFlag -Value $env:TUYAOPEN_CN_DOWNLOAD
+    if ($env:OPEN_COUNTRY_CODE -and ($env:OPEN_COUNTRY_CODE -ne $env:_TUYA_EXPORTED_COUNTRY_CODE)) {
+        $low = $env:OPEN_COUNTRY_CODE.Trim().ToLowerInvariant()
+        $script:TuyaUseCnDownload = ($low -in @('china', 'cn', 'prc', 'zh_cn', 'zh-cn'))
+        $override = ' (override: OPEN_COUNTRY_CODE)'
+        $callerExplicitCc = $true
+        $script:TuyaRegionOverride = $true
+        $script:TuyaRegionProbed = $true
+        $script:TuyaRegionProbeOrigin = 'env'
+    } elseif ($null -ne $cnFlag) {
+        $script:TuyaUseCnDownload = $cnFlag
+        $override = ' (override: TUYAOPEN_CN_DOWNLOAD)'
+        $script:TuyaRegionOverride = $true
+        $script:TuyaRegionProbed = $true
+        $script:TuyaRegionProbeOrigin = 'env'
     } else {
-        $offset = Get-TuyaUtcOffsetMinutes
-        $script:TuyaUseCnDownload = (Test-TuyaCnTzRange -Offset $offset)
-    }
-    if ($script:TuyaUseCnDownload) {
-        $msg = "[TuyaOpen] Region: mainland China (UTC+8±$($script:TuyaCnTzOffsetTolerance)min"
-        if ($null -ne $offset) {
-            $msg += ", offset=$offset"
+        $detected = ''
+        $helper = if ($Root) { Join-Path $Root 'tools\cli_command\util_region.py' } else { $null }
+        $pyExe = if ($PythonExeOverride -and (Test-Path -LiteralPath $PythonExeOverride -PathType Leaf)) {
+            $PythonExeOverride
+        } else {
+            Get-TuyaAnyPythonExe -Root $Root
         }
-        $msg += ", CN download mirror)$override"
+        if ($helper -and $pyExe -and (Test-Path -LiteralPath $helper -PathType Leaf)) {
+            $prevCc = $env:OPEN_COUNTRY_CODE
+            try {
+                Remove-Item Env:OPEN_COUNTRY_CODE -ErrorAction SilentlyContinue
+                $helperArgs = @($helper, '--cache-dir', (Join-Path $Root '.cache'))
+                if ($ColdKind -eq 'warm') { $helperArgs += '--no-network' }
+                $detected = (& $pyExe @helperArgs 2>$null | Select-Object -First 1)
+                if ($null -ne $detected) { $detected = $detected.Trim() }
+                if ($ColdKind -ne 'warm' -and $detected) {
+                    $script:TuyaRegionProbed = $true
+                    $script:TuyaRegionProbeOrigin = 'python'
+                }
+            } catch {
+                $detected = ''
+            } finally {
+                if ($null -ne $prevCc) { $env:OPEN_COUNTRY_CODE = $prevCc }
+            }
+        }
+        # Bare-metal cold start (no Python installed yet): concurrent .NET HEAD race.
+        if (-not $detected -and $ColdKind -ne 'warm') {
+            $tzIsCn = (-not (Test-TuyaNonCnUtc8Timezone)) -and (Test-TuyaCnTzRange -Offset (Get-TuyaUtcOffsetMinutes))
+            $nativeRes = Invoke-TuyaProbeRegionNative -TzIsCn $tzIsCn
+            if ($nativeRes) {
+                $detected = $nativeRes
+                $script:TuyaRegionProbed = $true
+                $script:TuyaRegionProbeOrigin = 'native'
+            }
+        }
+        if ($detected -eq 'China') {
+            $script:TuyaUseCnDownload = $true
+        } elseif ($detected -eq 'Other') {
+            $script:TuyaUseCnDownload = $false
+        } elseif (Test-TuyaNonCnUtc8Timezone) {
+            $script:TuyaUseCnDownload = $false
+        } else {
+            $offset = Get-TuyaUtcOffsetMinutes
+            $script:TuyaUseCnDownload = (Test-TuyaCnTzRange -Offset $offset)
+        }
+    }
+
+    $env:OPEN_COUNTRY_CODE = if ($script:TuyaUseCnDownload) { 'China' } else { 'Other' }
+    if ($callerExplicitCc) {
+        Remove-Item Env:_TUYA_EXPORTED_COUNTRY_CODE -ErrorAction SilentlyContinue
+    } else {
+        $env:_TUYA_EXPORTED_COUNTRY_CODE = $env:OPEN_COUNTRY_CODE
+    }
+
+    if ($script:TuyaUseCnDownload) {
+        $msg = '[TuyaOpen] Region: mainland China (CN download mirror)'
+        if ($null -ne $offset) {
+            $msg = "[TuyaOpen] Region: mainland China (UTC+8±$($script:TuyaCnTzOffsetTolerance)min, offset=$offset, CN download mirror)"
+        }
+        $msg += $override
     } else {
         $msg = '[TuyaOpen] Region: overseas'
         if ($null -ne $offset) {
@@ -241,9 +480,29 @@ function Write-TuyaOpenFailureHint {
     }
 }
 
+function Restore-TuyaCountryCode {
+    if ($env:_TUYA_COUNTRY_CODE_SAVED) {
+        if ($env:_OLD_TUYA_COUNTRY_CODE) {
+            $env:OPEN_COUNTRY_CODE = $env:_OLD_TUYA_COUNTRY_CODE
+        } else {
+            Remove-Item Env:OPEN_COUNTRY_CODE -ErrorAction SilentlyContinue
+        }
+        Remove-Item Env:_OLD_TUYA_COUNTRY_CODE -ErrorAction SilentlyContinue
+        Remove-Item Env:_TUYA_COUNTRY_CODE_SAVED -ErrorAction SilentlyContinue
+        Remove-Item Env:_TUYA_EXPORTED_COUNTRY_CODE -ErrorAction SilentlyContinue
+    }
+}
+
 function Stop-TuyaOpenExport {
   <# Dot-sourced runs must not call exit (it closes the host). Throw instead. #>
     param([int]$Code = 1)
+    if ($Code -ne 0) {
+        Restore-TuyaCountryCode
+        if ($env:_OLD_TUYA_PYTHONHOME) {
+            $env:PYTHONHOME = $env:_OLD_TUYA_PYTHONHOME
+            Remove-Item Env:_OLD_TUYA_PYTHONHOME -ErrorAction SilentlyContinue
+        }
+    }
     if ($script:TuyaOpenDotSourced -and $env:TUYAOPEN_EXPORT_SKIP_MAIN -ne '1') {
         throw "[TuyaOpen] export aborted (exit code $Code)."
     }
@@ -1338,7 +1597,19 @@ function Install-TuyaPython {
             $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'GitHub (default)'
         }
     } else {
-        $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'GitHub (default)'
+        $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'GitHub (default)' -Streamed
+        if ($exitCode -ne 0 -and $script:TuyaPythonInstallMirrorCn) {
+            $osReason = if (Test-TuyaUvDiagIsNetwork) { 'network error' } else { "exit $exitCode" }
+            Write-TuyaOpenInfo "[TuyaOpen] Default Python source failed ($osReason); falling back to npmmirror (CN mirror)..."
+            if ($script:TuyaOpenVerbose) { Write-TuyaUvDiag }
+            $env:UV_PYTHON_INSTALL_MIRROR = $script:TuyaPythonInstallMirrorCn
+            Write-TuyaOpenDebug "[TuyaOpen] Python mirror URL: $($script:TuyaPythonInstallMirrorCn)"
+            try {
+                $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'npmmirror (CN mirror)'
+            } finally {
+                Remove-Item Env:UV_PYTHON_INSTALL_MIRROR -ErrorAction SilentlyContinue
+            }
+        }
     }
     if ($exitCode -ne 0) {
         $cause = "uv python install exited with code $exitCode"
@@ -1824,6 +2095,67 @@ function Remove-TuyaLegacyVenvIfNeeded {
     }
 }
 
+function Invoke-TuyaUvSyncHelper {
+    <#
+        Run tools/cli_command/util_uv_sync.py via System.Diagnostics.Process so:
+          - stderr lines never trigger NativeCommandError under PS 5.1 ErrorActionPreference=Stop;
+          - stdout cannot pollute Invoke-TuyaSetupVenv's $venvPy return value;
+          - lines are forwarded live to Console::Error and captured into $script:TuyaUvDiag.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$PythonExe,
+        [Parameter(Mandatory)][string]$HelperPath,
+        [Parameter(Mandatory)][string]$UvExe,
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$VenvPython
+    )
+    Reset-TuyaUvDiag
+    try {
+        if (Get-Process -Name 'uv' -ErrorAction SilentlyContinue) {
+            Write-TuyaUvLockContentionHint -Root $Root -Reason 'Another uv process is already running; dependency sync may pause until it finishes.'
+        }
+    } catch {}
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $PythonExe
+    $psi.WorkingDirectory = $Root
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $quotedArgs = @(
+        $HelperPath,
+        '--uv', $UvExe,
+        '--project-root', $Root,
+        '--venv-python', $VenvPython
+    ) | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }
+    $psi.Arguments = ($quotedArgs -join ' ')
+
+    $proc = [System.Diagnostics.Process]::new()
+    $proc.StartInfo = $psi
+    if (-not $proc.Start()) { return 1 }
+
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    while (-not $proc.StandardError.EndOfStream) {
+        $line = $proc.StandardError.ReadLine()
+        if ($null -ne $line) {
+            Add-TuyaUvDiagLine -Line $line
+            [Console]::Error.WriteLine($line)
+        }
+    }
+    $proc.WaitForExit()
+    $extraOut = $outTask.GetAwaiter().GetResult()
+    if ($extraOut) {
+        foreach ($l in ($extraOut -split "`r?`n")) {
+            if ($l) {
+                Add-TuyaUvDiagLine -Line $l
+                [Console]::Error.WriteLine($l)
+            }
+        }
+    }
+    return $proc.ExitCode
+}
+
 function Invoke-TuyaSetupVenv {
     param(
         [string]$Root,
@@ -1879,8 +2211,13 @@ function Invoke-TuyaSetupVenv {
         Push-Location $Root
         try {
             Write-TuyaOpenStage -StageId 'sync'
-            $pkgCount = Get-TuyaUvLockPackageCount -LockPath (Join-Path $Root 'uv.lock')
-            $syncRc = Invoke-TuyaUvSyncWithProgress -UvExe $UvExe -Root $Root -TotalPackages $pkgCount
+            $syncHelper = Join-Path $Root 'tools\cli_command\util_uv_sync.py'
+            if ((Test-Path -LiteralPath $syncHelper -PathType Leaf) -and (Test-Path -LiteralPath $ManagedPythonExe -PathType Leaf)) {
+                $syncRc = Invoke-TuyaUvSyncHelper -PythonExe $ManagedPythonExe -HelperPath $syncHelper -UvExe $UvExe -Root $Root -VenvPython $venvPy
+            } else {
+                $pkgCount = Get-TuyaUvLockPackageCount -LockPath (Join-Path $Root 'uv.lock')
+                $syncRc = Invoke-TuyaUvSyncWithProgress -UvExe $UvExe -Root $Root -TotalPackages $pkgCount
+            }
             if ($syncRc -ne 0) {
                 $cause = 'uv sync --frozen failed.'
                 if ($script:TuyaUvDiag.Count -gt 0) {
@@ -2043,6 +2380,16 @@ function Register-TuyaOpenCommandHelpers {
         Remove-Item Env:OPEN_SDK_MAKE      -ErrorAction SilentlyContinue
         Remove-Item Env:OPEN_SDK_UV        -ErrorAction SilentlyContinue
         Remove-Item Env:TUYAOPEN_ENV_ACTIVE -ErrorAction SilentlyContinue
+        if ($env:_TUYA_COUNTRY_CODE_SAVED) {
+            if ($env:_OLD_TUYA_COUNTRY_CODE) {
+                $env:OPEN_COUNTRY_CODE = $env:_OLD_TUYA_COUNTRY_CODE
+            } else {
+                Remove-Item Env:OPEN_COUNTRY_CODE -ErrorAction SilentlyContinue
+            }
+            Remove-Item Env:_OLD_TUYA_COUNTRY_CODE -ErrorAction SilentlyContinue
+            Remove-Item Env:_TUYA_COUNTRY_CODE_SAVED -ErrorAction SilentlyContinue
+            Remove-Item Env:_TUYA_EXPORTED_COUNTRY_CODE -ErrorAction SilentlyContinue
+        }
         if ($env:_OLD_TUYA_PYTHONHOME) {
             $env:PYTHONHOME = $env:_OLD_TUYA_PYTHONHOME
             Remove-Item Env:_OLD_TUYA_PYTHONHOME -ErrorAction SilentlyContinue
@@ -2072,10 +2419,20 @@ function Invoke-TuyaExportSetupCore {
     }
     $coldKind = Get-TuyaExportColdStartKind -Root $Root
     Write-TuyaExportColdStartHint -Kind $coldKind
-    Invoke-TuyaRegionDetect
+    Invoke-TuyaRegionDetect -Root $Root -ColdKind $coldKind
     $env:OPEN_SDK_UV = Invoke-TuyaSetupUv -Root $Root
     Write-TuyaUvPlatformBanner -Root $Root
     $managedPython = Invoke-TuyaSetupPython -Root $Root -UvExe $env:OPEN_SDK_UV
+    if (($coldKind -ne 'warm') -and (-not $script:TuyaRegionOverride)) {
+        $regionHelper = Join-Path $Root 'tools\cli_command\util_region.py'
+        if (($script:TuyaRegionProbeOrigin -eq 'native') -and (Test-Path -LiteralPath $regionHelper -PathType Leaf) -and (Test-Path -LiteralPath $managedPython -PathType Leaf)) {
+            try {
+                & $managedPython $regionHelper --write-cache $env:OPEN_COUNTRY_CODE --cache-dir (Join-Path $Root '.cache') 2>$null | Out-Null
+            } catch {}
+        } elseif (-not $script:TuyaRegionProbed) {
+            Invoke-TuyaRegionDetect -Root $Root -ColdKind $coldKind -PythonExeOverride $managedPython
+        }
+    }
     $venvPython    = Invoke-TuyaSetupVenv -Root $Root -UvExe $env:OPEN_SDK_UV -ManagedPythonExe $managedPython
     Set-TuyaSessionEnv -Root $Root -VenvPythonExe $venvPython
     return $venvPython
@@ -2123,6 +2480,7 @@ function Write-TuyaCmdEnvBat {
         "set `"OPEN_SDK_MAKE_BIN=$($env:OPEN_SDK_MAKE_BIN)`"",
         "set `"OPEN_SDK_MAKE=$($env:OPEN_SDK_MAKE)`"",
         "set `"VIRTUAL_ENV=$($env:VIRTUAL_ENV)`"",
+        "set `"OPEN_COUNTRY_CODE=$($env:OPEN_COUNTRY_CODE)`"",
         'set "PYTHONHOME="',
         'set "TUYAOPEN_ENV_ACTIVE=1"'
     ) | Set-Content -LiteralPath $OutputPath -Encoding ASCII

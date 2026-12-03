@@ -6,7 +6,7 @@ import sys
 import click
 
 from tools.cli_command.util import (
-    get_logger, get_global_params, parse_yaml
+    get_logger, get_global_params, parse_yaml, export_country_code
 )
 from tools.cli_command.util_git import git_checkout
 from tools.cli_command.util_tyutool import fetch_release_json, download_tyutool_bin
@@ -44,6 +44,7 @@ def update_platform():
     platforms_data = parse_yaml(platforms_yaml)
     platform_list = platforms_data.get("platforms", [])
 
+    export_country_code()
     success = True
     for p in platform_list:
         name = p.get("name", "")

@@ -14,6 +14,8 @@ import subprocess
 import contextlib
 from typing import List
 
+from tools.cli_command import util_region
+
 
 def set_clis(clis):
     class CLIClass(click.Group):
@@ -259,39 +261,28 @@ def list_menu(tittle: str, contexts: List[str]) -> (str, int):
     pass
 
 
-# "China" or other
-COUNTRY_CODE = os.environ.get('OPEN_COUNTRY_CODE', "")
+# "China" or "Other" (updated lazily by set_country_code / get_country_code)
+COUNTRY_CODE = ""
 
 
-def set_country_code():
+def set_country_code(allow_network: bool = True):
     logger = get_logger()
     global COUNTRY_CODE
-    if len(COUNTRY_CODE):
-        return COUNTRY_CODE
-
-    try:
-        offset = datetime.datetime.now().astimezone().utcoffset()
-        if offset is not None and int(offset.total_seconds()) == 8 * 3600:
-            COUNTRY_CODE = "China"
-            logger.debug("country code: China (UTC+8)")
-        else:
-            COUNTRY_CODE = ""
-            logger.debug("country code: overseas (timezone)")
-    except Exception as e:
-        logger.warning(f"country code error: {e}")
-        COUNTRY_CODE = ""
-
+    res = util_region.detect_region(allow_network=allow_network)
+    COUNTRY_CODE = res.region
+    logger.debug(f"country code: {res.region} ({res.source}: {res.reason})")
     return COUNTRY_CODE
 
 
-def get_country_code():
-    global COUNTRY_CODE
-    if len(COUNTRY_CODE):
-        return COUNTRY_CODE
-    return set_country_code()
+def get_country_code(allow_network: bool = True):
+    return set_country_code(allow_network=allow_network)
 
 
-def export_country_code() -> str:
+def is_china_region(allow_network: bool = True) -> bool:
+    return get_country_code(allow_network=allow_network) == util_region.REGION_CHINA
+
+
+def export_country_code(allow_network: bool = True) -> str:
     '''
     Publish the detected region to child processes via OPEN_COUNTRY_CODE.
 
@@ -300,7 +291,10 @@ def export_country_code() -> str:
     network. "" is indistinguishable from unset, so export a definite
     value; a child treats any non-empty value as authoritative.
     '''
-    code = get_country_code() or "Other"
+    if allow_network:
+        code = get_country_code() or util_region.REGION_OTHER
+    else:
+        code = get_country_code(allow_network=False) or util_region.REGION_OTHER
     os.environ["OPEN_COUNTRY_CODE"] = code
     return code
 

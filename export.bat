@@ -5,7 +5,7 @@ setlocal enabledelayedexpansion
 :: Usage: export.bat
 :: Set TUYAOPEN_EXPORT_VERBOSE=1 before running for full diagnostic output.
 :: Set TUYAOPEN_EXPORT_IDE=1 when invoked by TuyaOpen IDE (passed through to export.ps1).
-:: Set TUYAOPEN_CN_DOWNLOAD=1 or 0 to force CN / overseas uv download mirrors (region detect is in export.ps1).
+:: Set TUYAOPEN_CN_DOWNLOAD=1 or 0 (or OPEN_COUNTRY_CODE=China/Other) to force CN / overseas download mirrors (region detect is in export.ps1).
 ::
 :: This script:
 ::   * locates the TuyaOpen project root (this script's directory),
@@ -82,6 +82,8 @@ if "%TUYAOPEN_ENV_ACTIVE%"=="1" (
 )
 
 cd /d "%OPEN_SDK_ROOT%"
+
+set "_OLD_TUYA_COUNTRY_CODE=%OPEN_COUNTRY_CODE%"
 
 :: ---------------------------------------------------------------------------
 :: Bootstrap via export.ps1 (SKIP_MAIN=1: call init functions, skip PS prompt)
@@ -168,6 +170,8 @@ set "TUYA_DEACTIVATE_BAT=%TEMP%\tuya_deactivate_%TUYA_SID%.bat"
 >>"%TUYA_DEACTIVATE_BAT%" echo set "OPEN_SDK_MAKE="
 >>"%TUYA_DEACTIVATE_BAT%" echo set "OPEN_SDK_ROOT="
 >>"%TUYA_DEACTIVATE_BAT%" echo set "TUYAOPEN_ENV_ACTIVE="
+>>"%TUYA_DEACTIVATE_BAT%" echo if defined _OLD_TUYA_COUNTRY_CODE (set "OPEN_COUNTRY_CODE=%%_OLD_TUYA_COUNTRY_CODE%%") else (set "OPEN_COUNTRY_CODE=")
+>>"%TUYA_DEACTIVATE_BAT%" echo set "_OLD_TUYA_COUNTRY_CODE="
 >>"%TUYA_DEACTIVATE_BAT%" echo if defined _OLD_TUYA_CMD_PROMPT prompt %%_OLD_TUYA_CMD_PROMPT%%
 >>"%TUYA_DEACTIVATE_BAT%" echo set "_OLD_TUYA_CMD_PROMPT="
 >>"%TUYA_DEACTIVATE_BAT%" echo echo TuyaOpen environment deactivated. Re-enter: export.bat

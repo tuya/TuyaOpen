@@ -10,11 +10,11 @@ import shutil
 from typing import List
 
 from tools.cli_command.util import (
-    get_logger, get_country_code, get_global_params,
+    get_logger, export_country_code, get_global_params,
     env_write,
 )
 from tools.cli_command.util_files import copy_directory
-from tools.cli_command.util_git import set_repo_mirro, download_submoudules
+from tools.cli_command.util_git import download_submoudules
 
 
 def copy_pre_commit():
@@ -135,21 +135,8 @@ def check_base_tools():
 def update_submodules():
     params = get_global_params()
     open_root = params["open_root"]
-    code = get_country_code()
-    if code == "China":
-        set_repo_mirro(unset=False)
-
-    # try/finally so an exception (e.g. a corrupted submodule repo) or a
-    # Ctrl-C during the download can't skip the unset below and leave the
-    # global github->gitee mirror rewrite stuck in ~/.gitconfig, affecting
-    # every other git operation on this machine. Mirrors the same pattern
-    # already used around download_platform() in cli_build.py.
-    try:
-        ret = download_submoudules(open_root)
-    finally:
-        if code == "China":
-            set_repo_mirro(unset=True)
-    return ret
+    export_country_code()
+    return download_submoudules(open_root)
 
 
 ##
