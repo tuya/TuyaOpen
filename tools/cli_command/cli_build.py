@@ -10,11 +10,11 @@ import shutil
 from tools.cli_command.util import (
     get_logger, get_global_params, check_proj_dir,
     env_read, env_write, parse_config_file, parse_yaml,
-    do_subprocess, get_country_code, export_country_code,
+    do_subprocess, export_country_code,
     redirect_stdout_stderr_to
 )
 from tools.cli_command.util_git import (
-    git_clone, git_checkout, set_repo_mirro, git_get_commit
+    git_clone, git_checkout, git_get_commit
 )
 from tools.cli_command.util_files import rm_rf
 from tools.cli_command.cli_check import update_submodules
@@ -99,19 +99,12 @@ def download_platform(platform):
         return True
 
     logger.info(f"Downloading platform [{platform}] ...")
+    export_country_code()
 
-    code = get_country_code()
-    if code == "China":
-        set_repo_mirro(unset=False)
-
-    try:
-        if not git_clone(repo, platform_root) \
-                or not git_checkout(platform_root, commit):
-            return False
-        return True
-    finally:
-        if code == "China":
-            set_repo_mirro(unset=True)
+    if not git_clone(repo, platform_root) \
+            or not git_checkout(platform_root, commit):
+        return False
+    return True
 
 def prepare_platform(platform, chip=""):
     '''

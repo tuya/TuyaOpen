@@ -5,7 +5,7 @@
 # Set TUYAOPEN_EXPORT_VERBOSE=1 before sourcing for full diagnostic output.
 # Set TUYAOPEN_EXPORT_IDE=1 when invoked by TuyaOpen IDE (stage markers for progress UI).
 # Set TUYAOPEN_EXPORT_SKIP_MAIN=1 to load functions only (tests).
-# Set TUYAOPEN_CN_DOWNLOAD=1 or 0 to force CN / overseas uv download mirrors (default: auto via timezone).
+# Set TUYAOPEN_CN_DOWNLOAD=1 or 0 (or OPEN_COUNTRY_CODE=China/Other) to force CN / overseas download mirrors.
 #
 # This script must be *sourced* (not executed). It:
 #   * locates the TuyaOpen project root,
@@ -109,43 +109,253 @@ tuya_is_in_cn_tz_range() {
     [ "$offset" -ge "$min" ] && [ "$offset" -le "$max" ]
 }
 
-tuya_is_mainland_china() {
-    case "${TUYAOPEN_CN_DOWNLOAD:-}" in
-        1) return 0 ;;
-        0) return 1 ;;
+tuya_find_any_python() {
+    local root="${OPEN_SDK_ROOT:-${_tuya_script_dir:-}}" py=""
+    if [ -n "$root" ] && [ -x "$root/.venv/bin/python" ]; then
+        echo "$root/.venv/bin/python"
+        return 0
+    fi
+    if [ -n "${_tuya_managed_python:-}" ] && [ -x "$_tuya_managed_python" ]; then
+        echo "$_tuya_managed_python"
+        return 0
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        py=$(command -v python3)
+        echo "$py"
+        return 0
+    fi
+    return 1
+}
+
+tuya_parse_cn_download_flag() {
+    local low=''
+    low=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
+    case "$low" in
+        1|true|yes|on) echo '1'; return 0 ;;
+        0|false|no|off) echo '0'; return 0 ;;
+        *) return 1 ;;
     esac
+}
+
+tuya_is_non_cn_utc8_tz() {
+    local tz_name="${TZ:-}" target='' low=''
+    tz_name="${tz_name#:}"
+    if [ -z "$tz_name" ] && [ -L /etc/localtime ]; then
+        target=$(readlink /etc/localtime 2>/dev/null || true)
+        case "$target" in
+            *zoneinfo/*) tz_name="${target#*zoneinfo/}" ;;
+        esac
+    fi
+    if [ -z "$tz_name" ] && [ -f /etc/timezone ]; then
+        tz_name=$(head -n1 /etc/timezone 2>/dev/null || true)
+    fi
+    [ -n "$tz_name" ] || return 1
+    low=$(printf '%s' "$tz_name" | tr '[:upper:]' '[:lower:]')
+    case "$low" in
+        asia/singapore|asia/kuala_lumpur|asia/kuching|asia/manila|asia/taipei|\
+        asia/hong_kong|asia/macau|asia/macao|asia/makassar|asia/brunei|\
+        asia/irkutsk|asia/ulaanbaatar|asia/ulan_bator|asia/choibalsan|\
+        australia/perth|australia/west|singapore|hongkong|roc)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+tuya_is_mainland_china() {
+    local raw_cc='' cn_flag=''
+    # Honor explicit user OPEN_COUNTRY_CODE unless it was auto-exported by us.
+    if [ -n "${OPEN_COUNTRY_CODE:-}" ] && [ "${OPEN_COUNTRY_CODE:-}" != "${_TUYA_EXPORTED_COUNTRY_CODE:-}" ]; then
+        raw_cc=$(printf '%s' "$OPEN_COUNTRY_CODE" | tr '[:upper:]' '[:lower:]')
+        case "$raw_cc" in
+            china|cn|prc|zh_cn|zh-cn) return 0 ;;
+            *) return 1 ;;
+        esac
+    fi
+    if cn_flag=$(tuya_parse_cn_download_flag "${TUYAOPEN_CN_DOWNLOAD:-}"); then
+        [ "$cn_flag" = '1' ] && return 0 || return 1
+    fi
+    if tuya_is_non_cn_utc8_tz; then
+        return 1
+    fi
     local offset=''
     offset=$(tuya_get_utc_offset_minutes) || return 1
     tuya_is_in_cn_tz_range "$offset"
 }
 
-tuya_detect_region() {
-    local offset='' override='' msg=''
-    tuya_stage region
-    case "${TUYAOPEN_CN_DOWNLOAD:-}" in
-        1)
-            _tuya_use_cn_download=1
-            override=' (override)'
-            ;;
-        0)
-            _tuya_use_cn_download=0
-            override=' (override)'
-            ;;
-        *)
-            offset=$(tuya_get_utc_offset_minutes) || offset='unknown'
-            if [ "$offset" != 'unknown' ] && tuya_is_in_cn_tz_range "$offset"; then
-                _tuya_use_cn_download=1
-            else
-                _tuya_use_cn_download=0
-            fi
-            ;;
+tuya_probe_url_ms() {
+    local url="$1" out='' code='' secs=''
+    tuya_has_cmd curl || return 1
+    out=$(LC_ALL=C curl -sI -o /dev/null --connect-timeout 1.5 --max-time 1.5 \
+        -A 'TuyaOpen-RegionProbe/1.0' -w '%{http_code} %{time_total}' "$url" 2>/dev/null) || true
+    code="${out%% *}"
+    secs="${out#* }"
+    if [ -z "$code" ] || [ "$secs" = "$out" ]; then
+        return 1
+    fi
+    # Only 2xx/3xx/4xx (excluding 407 proxy auth) prove target reachability.
+    # 000, 407, and 5xx (e.g. 502/503/504 from a broken proxy) are unreachable.
+    case "$code" in
+        [0-9][0-9][0-9]) ;;
+        *) return 1 ;;
     esac
-    if [ "$_tuya_use_cn_download" -eq 1 ]; then
-        msg="[TuyaOpen] Region: mainland China (UTC+8±${TUYA_CN_TZ_OFFSET_TOLERANCE}min"
-        if [ -n "$offset" ] && [ "$offset" != 'unknown' ]; then
-            msg="${msg}, offset=${offset}"
+    if [ "$code" -lt 200 ] || [ "$code" -ge 500 ] || [ "$code" -eq 407 ]; then
+        return 1
+    fi
+    LC_ALL=C awk -v s="$secs" 'BEGIN { printf "%d\n", (s * 1000) + 0.5 }' 2>/dev/null
+}
+
+tuya_decide_region_from_probe() {
+    local gh_ms="${1:-}" gt_ms="${2:-}" tz_is_cn="${3:-0}"
+    if [ -z "$gh_ms" ] && [ -z "$gt_ms" ]; then
+        return 1
+    fi
+    if [ -z "$gh_ms" ] && [ -n "$gt_ms" ]; then
+        echo 'China'
+        return 0
+    fi
+    if [ -n "$gh_ms" ] && [ -z "$gt_ms" ]; then
+        echo 'Other'
+        return 0
+    fi
+    if [ "$gh_ms" -le 350 ] 2>/dev/null; then
+        echo 'Other'
+        return 0
+    fi
+    if [ $((gt_ms * 10)) -lt $((gh_ms * 6)) ] 2>/dev/null; then
+        echo 'China'
+        return 0
+    fi
+    if [ "$gt_ms" -lt "$gh_ms" ] 2>/dev/null && [ "$tz_is_cn" -eq 1 ]; then
+        echo 'China'
+        return 0
+    fi
+    echo 'Other'
+    return 0
+}
+
+tuya_probe_region_curl() {
+    local tz_is_cn="${1:-0}" tmpdir='' gh_ms='' gt_ms='' p1='' p2=''
+    tuya_has_cmd curl || return 1
+    tmpdir=$(mktemp -d 2>/dev/null) || return 1
+    ( tuya_probe_url_ms 'https://github.com' > "$tmpdir/gh" 2>/dev/null ) &
+    p1=$!
+    ( tuya_probe_url_ms 'https://gitee.com' > "$tmpdir/gt" 2>/dev/null ) &
+    p2=$!
+    wait "$p1" 2>/dev/null || true
+    wait "$p2" 2>/dev/null || true
+    [ -f "$tmpdir/gh" ] && gh_ms=$(cat "$tmpdir/gh" 2>/dev/null || true)
+    [ -f "$tmpdir/gt" ] && gt_ms=$(cat "$tmpdir/gt" 2>/dev/null || true)
+    rm -rf "$tmpdir" 2>/dev/null || true
+    tuya_decide_region_from_probe "$gh_ms" "$gt_ms" "$tz_is_cn"
+}
+
+tuya_detect_region() {
+    local cold_kind="${1:-warm}" offset='' override='' msg='' raw_cc='' cn_flag='' py='' helper='' detected='' tz_is_cn=0
+    local root="${OPEN_SDK_ROOT:-${_tuya_script_dir:-}}"
+    local caller_explicit_cc=0
+    tuya_stage region
+    _tuya_region_probed=0
+    _tuya_region_override=0
+    _tuya_region_probe_origin='tz'
+
+    # Snapshot caller's OPEN_COUNTRY_CODE once so teardown/abort can restore it cleanly.
+    if [ -z "${_TUYA_COUNTRY_CODE_SAVED:-}" ]; then
+        _TUYA_COUNTRY_CODE_SAVED=1
+        _OLD_TUYA_COUNTRY_CODE="${OPEN_COUNTRY_CODE:-}"
+    fi
+
+    # 1. Explicit caller OPEN_COUNTRY_CODE (highest priority).
+    if [ -n "${OPEN_COUNTRY_CODE:-}" ] && [ "${OPEN_COUNTRY_CODE:-}" != "${_TUYA_EXPORTED_COUNTRY_CODE:-}" ]; then
+        raw_cc=$(printf '%s' "$OPEN_COUNTRY_CODE" | tr '[:upper:]' '[:lower:]')
+        case "$raw_cc" in
+            china|cn|prc|zh_cn|zh-cn) _tuya_use_cn_download=1 ;;
+            *) _tuya_use_cn_download=0 ;;
+        esac
+        override=' (override: OPEN_COUNTRY_CODE)'
+        caller_explicit_cc=1
+        _tuya_region_override=1
+        _tuya_region_probed=1
+        _tuya_region_probe_origin='env'
+    # 2. Explicit TUYAOPEN_CN_DOWNLOAD override.
+    elif cn_flag=$(tuya_parse_cn_download_flag "${TUYAOPEN_CN_DOWNLOAD:-}"); then
+        _tuya_use_cn_download="$cn_flag"
+        override=' (override: TUYAOPEN_CN_DOWNLOAD)'
+        _tuya_region_override=1
+        _tuya_region_probed=1
+        _tuya_region_probe_origin='env'
+    else
+        # 3. Delegate to unified stdlib detector when any Python 3 is available.
+        helper="$root/tools/cli_command/util_region.py"
+        if [ -f "$helper" ] && py=$(tuya_find_any_python); then
+            if [ "$cold_kind" = 'warm' ]; then
+                detected=$(OPEN_COUNTRY_CODE='' "$py" "$helper" --no-network --cache-dir "$root/.cache" 2>/dev/null) || detected=''
+            else
+                detected=$(OPEN_COUNTRY_CODE='' "$py" "$helper" --cache-dir "$root/.cache" 2>/dev/null) || detected=''
+                if [ -n "$detected" ]; then
+                    _tuya_region_probed=1
+                    _tuya_region_probe_origin='python'
+                fi
+            fi
         fi
-        msg="${msg}, CN download mirror)${override}"
+        # 4. Bare-metal cold start (no Python installed yet): concurrent curl HEAD race.
+        if [ -z "$detected" ] && [ "$cold_kind" != 'warm' ]; then
+            if ! tuya_is_non_cn_utc8_tz; then
+                offset=$(tuya_get_utc_offset_minutes) || offset='unknown'
+                if [ "$offset" != 'unknown' ] && tuya_is_in_cn_tz_range "$offset"; then
+                    tz_is_cn=1
+                fi
+            fi
+            detected=$(tuya_probe_region_curl "$tz_is_cn") || detected=''
+            if [ -n "$detected" ]; then
+                _tuya_region_probed=1
+                _tuya_region_probe_origin='curl'
+            fi
+        fi
+        if [ "$detected" = 'China' ]; then
+            _tuya_use_cn_download=1
+        elif [ "$detected" = 'Other' ]; then
+            _tuya_use_cn_download=0
+        else
+            # 5. Offline timezone fallback.
+            if tuya_is_non_cn_utc8_tz; then
+                _tuya_use_cn_download=0
+            else
+                [ -z "$offset" ] && { offset=$(tuya_get_utc_offset_minutes) || offset='unknown'; }
+                if [ "$offset" != 'unknown' ] && tuya_is_in_cn_tz_range "$offset"; then
+                    _tuya_use_cn_download=1
+                else
+                    _tuya_use_cn_download=0
+                fi
+            fi
+        fi
+    fi
+
+    # Export canonical OPEN_COUNTRY_CODE so tos.py & platform hooks reuse it.
+    # Only record _TUYA_EXPORTED_COUNTRY_CODE when WE auto-exported it; keep it
+    # unset when caller explicitly supplied OPEN_COUNTRY_CODE so re-sourcing
+    # never flips override precedence.
+    if [ "$_tuya_use_cn_download" -eq 1 ]; then
+        OPEN_COUNTRY_CODE='China'
+    else
+        OPEN_COUNTRY_CODE='Other'
+    fi
+    export OPEN_COUNTRY_CODE
+    if [ "$caller_explicit_cc" -eq 1 ]; then
+        unset _TUYA_EXPORTED_COUNTRY_CODE
+    else
+        _TUYA_EXPORTED_COUNTRY_CODE="$OPEN_COUNTRY_CODE"
+        export _TUYA_EXPORTED_COUNTRY_CODE
+    fi
+
+    if [ "$_tuya_use_cn_download" -eq 1 ]; then
+        msg='[TuyaOpen] Region: mainland China (CN download mirror)'
+        if [ -n "$offset" ] && [ "$offset" != 'unknown' ]; then
+            msg="[TuyaOpen] Region: mainland China (UTC+8±${TUYA_CN_TZ_OFFSET_TOLERANCE}min, offset=${offset}, CN download mirror)"
+        fi
+        msg="${msg}${override}"
     else
         msg='[TuyaOpen] Region: overseas'
         if [ -n "$offset" ] && [ "$offset" != 'unknown' ]; then
@@ -474,6 +684,7 @@ tuya_error() {
 tuya_cleanup() {
     unset _tuya_script_dir _tuya_pwd_dir tuya_is_env_active
     unset _tuya_uv_ver _tuya_uv_triple _tuya_uv_artifact _tuya_uv_url_astral _tuya_uv_url_github _tuya_use_cn_download _tuya_region_msg
+    unset _tuya_cold_kind_saved _tuya_region_probed _tuya_region_override _tuya_region_probe_origin
     unset _tuya_uv_dl_size _tuya_uv_dl_sha256 _tuya_uv_tools_dir
     unset _tuya_uv_archive _tuya_uv_exe
     unset _tuya_managed_python _tuya_venv_py
@@ -487,7 +698,7 @@ tuya_cleanup() {
              tuya_triple_manifest_key tuya_trim_manifest_value tuya_load_uv_manifest \
              tuya_get_uv_artifact_check tuya_get_release_urls tuya_get_uv_download_urls \
              tuya_get_uv_cn_url tuya_has_uv_download_override tuya_uv_source_label \
-             tuya_parse_tz_offset_z tuya_get_utc_offset_minutes tuya_is_in_cn_tz_range tuya_is_mainland_china tuya_detect_region \
+             tuya_parse_tz_offset_z tuya_get_utc_offset_minutes tuya_is_in_cn_tz_range tuya_find_any_python tuya_parse_cn_download_flag tuya_is_non_cn_utc8_tz tuya_is_mainland_china tuya_probe_url_ms tuya_decide_region_from_probe tuya_probe_region_curl tuya_detect_region tuya_abort_cleanup \
              tuya_get_arch tuya_select_uv_artifact \
              tuya_check_glibc tuya_download_file tuya_verify_sha256 \
              tuya_download_file_ide \
@@ -1272,7 +1483,7 @@ tuya_install_python() {
     fi
 
     # In mainland China, try the CN mirror first, then fall back to the default
-    # (GitHub) source if it fails — uv itself does not fall back automatically.
+    # (Astral/GitHub) source; overseas tries default first and falls back to CN.
     if [ "${_tuya_use_cn_download:-0}" -eq 1 ] && [ -n "${TUYA_PYTHON_INSTALL_MIRROR_CN:-}" ]; then
         UV_PYTHON_INSTALL_MIRROR="$TUYA_PYTHON_INSTALL_MIRROR_CN"
         export UV_PYTHON_INSTALL_MIRROR
@@ -1291,10 +1502,33 @@ tuya_install_python() {
         tuya_info "[TuyaOpen] CN Python mirror failed (${reason}); falling back to default source (GitHub)..."
         # uv's full error chain is noise on a recoverable fallback; keep it for -v.
         [ -n "${TUYAOPEN_EXPORT_VERBOSE:-}" ] && tuya_uv_print_diag
+        tuya_run_python_install "$install_dir" 'GitHub (default)' && return 0
+        tuya_python_install_error "$install_dir"
+        return 1
     fi
 
-    # Default source (GitHub) — first choice overseas, fallback in CN.
-    tuya_run_python_install "$install_dir" 'GitHub (default)' && return 0
+    # Default source (Astral/GitHub) — first choice overseas, fallback to CN mirror.
+    tuya_run_python_install "$install_dir" 'GitHub (default)' 1
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        return 0
+    fi
+    if [ -n "${TUYA_PYTHON_INSTALL_MIRROR_CN:-}" ]; then
+        if tuya_uv_diag_is_network; then
+            reason='network error'
+        else
+            reason="exit ${rc}"
+        fi
+        tuya_info "[TuyaOpen] Default Python source failed (${reason}); falling back to npmmirror (CN mirror)..."
+        [ -n "${TUYAOPEN_EXPORT_VERBOSE:-}" ] && tuya_uv_print_diag
+        UV_PYTHON_INSTALL_MIRROR="$TUYA_PYTHON_INSTALL_MIRROR_CN"
+        export UV_PYTHON_INSTALL_MIRROR
+        tuya_debug "[TuyaOpen] Python mirror URL: $TUYA_PYTHON_INSTALL_MIRROR_CN"
+        tuya_run_python_install "$install_dir" 'npmmirror (CN mirror)'
+        rc=$?
+        unset UV_PYTHON_INSTALL_MIRROR
+        [ "$rc" -eq 0 ] && return 0
+    fi
     tuya_python_install_error "$install_dir"
     return 1
 }
@@ -1413,14 +1647,32 @@ tuya_sync_deps_error() {
 
 tuya_sync_deps() {
     tuya_stage sync
-    local plan saved_index="" saved_url="" rc=0 pkg_count
+    local rc=0 py_exe="${_tuya_managed_python:-}" venv_py="$OPEN_SDK_ROOT/.venv/bin/python"
+    local sync_helper="$OPEN_SDK_ROOT/tools/cli_command/util_uv_sync.py"
     tuya_uv_reset_diag
     if command -v pgrep >/dev/null 2>&1 && pgrep -x uv >/dev/null 2>&1; then
         tuya_warn_uv_lock_contention 'Another uv process is already running; dependency sync may pause until it finishes.'
     fi
+    if [ -z "$py_exe" ] || [ ! -x "$py_exe" ]; then
+        py_exe="$venv_py"
+    fi
+    if [ -f "$sync_helper" ] && [ -x "$py_exe" ]; then
+        "$py_exe" "$sync_helper" \
+            --uv "$OPEN_SDK_UV" \
+            --project-root "$OPEN_SDK_ROOT" \
+            --venv-python "$venv_py" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            tuya_error Sync 'Dependency sync failed.' \
+                "uv dependency sync exited with code ${rc} (see output above)" \
+                'Ensure uv.lock matches pyproject.toml' 'Check network/proxy, then re-run: . ./export.sh'
+        fi
+        return "$rc"
+    fi
+
+    # Legacy fallback if util_uv_sync.py is unavailable.
+    local plan pkg_count src='PyPI (default)'
     plan=$(tuya_uv_sync_plan)
     pkg_count=$(tuya_lock_pkg_count)
-    local src='PyPI (default)'
     [ "$plan" = 'mirror' ] && src='Aliyun PyPI mirror (CN)'
     if tuya_is_ide_host; then
         tuya_info "[TuyaOpen] Syncing ${pkg_count} Python dependencies from ${src}..."
@@ -1429,21 +1681,7 @@ tuya_sync_deps() {
         return "$rc"
     fi
     tuya_info "[TuyaOpen] Syncing ${pkg_count} Python dependencies from ${src}..."
-    case "$plan" in
-        'mirror')
-            saved_index="${UV_DEFAULT_INDEX:-}"
-            saved_url="${UV_INDEX_URL:-}"
-            UV_DEFAULT_INDEX="$TUYA_ALIYUN_PYPI_INDEX"
-            UV_INDEX_URL="$TUYA_ALIYUN_PYPI_INDEX"
-            export UV_DEFAULT_INDEX UV_INDEX_URL
-            tuya_uv sync --frozen || rc=$?
-            if [ -z "$saved_index" ]; then unset UV_DEFAULT_INDEX; else UV_DEFAULT_INDEX="$saved_index"; export UV_DEFAULT_INDEX; fi
-            if [ -z "$saved_url" ]; then unset UV_INDEX_URL; else UV_INDEX_URL="$saved_url"; export UV_INDEX_URL; fi
-            ;;
-        *)
-            tuya_uv sync --frozen || rc=$?
-            ;;
-    esac
+    tuya_uv sync --frozen || rc=$?
     [ "$rc" -ne 0 ] && tuya_sync_deps_error
     return "$rc"
 }
@@ -1651,6 +1889,28 @@ tuya_install_completion() {
     fi
 }
 
+tuya_restore_country_code() {
+    if [ -n "${_TUYA_COUNTRY_CODE_SAVED:-}" ]; then
+        if [ -n "${_OLD_TUYA_COUNTRY_CODE:-}" ]; then
+            OPEN_COUNTRY_CODE="$_OLD_TUYA_COUNTRY_CODE"
+            export OPEN_COUNTRY_CODE
+        else
+            unset OPEN_COUNTRY_CODE
+        fi
+        unset _OLD_TUYA_COUNTRY_CODE _TUYA_COUNTRY_CODE_SAVED _TUYA_EXPORTED_COUNTRY_CODE
+    fi
+}
+
+tuya_abort_cleanup() {
+    tuya_restore_country_code
+    if [ -n "${_OLD_TUYA_PYTHONHOME:-}" ]; then
+        PYTHONHOME="$_OLD_TUYA_PYTHONHOME"
+        export PYTHONHOME
+        unset _OLD_TUYA_PYTHONHOME
+    fi
+    tuya_cleanup
+}
+
 tuya_teardown() {
     local silent=0 sdk_root="${OPEN_SDK_ROOT:-}" venv_bin="" uv_dir="" uv_ver=""
     if [ "${1:-}" = '--silent' ]; then
@@ -1668,6 +1928,7 @@ tuya_teardown() {
         tuya_path_remove "$uv_dir"
     fi
     unset VIRTUAL_ENV OPEN_SDK_ROOT OPEN_SDK_PYTHON OPEN_SDK_PIP OPEN_SDK_UV OPEN_SDK_MAKE_BIN OPEN_SDK_MAKE TUYAOPEN_ENV_ACTIVE
+    tuya_restore_country_code
     if [ -n "${_OLD_TUYA_PYTHONHOME:-}" ]; then
         PYTHONHOME="$_OLD_TUYA_PYTHONHOME"
         export PYTHONHOME
@@ -1739,12 +2000,22 @@ fi
 
 tuya_guard_active   && { tuya_cleanup; return 0; }
 tuya_clear_pythonhome
-tuya_write_cold_start_hint "$(tuya_export_cold_start_kind)"
-tuya_detect_region
-tuya_check_git      || { tuya_cleanup; return 1; }
-tuya_setup_uv       || { tuya_cleanup; return 1; }
-tuya_setup_python   || { tuya_cleanup; return 1; }
-tuya_setup_venv     || { tuya_cleanup; return 1; }
+_tuya_cold_kind_saved=$(tuya_export_cold_start_kind)
+tuya_write_cold_start_hint "$_tuya_cold_kind_saved"
+tuya_detect_region "$_tuya_cold_kind_saved"
+tuya_check_git      || { tuya_abort_cleanup; return 1; }
+tuya_setup_uv       || { tuya_abort_cleanup; return 1; }
+tuya_setup_python   || { tuya_abort_cleanup; return 1; }
+if [ "${_tuya_cold_kind_saved:-warm}" != 'warm' ] && [ "${_tuya_region_override:-0}" -eq 0 ]; then
+    if [ "${_tuya_region_probe_origin:-}" = 'curl' ] && [ -n "${_tuya_managed_python:-}" ] && [ -x "$_tuya_managed_python" ] && [ -f "$OPEN_SDK_ROOT/tools/cli_command/util_region.py" ]; then
+        "$_tuya_managed_python" "$OPEN_SDK_ROOT/tools/cli_command/util_region.py" \
+            --write-cache "${OPEN_COUNTRY_CODE:-Other}" --cache-dir "$OPEN_SDK_ROOT/.cache" >/dev/null 2>&1 || true
+    elif [ "${_tuya_region_probed:-0}" -eq 0 ]; then
+        tuya_detect_region "$_tuya_cold_kind_saved"
+    fi
+fi
+unset _tuya_cold_kind_saved _tuya_region_probed _tuya_region_override _tuya_region_probe_origin
+tuya_setup_venv     || { tuya_abort_cleanup; return 1; }
 tuya_set_env
 tuya_finalize
 tuya_cleanup
