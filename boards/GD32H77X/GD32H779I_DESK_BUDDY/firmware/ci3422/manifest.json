@@ -62,7 +62,23 @@
     },
     "flow_control": {
       "build": "passed_official_backpressure",
-      "hardware": "pending"
+      "hardware": "passed",
+      "hardware_validation": {
+        "date": "2026-11-25",
+        "evidence_directory": ".cache/checkpoints/desk-buddy-ui-audio-20261125-002115/logs",
+        "logs": [
+          "your-chat-bot-story-ui-live.log",
+          "your-chat-bot-ui-boot2.log",
+          "your-chat-bot-long-story-verify.log"
+        ],
+        "flow_low_events": 590,
+        "flow_resumed_events": 588,
+        "resume_time_min_ms": 92,
+        "resume_time_max_ms": 593,
+        "spk_ring_drop_count": 0,
+        "flow_timeout_count": 0,
+        "note": "PA15 was observed going low and high during real CI3422 audio playback; no ring drop or 6-second flow timeout occurred."
+      }
     },
     "noise_mitigation": {
       "mic_input_mode": "differential",

@@ -1,9 +1,9 @@
 {
-  "id": "vw553-desk-buddy-spi-v2-1fa0376-20261201",
+  "id": "vw553-desk-buddy-spi-v2-4k-20261202",
   "board": "GD32H779I_DESK_BUDDY",
   "file": "vw553_desk_buddy_spi_v2.bin",
   "bytes": 1052308,
-  "sha256": "da4734ef3529ae720707ac06309598d4989d2ca5460d6d662c6d4e1f59354a32",
+  "sha256": "ce424239af78b963dfb2af055fd15c7fcee016336c2cb35f5ca76d4cb158f80d",
   "image_type": "full_image_with_bootloader",
   "flash_address": "0x08000000",
   "source_project": "platform/GD32/gd32_os/MSDK/vw553_at_gateway",
@@ -62,18 +62,65 @@
         "txq_block_events": 1
       },
       "note": "Validated image was built from the same source tree before the reproducible 2026-12-01 rebuild; build timestamp differs."
+    },
+    "tx_pacing_optimization": {
+      "date": "2026-11-29",
+      "status": "hardware_validated",
+      "changes": [
+        "removed the 5 ms inter-CIPSEND sleep",
+        "reduced CS_ONLY host inter-frame delay from 2 ms to 1 tick",
+        "polled VW553 CS/DMA readiness at 50 us instead of 1 ms",
+        "switched VW553 SPI RX/TX to two-frame circular DMA",
+        "raised CIP_MAX_SEND to 4096 so a 2560-byte audio frame uses one CIPSEND"
+      ],
+      "host_tests": "ASAN_OPTIONS=detect_leaks=0 ctest --test-dir platform/GD32H77X/tests/build -R \"spi_at_integration|at_socket_semantics|...\"",
+      "final_hardware_validation": {
+        "date": "2026-11-29",
+        "audio_cadence_ms": 80,
+        "upload_chunk_bytes": 2560,
+        "upload_only_rate_bps": 31973,
+        "upload_only_call_max_ms": 48,
+        "upload_only_over50": 0,
+        "upload_only_over100": 0,
+        "full_duplex_upload_rate_bps": 31852,
+        "full_duplex_download_rate_bps": 7982,
+        "full_duplex_call_max_ms": 64,
+        "full_duplex_over50": 19,
+        "full_duplex_over100": 0,
+        "full_duplex_rx_max_gap_ms": 174,
+        "payload_mismatches": 0,
+        "unthrottled_upload_rate_bps": 67710,
+        "unthrottled_call_max_ms": 49,
+        "unthrottled_over50": 0
+      }
+    },
+    "isp_4k_validation": {
+      "date": "2026-12-02",
+      "chip_id": "374B4D50",
+      "download_seconds": 15.9,
+      "sha256_verified": true,
+      "application_started": true,
+      "at_ondemand_rx_max_len": 4096,
+      "host_fetch_size": 4096
     }
   },
   "notes": [
     "BLE +BLEDATA 为异步事件，帧尾只有 CRLF，不附加命令结束 OK；正常命令响应保持不变。",
     "该镜像含诊断功能，不作为量产或长稳验收声明。",
     "H779 设备授权保存在其 KV 中，不包含在本固件内。",
-    "2026-11-27 已烧录带 TX_ERROR 快速失败修复的镜像，芯片端 SHA-256 与 AT 应用启动均已确认；联网、BLE 与长稳回归仍需继续验证。",
-    "2026-12-01 从 platform/GD32 1fa0376 干净源码重建；包含 VW553 RX DMA 无效帧重对齐和 lwIP TX 单 pbuf 修复。同源码镜像实板验证 ASR 224 ms、H77 单核重启 SPI 重连 435 ms、无 remaining length 丢包；当前精确构建文件因新板未成功进入 ROM ISP，尚未在新板烧录验证。"
+    "2026-11-26 已通过 CH9114 if06 完成实板烧录、SHA-256 校验和 AT 应用启动确认；联网、BLE 与长稳回归仍需继续验证。",
+    "2026-11-29 镜像启用两帧循环 SPI DMA，并将 CIP_MAX_SEND 提升到 4096；实板全双工回归待本次烧录后更新。",
+    "2026-11-29 16:43 已完成 ROM ISP 完整镜像下载和芯片端 SHA-256 校验；VW553 应用启动及 H779 AT 链路尚待确认。",
+    "自动下载不得固定 ttyACM*/ifXX；应先动态发现 VW553 BOOT 控制口和 57600 8E1 ROM 数据口，并用软件复位进入 ISP。",
+    "H779 PH10 仅用于明确授权的紧急恢复，不是正常自动下载复位方案。",
+    "2026-11-29 固定 80 ms cadence 实测：纯上行 31.97 KB/s、call_max=48 ms、over50=0；全双工上行 31.87 KB/s、下行 7.98 KB/s、call_max=59 ms、over50=17、over100=0。",
+    "2026-12-01 从 platform/GD32 1fa0376 干净源码重建；包含 VW553 RX DMA 无效帧重对齐和 lwIP TX 单 pbuf 修复。同源码镜像实板验证 ASR 224 ms、H77 单核重启 SPI 重连 435 ms、无 remaining length 丢包；当前精确构建文件因新板未成功进入 ROM ISP，尚未在新板烧录验证。",
+    "2026-12-02 将 AT_ONDEMAND_RX_MAX_LEN 从 2048 提升到 4096，完整镜像已通过 VW553 ROM ISP 烧录、芯片端 SHA-256 校验及 AT 应用启动确认。",
+    "2026-12-03 已将 GD32H77EI_DESK_BUDDY 的 4 KiB VW553 发布镜像同步到 GD32H779I_DESK_BUDDY；二进制、manifest 和 SHA256SUMS 完全一致。精确 H779I 板本轮未再次执行 ROM ISP 烧录。"
   ],
-  "fix": "2026-12-01 VW553 SPI RX DMA rearm and lwIP TX single-pbuf fixes",
-  "build_version": "v1.0.3g-1fa0376-20261201-spi-tx-fix",
-  "build_date": "2026-12-01 10:28:16",
+  "fix": "VW553 AT on-demand receive limit raised from 2048 to 4096",
+  "build_version": "v1.0.3g-1fa0376-20261202-4k-recv",
+  "build_date": "2026-12-02 20:19:49",
   "build_validation": {
     "date": "2026-12-01",
     "status": "clean_build_and_equivalent_source_hardware_validated",
@@ -84,5 +131,13 @@
     "hardware_validation_image_sha256": "ef5369fcb4deee8f2624ab6c6bef96713b8e374b222359eaa57dab78c3cf09cd",
     "current_file_flash_verified": false,
     "current_file_flash_note": "New Desk Buddy did not enter ROM ISP; no erase or write was attempted."
+  },
+  "board_release_sync": {
+    "date": "2026-12-03",
+    "source_board": "GD32H77EI_DESK_BUDDY",
+    "binary_sha256": "ce424239af78b963dfb2af055fd15c7fcee016336c2cb35f5ca76d4cb158f80d",
+    "artifact_identical": true,
+    "h779i_board_reflashed": false,
+    "note": "Same VW553 module, wiring and full image; EIW board flash/SHA/startup validation retained, H779I release artifact synchronized by digest."
   }
 }
