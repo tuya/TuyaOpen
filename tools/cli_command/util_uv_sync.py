@@ -270,7 +270,7 @@ def _run_uv_command(
     tracker = _IdeProgressTracker(total_pkgs) if ide_mode else None
 
     try:
-        proc = subprocess.Popen(
+        with subprocess.Popen(
             list(cmd),
             cwd=cwd,
             env=env,
@@ -278,25 +278,24 @@ def _run_uv_command(
             stderr=subprocess.STDOUT,
             text=True,
             errors="replace",
-        )
+        ) as proc:
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                diag_lines.append(raw_line)
+                if len(diag_lines) > 200:
+                    diag_lines = diag_lines[-200:]
+                if ide_mode and tracker is not None:
+                    tracker.feed(raw_line)
+                    if verbose:
+                        sys.stderr.write(raw_line)
+                        sys.stderr.flush()
+                else:
+                    sys.stderr.write(raw_line)
+                    sys.stderr.flush()
+            rc = proc.wait()
     except OSError as e:
         return 1, str(e)
 
-    assert proc.stdout is not None
-    for raw_line in proc.stdout:
-        diag_lines.append(raw_line)
-        if len(diag_lines) > 200:
-            diag_lines = diag_lines[-200:]
-        if ide_mode and tracker is not None:
-            tracker.feed(raw_line)
-            if verbose:
-                sys.stderr.write(raw_line)
-                sys.stderr.flush()
-        else:
-            sys.stderr.write(raw_line)
-            sys.stderr.flush()
-
-    rc = proc.wait()
     if rc == 0 and tracker is not None:
         tracker.finish()
     return rc, "".join(diag_lines)
