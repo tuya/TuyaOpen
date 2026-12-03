@@ -90,6 +90,7 @@ def download_platform(platform):
     platform_root = os.path.join(platforms_root, platform)
     platform_info = get_platform_info(platform)
     repo = platform_info.get("repo", "")
+    branch = platform_info.get("branch", "")
     commit = platform_info.get("commit", "")
 
     if os.path.exists(platform_root):
@@ -101,8 +102,7 @@ def download_platform(platform):
     logger.info(f"Downloading platform [{platform}] ...")
     export_country_code()
 
-    if not git_clone(repo, platform_root) \
-            or not git_checkout(platform_root, commit):
+    if not git_clone(repo, platform_root, branch=branch, commit=commit):
         return False
     return True
 
