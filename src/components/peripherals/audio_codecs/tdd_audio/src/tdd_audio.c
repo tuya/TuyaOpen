@@ -96,7 +96,7 @@ static OPERATE_RET __tdd_audio_open(TDD_AUDIO_HANDLE_T handle, TDL_AUDIO_MIC_CB 
     config.datebits = tdd_audio_cfg->data_bits;
     config.channel = tdd_audio_cfg->channel;
     config.codectype = TKL_CODEC_AUDIO_PCM;
-    config.card = TKL_AUDIO_TYPE_BOARD;
+    config.card = tdd_audio_cfg->card ? tdd_audio_cfg->card : TKL_AUDIO_TYPE_BOARD;
     config.put_cb = __tkl_audio_frame_put;
 
     config.spk_sample = tdd_audio_cfg->spk_sample_rate;
