@@ -45,19 +45,19 @@ extern const char media_src_wakeup_zh[3933];
 #if defined(ENABLE_AI_LANGUAGE_ENGLISH) && (ENABLE_AI_LANGUAGE_ENGLISH == 1) && \
     !(defined(ENABLE_AI_ALERT_TONE) && (ENABLE_AI_ALERT_TONE == 1))
 
-extern const char media_src_ai_en[14636];
-extern const char media_src_free_chat_en[17708];
-extern const char media_src_long_press_en[18476];
-extern const char media_src_low_battery_en[32492];
-extern const char media_src_network_config_en[34604];
-extern const char media_src_network_conn_en[34412];
-extern const char media_src_network_conn_failed_en[34220];
-extern const char media_src_network_conn_success_en[29996];
-extern const char media_src_network_reconfigure_en[41708];
-extern const char media_src_please_again_en[34028];
-extern const char media_src_press_talk_en[18284];
-extern const char media_src_prologue_en[29036];
-extern const char media_src_wakeup_chat_en[17324];
+extern const char media_src_ai_en[7436];
+extern const char media_src_free_chat_en[8972];
+extern const char media_src_long_press_en[9356];
+extern const char media_src_low_battery_en[16364];
+extern const char media_src_network_config_en[17420];
+extern const char media_src_network_conn_en[17324];
+extern const char media_src_network_conn_failed_en[17228];
+extern const char media_src_network_conn_success_en[15116];
+extern const char media_src_network_reconfigure_en[20972];
+extern const char media_src_please_again_en[17132];
+extern const char media_src_press_talk_en[9260];
+extern const char media_src_prologue_en[14636];
+extern const char media_src_wakeup_chat_en[8780];
 
 #endif
 
