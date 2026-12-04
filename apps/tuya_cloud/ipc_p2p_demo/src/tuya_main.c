@@ -13,6 +13,7 @@
 #include "netmgr.h"
 #include "tal_api.h"
 #include "tkl_output.h"
+#include "tkl_ota.h"
 #include "tuya_config.h"
 #include "tuya_iot.h"
 #include "tuya_iot_dp.h"
@@ -20,6 +21,7 @@
 #include "tuya_authorize.h"
 #include "tuya_p2p_sdk.h"
 #include "tuya_ipc_p2p.h"
+#include "tuya_ipc_p2p_common.h"
 #include "tuya_ipc_demo.h"
 #include <assert.h>
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
@@ -118,6 +120,14 @@ void user_event_handler_on(tuya_iot_client_t *client, tuya_event_msg_t *event)
     switch (event->id) {
     case TUYA_EVENT_BIND_START:
         PR_INFO("Device Bind Start!");
+        break;
+
+    /* A (re-)activation creates or resets the cloud device record. Push the
+     * stored P2P password now, before the App fetches it for the first P2P
+     * connection after provisioning; otherwise that connection is rejected
+     * with "auth failed" until the next password resend is picked up. */
+    case TUYA_EVENT_ACTIVATE_SUCCESSED:
+        tuya_ipc_p2p_passwd_sync();
         break;
 
     /* Print the QRCode for Tuya APP bind */
@@ -245,6 +255,14 @@ bool user_network_check(void)
     return status == NETMGR_LINK_DOWN ? false : true;
 }
 
+/* Platform OTA callbacks injected into core; without them tal_ota_* reports
+ * OPRT_NOT_SUPPORTED. */
+static const TAL_OTA_CBS_T s_ota_cbs = {
+    .start_notify = tkl_ota_start_notify,
+    .data_process = tkl_ota_data_process,
+    .end_notify   = tkl_ota_end_notify,
+};
+
 void user_main(void)
 {
     int ret = OPRT_OK;
@@ -272,6 +290,9 @@ void user_main(void)
 
     tal_cli_init();
     tuya_authorize_init();
+
+    /* Register before the cloud connection so OTA commands reach the platform. */
+    tal_ota_register_cbs(&s_ota_cbs);
 
     reset_netconfig_start();
 

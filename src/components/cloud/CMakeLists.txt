@@ -1,0 +1,5 @@
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/weather)
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/file_storage)
+
+set(COMPONENT_LIBS "${COMPONENT_LIBS}" PARENT_SCOPE)
+set(COMPONENT_PUBINC "${COMPONENT_PUBINC}" PARENT_SCOPE)

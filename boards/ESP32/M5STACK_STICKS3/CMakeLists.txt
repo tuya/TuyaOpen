@@ -17,7 +17,7 @@ set(LIB_PUBLIC_INC ${MODULE_PATH})
 
 # BMI270 IMU headers (required by board_bmi270_api.h)
 if(CONFIG_ENABLE_IMU_BMI270 STREQUAL "y")
-    list(APPEND LIB_PUBLIC_INC ${CMAKE_SOURCE_DIR}/src/peripherals/imu/bmi270)
+    list(APPEND LIB_PUBLIC_INC ${CMAKE_SOURCE_DIR}/src/components/peripherals/imu/bmi270)
 endif()
 
 ########################################

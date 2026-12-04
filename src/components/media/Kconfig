@@ -1,0 +1,2 @@
+rsource "audio_player/Kconfig"
+rsource "image_album/Kconfig"
