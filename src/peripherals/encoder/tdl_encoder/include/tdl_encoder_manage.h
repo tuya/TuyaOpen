@@ -20,8 +20,8 @@ typedef enum {
     TDL_ENCODER_EVENT_ROTATE = 0,
     TDL_ENCODER_EVENT_BUTTON_DOWN,
     TDL_ENCODER_EVENT_BUTTON_UP,
-    TDL_ENCODER_EVENT_BUTTON_CLICK,
-    TDL_ENCODER_EVENT_BUTTON_DOUBLE_CLICK,
+    TDL_ENCODER_EVENT_BUTTON_SINGLE_CLICK,
+    TDL_ENCODER_EVENT_BUTTON_MULTI_CLICK,
     TDL_ENCODER_EVENT_BUTTON_LONG_START,
     TDL_ENCODER_EVENT_BUTTON_LONG_HOLD,
 } TDL_ENCODER_EVENT_TYPE_E;
@@ -38,6 +38,8 @@ typedef struct {
     int32_t position;
     int32_t delta;
     uint32_t timestamp_ms;
+    /* Valid for click events: single click reports 1, multi-click reports 2..N. */
+    uint8_t click_count;
 } TDL_ENCODER_EVENT_T;
 
 typedef void (*TDL_ENCODER_CB)(TDL_ENCODER_HANDLE handle,

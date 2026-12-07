@@ -61,12 +61,11 @@ static void __sc7a20_int_irq(void *arg)
     }
 }
 
-static OPERATE_RET __sc7a20_int_open(TDD_MOTION_SC7A20_CTX_T *ctx)
+static OPERATE_RET __sc7a20_int_open(TDD_MOTION_SC7A20_CTX_T *ctx, unsigned sample_rate_hz)
 {
     TUYA_GPIO_BASE_CFG_T gpio_cfg = {
         .direct = TUYA_GPIO_INPUT,
-        .mode = ctx->bus_cfg.int1_active_level == TUYA_GPIO_LEVEL_HIGH ?
-                TUYA_GPIO_PULLDOWN : TUYA_GPIO_PULLUP,
+        .mode = TUYA_GPIO_FLOATING,
         .level = TUYA_GPIO_LEVEL_NONE,
     };
     TUYA_GPIO_IRQ_T irq_cfg = {
@@ -85,27 +84,36 @@ static OPERATE_RET __sc7a20_int_open(TDD_MOTION_SC7A20_CTX_T *ctx)
         return OPRT_INVALID_PARM;
     }
 
+    rt = tdd_sc7a20_data_ready_int_config(&ctx->chip_cfg, false);
+    if (rt != OPRT_OK) {
+        return rt;
+    }
     rt = tdd_sc7a20_int_polarity_config(
         &ctx->chip_cfg,
         ctx->bus_cfg.int1_active_level == TUYA_GPIO_LEVEL_LOW);
     if (rt != OPRT_OK) {
         return rt;
     }
-    rt = tdd_sc7a20_data_ready_int_config(&ctx->chip_cfg, true);
-    if (rt != OPRT_OK) {
-        return rt;
-    }
+    /* Let the first conversion complete, then clear any stale BDU sample. */
+    tal_system_sleep(sample_rate_hz ? (1500U + sample_rate_hz - 1U) / sample_rate_hz : 1500U);
+    SC7A20_ACCEL_DATA_T discarded;
+    rt = tdd_sc7a20_read_accel(&ctx->chip_cfg, &discarded);
+    if (rt != OPRT_OK) return rt;
     rt = tkl_gpio_init(ctx->bus_cfg.int1_pin, &gpio_cfg);
     if (rt != OPRT_OK) {
         return rt;
     }
     rt = tkl_gpio_irq_init(ctx->bus_cfg.int1_pin, &irq_cfg);
-    if (rt != OPRT_OK) {
-        return rt;
+    if (rt == OPRT_OK) {
+        rt = tkl_gpio_irq_enable(ctx->bus_cfg.int1_pin);
     }
-    rt = tkl_gpio_irq_enable(ctx->bus_cfg.int1_pin);
+    /* Arm EXTI before routing data ready, including a sample already latched. */
+    if (rt == OPRT_OK) {
+        rt = tdd_sc7a20_data_ready_int_config(&ctx->chip_cfg, true);
+    }
     if (rt != OPRT_OK) {
         (void)tkl_gpio_deinit(ctx->bus_cfg.int1_pin);
+        (void)tdd_sc7a20_data_ready_int_config(&ctx->chip_cfg, false);
         return rt;
     }
 
@@ -115,6 +123,7 @@ static OPERATE_RET __sc7a20_int_open(TDD_MOTION_SC7A20_CTX_T *ctx)
               (unsigned)irq_cfg.mode);
 
     ctx->irq_ready = true;
+    if (int_level == ctx->bus_cfg.int1_active_level) __sc7a20_int_irq(ctx);
     return OPRT_OK;
 }
 
@@ -154,7 +163,7 @@ static OPERATE_RET __sc7a20_open(void *dev_ctx, const TDL_MOTION_OPEN_CFG_T *cfg
             return OPRT_INVALID_PARM;
         }
         ctx->irq_cfg = *irq_cfg;
-        rt = __sc7a20_int_open(ctx);
+        rt = __sc7a20_int_open(ctx, cfg->sample_cfg.sample_rate_hz);
         if (rt != OPRT_OK) {
             ctx->irq_cfg.cb = NULL;
             ctx->irq_cfg.arg = NULL;

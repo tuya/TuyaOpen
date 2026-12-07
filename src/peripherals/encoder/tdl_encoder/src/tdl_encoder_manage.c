@@ -87,7 +87,8 @@ static bool __tdl_encoder_valid_handle(TDL_ENCODER_HANDLE handle)
 static void __tdl_encoder_queue_event(TDL_ENCODER_EVENT_T *events, uint8_t *count,
                                       TDL_ENCODER_EVENT_TYPE_E type,
                                       int32_t position, int32_t delta,
-                                      uint32_t timestamp_ms)
+                                      uint32_t timestamp_ms,
+                                      uint8_t click_count)
 {
     if (*count >= TDL_ENCODER_EVENT_QUEUE_LEN) {
         return;
@@ -97,6 +98,7 @@ static void __tdl_encoder_queue_event(TDL_ENCODER_EVENT_T *events, uint8_t *coun
     events[*count].position = position;
     events[*count].delta = delta;
     events[*count].timestamp_ms = timestamp_ms;
+    events[*count].click_count = click_count;
     (*count)++;
 }
 
@@ -141,7 +143,7 @@ static void __tdl_encoder_process_rotation(TDL_ENCODER_NODE_T *node,
                                                        applied_delta);
     __tdl_encoder_queue_event(events, event_count, TDL_ENCODER_EVENT_ROTATE,
                               node->position, applied_delta,
-                              tal_system_get_millisecond());
+                              tal_system_get_millisecond(), 0U);
 }
 
 static void __tdl_encoder_process_button(TDL_ENCODER_NODE_T *node,
@@ -165,23 +167,18 @@ static void __tdl_encoder_process_button(TDL_ENCODER_NODE_T *node,
             node->long_started = false;
             __tdl_encoder_queue_event(events, event_count,
                                       TDL_ENCODER_EVENT_BUTTON_DOWN,
-                                      node->position, 0, now);
+                                      node->position, 0, now, 0U);
         } else {
             __tdl_encoder_queue_event(events, event_count,
                                       TDL_ENCODER_EVENT_BUTTON_UP,
-                                      node->position, 0, now);
+                                      node->position, 0, now, 0U);
             if (!node->long_started) {
                 node->click_count++;
                 node->click_start_ms = now;
-                if (node->click_count >= 2U) {
+                if (node->cfg.click_ms == 0U) {
                     __tdl_encoder_queue_event(events, event_count,
-                                              TDL_ENCODER_EVENT_BUTTON_DOUBLE_CLICK,
-                                              node->position, 0, now);
-                    node->click_count = 0U;
-                } else if (node->cfg.click_ms == 0U) {
-                    __tdl_encoder_queue_event(events, event_count,
-                                              TDL_ENCODER_EVENT_BUTTON_CLICK,
-                                              node->position, 0, now);
+                                              TDL_ENCODER_EVENT_BUTTON_SINGLE_CLICK,
+                                              node->position, 0, now, 1U);
                     node->click_count = 0U;
                 }
             } else {
@@ -191,11 +188,13 @@ static void __tdl_encoder_process_button(TDL_ENCODER_NODE_T *node,
     }
 
     if (!node->button_stable) {
-        if (node->click_count == 1U &&
+        if (node->click_count != 0U &&
             now - node->click_start_ms >= node->cfg.click_ms) {
-            __tdl_encoder_queue_event(events, event_count,
-                                      TDL_ENCODER_EVENT_BUTTON_CLICK,
-                                      node->position, 0, now);
+            TDL_ENCODER_EVENT_TYPE_E type = node->click_count == 1U ?
+                                            TDL_ENCODER_EVENT_BUTTON_SINGLE_CLICK :
+                                            TDL_ENCODER_EVENT_BUTTON_MULTI_CLICK;
+            __tdl_encoder_queue_event(events, event_count, type,
+                                      node->position, 0, now, node->click_count);
             node->click_count = 0U;
         }
         return;
@@ -208,7 +207,7 @@ static void __tdl_encoder_process_button(TDL_ENCODER_NODE_T *node,
         node->click_count = 0U;
         __tdl_encoder_queue_event(events, event_count,
                                   TDL_ENCODER_EVENT_BUTTON_LONG_START,
-                                  node->position, 0, now);
+                                  node->position, 0, now, 0U);
         return;
     }
 
@@ -217,7 +216,7 @@ static void __tdl_encoder_process_button(TDL_ENCODER_NODE_T *node,
         node->long_hold_start_ms = now;
         __tdl_encoder_queue_event(events, event_count,
                                   TDL_ENCODER_EVENT_BUTTON_LONG_HOLD,
-                                  node->position, 0, now);
+                                  node->position, 0, now, 0U);
     }
 }
 

@@ -231,6 +231,30 @@ static void __led_stop_blink(LED_DEV_INFO_T *led_dev)
     led_dev->breath_cnt = 0;
 }
 
+static OPERATE_RET __led_transition_off(LED_DEV_INFO_T *led_dev, TDL_LED_MODE_E next_mode)
+{
+    OPERATE_RET rt = OPRT_OK;
+
+    if (NULL == led_dev) {
+        return OPRT_INVALID_PARM;
+    }
+
+    __led_stop_blink(led_dev);
+
+    /* Put the output into a known OFF state before starting a different
+     * asynchronous effect. This prevents a stale blink/breath frame from
+     * leaking into the first frame of the new mode. */
+    if (led_dev->mode != next_mode && led_dev->is_on &&
+        led_dev->drv_intfs.led_set != NULL) {
+        rt = led_dev->drv_intfs.led_set(led_dev->drv_hdl, false);
+        if (rt != OPRT_OK) {
+            return rt;
+        }
+    }
+    led_dev->is_on = false;
+    return OPRT_OK;
+}
+
 /**
  * @brief Finds and returns a handle to the registered LED device by its name.
  *
@@ -351,7 +375,11 @@ OPERATE_RET tdl_led_flash(TDL_LED_HANDLE_T handle, uint32_t half_cycle_time)
         return OPRT_COM_ERROR;
     }
 
-    __led_stop_blink(led_dev);
+    rt = __led_transition_off(led_dev, TDL_LED_MODE_FLASH);
+    if (rt != OPRT_OK) {
+        tal_mutex_unlock(led_dev->mutex);
+        return rt;
+    }
 
     led_dev->blink_cfg.cnt                    = TDL_BLINK_FOREVER;
     led_dev->blink_cfg.start_stat             = TDL_LED_ON;
@@ -399,7 +427,11 @@ OPERATE_RET tdl_led_blink(TDL_LED_HANDLE_T handle, TDL_LED_BLINK_CFG_T *cfg)
         return OPRT_COM_ERROR;
     }
 
-    __led_stop_blink(led_dev);
+    rt = __led_transition_off(led_dev, TDL_LED_MODE_BLINK);
+    if (rt != OPRT_OK) {
+        tal_mutex_unlock(led_dev->mutex);
+        return rt;
+    }
 
     memcpy(&led_dev->blink_cfg, cfg, sizeof(TDL_LED_BLINK_CFG_T));
 
@@ -456,7 +488,11 @@ OPERATE_RET tdl_led_breath(TDL_LED_HANDLE_T handle, TDL_LED_BREATH_CFG_T *cfg)
         return OPRT_NOT_SUPPORTED;
     }
 
-    __led_stop_blink(led_dev);
+    rt = __led_transition_off(led_dev, TDL_LED_MODE_BREATH);
+    if (rt != OPRT_OK) {
+        tal_mutex_unlock(led_dev->mutex);
+        return rt;
+    }
 
     memcpy(&led_dev->breath_cfg, cfg, sizeof(TDL_LED_BREATH_CFG_T));
     led_dev->breath_cnt = cfg->cnt;

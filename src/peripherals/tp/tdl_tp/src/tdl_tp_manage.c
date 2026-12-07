@@ -122,7 +122,23 @@ OPERATE_RET tdl_tp_dev_read(TDL_TP_HANDLE_T tp_hdl, uint8_t max_num, TDL_TP_POS_
 
     if (tp_dev->intfs.read) {
         tal_mutex_lock(tp_dev->mutex);
+        *point_num = 0U;
         rt = tp_dev->intfs.read(tp_dev->tdd_hdl, max_num, point, point_num);
+        if (rt != OPRT_OK || *point_num > max_num) {
+            *point_num = 0U;
+            tal_mutex_unlock(tp_dev->mutex);
+            return rt == OPRT_OK ? OPRT_INVALID_PARM : rt;
+        }
+
+        /* Never mirror an out-of-range sample into an unsigned coordinate. */
+        for (uint8_t i = 0U; i < *point_num; ++i) {
+            uint16_t width = tp_dev->config.flags.swap_xy ? tp_dev->config.y_max : tp_dev->config.x_max;
+            uint16_t height = tp_dev->config.flags.swap_xy ? tp_dev->config.x_max : tp_dev->config.y_max;
+            if (point[i].x >= width || point[i].y >= height) {
+                *point_num = 0U;
+                break;
+            }
+        }
 
         uint32_t adj_flags = ((tp_dev->config.flags.swap_xy) || (tp_dev->config.flags.mirror_x) ||
                               (tp_dev->config.flags.mirror_y));
@@ -135,10 +151,10 @@ OPERATE_RET tdl_tp_dev_read(TDL_TP_HANDLE_T tp_hdl, uint8_t max_num, TDL_TP_POS_
                     point[i].y = temp;
                 }
                 if (tp_dev->config.flags.mirror_x) {
-                    point[i].x = tp_dev->config.x_max - point[i].x;
+                    point[i].x = tp_dev->config.x_max - 1U - point[i].x;
                 }
                 if (tp_dev->config.flags.mirror_y) {
-                    point[i].y = tp_dev->config.y_max - point[i].y;
+                    point[i].y = tp_dev->config.y_max - 1U - point[i].y;
                 }
             }
         }
