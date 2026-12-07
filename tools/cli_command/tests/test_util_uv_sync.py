@@ -48,8 +48,10 @@ class TestUvSyncSourceSelection(unittest.TestCase):
         mirror_env = util_uv_sync._build_uv_env(
             base, clear_index_vars=True, preserve_extra_indexes=False
         )
-        for k in ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_INDEX"):
+        for k in ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX"):
             self.assertNotIn(k, mirror_env)
+        # User-supplied UV_EXTRA_INDEX_URL is always preserved even on built-in mirrors.
+        self.assertEqual(mirror_env.get("UV_EXTRA_INDEX_URL"), "https://extra.corp.local/simple")
 
     def test_custom_env_isolated_from_process_os_environ(self):
         with patch.dict(os.environ, {"OPEN_COUNTRY_CODE": "China"}, clear=True):
@@ -335,6 +337,50 @@ class TestUvSyncRealMirrorExecution(unittest.TestCase):
         self.assertIn("[TuyaOpen] Syncing dependencies [#####-----] 1/2 (50%) - click==8.1.8", out)
         self.assertIn("[TuyaOpen] Syncing dependencies [##########] 2/2 (100%) - done", out)
 
+    def test_only_extra_index_url_preserved_across_full_sync_failover(self):
+        """Regression test (P2): when only UV_EXTRA_INDEX_URL is set, CN mirror attempts
+        and native PyPI fallback must all retain UV_EXTRA_INDEX_URL."""
+        with tempfile.TemporaryDirectory() as tmp:
+            seen_attempts = []
+
+            def fake_export(uv_exe, project_root, out_path, env):
+                with open(out_path, "w", encoding="utf-8") as fh:
+                    fh.write("a==1.0 --hash=sha256:abc\n")
+                return 0, ""
+
+            def fake_run(cmd, *, cwd, env, ide_mode, total_pkgs, verbose):
+                seen_attempts.append((list(cmd), dict(env)))
+                if len(seen_attempts) < 3:
+                    return 1, "Failed to download: 503 Service Unavailable"
+                return 0, ""
+
+            extra_url = "https://private.corp.local/simple"
+            buf = io.StringIO()
+            with patch.object(util_uv_sync, "_export_locked_requirements", side_effect=fake_export), \
+                    patch.object(util_uv_sync, "_run_uv_command", side_effect=fake_run), \
+                    redirect_stderr(buf):
+                rc = util_uv_sync.sync_dependencies(
+                    uv_exe="/fake/uv",
+                    project_root=tmp,
+                    venv_python="/fake/.venv/bin/python",
+                    env={
+                        "OPEN_COUNTRY_CODE": "China",
+                        "UV_EXTRA_INDEX_URL": extra_url,
+                    },
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_attempts), 3)
+            self.assertIn(util_uv_sync.ALIYUN_PYPI_INDEX, seen_attempts[0][0])
+            self.assertIn(util_uv_sync.TSINGHUA_PYPI_INDEX, seen_attempts[1][0])
+            self.assertEqual(seen_attempts[2][0], ["/fake/uv", "sync", "--frozen"])
+            for idx, (_, attempt_env) in enumerate(seen_attempts):
+                self.assertEqual(
+                    attempt_env.get("UV_EXTRA_INDEX_URL"),
+                    extra_url,
+                    msg=f"attempt {idx} dropped UV_EXTRA_INDEX_URL",
+                )
+
     def test_offline_fast_path_skips_network_when_cache_satisfies_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_py = os.path.join(tmp, "python")
@@ -343,17 +389,22 @@ class TestUvSyncRealMirrorExecution(unittest.TestCase):
 
             fake_proc = unittest.mock.MagicMock(returncode=0, stdout="Audited 28 packages\n")
             with patch.object(util_uv_sync.subprocess, "run", return_value=fake_proc) as sub_run, \
+                    patch.object(util_uv_sync, "build_sync_sources") as build_sources, \
+                    patch.object(util_uv_sync.util_region, "detect_region") as detect_reg, \
                     patch.object(util_uv_sync, "_run_uv_command") as online_run:
                 rc = util_uv_sync.sync_dependencies(
                     uv_exe="/fake/uv",
                     project_root=tmp,
                     venv_python=fake_py,
-                    env={"OPEN_COUNTRY_CODE": "China"},
+                    env={},
                 )
 
             self.assertEqual(rc, 0)
             sub_run.assert_called_once()
             self.assertIn("--offline", sub_run.call_args[0][0])
+            # Offline success must NOT invoke region network probing or source selection.
+            build_sources.assert_not_called()
+            detect_reg.assert_not_called()
             online_run.assert_not_called()
 
     def test_cli_prepare_ensure_venv_tool_uses_util_uv_sync(self):

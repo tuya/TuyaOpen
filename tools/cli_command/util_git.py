@@ -1006,6 +1006,87 @@ def _fetch_head_is_branch(git_dir: str, target: str) -> bool:
         return False
 
 
+def _checkout_branch_ff_only(
+    repo_path: str,
+    git_dir: str,
+    target: str,
+    remote_ref: str,
+    *,
+    env: Dict[str, str],
+    pre_fetch_tracking_sha: str = "",
+) -> Tuple[bool, str, bool]:
+    """Checkout `target` branch without overwriting diverged local commits.
+
+    Creates `target` if it does not exist locally. If it already exists, only
+    allows fast-forward (or advancing an untouched shallow tracking tip) and
+    returns an error with `stop_all=True` when the local branch has diverged.
+    """
+    rc_local, local_out = _run_git_cmd(
+        ["rev-parse", "--verify", "--quiet", f"refs/heads/{target}"],
+        cwd=repo_path,
+        env=env,
+    )
+    if rc_local != 0:
+        rc, out = _run_git_cmd(["checkout", "-B", target, remote_ref], cwd=repo_path, env=env)
+        return rc == 0, out, _is_local_git_error(out)
+
+    local_sha = local_out.strip()
+    rc_rem, rem_out = _run_git_cmd(
+        ["rev-parse", "--verify", "--quiet", f"{remote_ref}^{{commit}}"],
+        cwd=repo_path,
+        env=env,
+    )
+    if rc_rem != 0:
+        return False, rem_out, _is_local_git_error(rem_out)
+    remote_sha = rem_out.strip()
+
+    if local_sha == remote_sha:
+        rc, out = _run_git_cmd(["checkout", target], cwd=repo_path, env=env)
+        return rc == 0, out, _is_local_git_error(out)
+
+    # Standard fast-forward check: local branch is an ancestor of remote_sha.
+    rc_anc, _ = _run_git_cmd(
+        ["merge-base", "--is-ancestor", local_sha, remote_sha],
+        cwd=repo_path,
+        env=env,
+    )
+    if rc_anc == 0:
+        rc, out = _run_git_cmd(["checkout", target], cwd=repo_path, env=env)
+        if rc != 0:
+            return False, out, _is_local_git_error(out)
+        rc, out = _run_git_cmd(["merge", "--ff-only", remote_sha], cwd=repo_path, env=env)
+        if rc == 0:
+            _run_git_cmd(
+                ["update-ref", f"refs/remotes/origin/{target}", remote_sha],
+                cwd=repo_path,
+                env=env,
+            )
+            return True, out, False
+        return False, out, _is_local_git_error(out)
+
+    # Shallow repo special case: a `--depth 1` fetch produces an unrelated root
+    # commit with no shared ancestor (and git fetch updates refs/remotes/origin/<target>
+    # during the fetch). Allow advancing ONLY when local branch matched the
+    # pre-fetch tracking ref (zero local-only commits).
+    if _is_shallow_repository(repo_path, git_dir=git_dir) and pre_fetch_tracking_sha:
+        if pre_fetch_tracking_sha == local_sha:
+            rc, out = _run_git_cmd(["checkout", "-B", target, remote_sha], cwd=repo_path, env=env)
+            if rc == 0:
+                _run_git_cmd(
+                    ["update-ref", f"refs/remotes/origin/{target}", remote_sha],
+                    cwd=repo_path,
+                    env=env,
+                )
+                return True, out, False
+            return False, out, _is_local_git_error(out)
+
+    return (
+        False,
+        f"Local branch '{target}' has diverged from '{remote_ref}' and cannot be fast-forwarded.",
+        True,
+    )
+
+
 def _checkout_fetched_target(
     repo_path: str,
     git_dir: str,
@@ -1013,8 +1094,9 @@ def _checkout_fetched_target(
     *,
     env: Dict[str, str],
     from_fetch_head: bool,
+    pre_fetch_tracking_sha: str = "",
 ) -> Tuple[bool, str, bool]:
-    """Checkout `target` accurately after fetch (advancing local branches instead of staying stale)."""
+    """Checkout `target` accurately after fetch without discarding local branch commits."""
     if _is_full_sha(target):
         co_ref = "FETCH_HEAD" if from_fetch_head else target
         rc, out = _run_git_cmd(["checkout", "--detach", co_ref], cwd=repo_path, env=env)
@@ -1022,20 +1104,27 @@ def _checkout_fetched_target(
 
     if from_fetch_head:
         if _fetch_head_is_branch(git_dir, target):
-            # Advance or create local branch to the freshly fetched tip.
-            rc, out = _run_git_cmd(["checkout", "-B", target, "FETCH_HEAD"], cwd=repo_path, env=env)
-            return rc == 0, out, _is_local_git_error(out)
+            return _checkout_branch_ff_only(
+                repo_path,
+                git_dir,
+                target,
+                "FETCH_HEAD",
+                env=env,
+                pre_fetch_tracking_sha=pre_fetch_tracking_sha,
+            )
         rc, out = _run_git_cmd(["checkout", "--detach", "FETCH_HEAD"], cwd=repo_path, env=env)
         return rc == 0, out, _is_local_git_error(out)
 
-    # Full-fetch fallback path: advance branch if refs/remotes/origin/<target> exists.
+    # Full-fetch fallback path: fast-forward branch if refs/remotes/origin/<target> exists.
     if _is_remote_branch(repo_path, target):
-        rc, out = _run_git_cmd(
-            ["checkout", "-B", target, f"refs/remotes/origin/{target}"],
-            cwd=repo_path,
+        return _checkout_branch_ff_only(
+            repo_path,
+            git_dir,
+            target,
+            f"refs/remotes/origin/{target}",
             env=env,
+            pre_fetch_tracking_sha=pre_fetch_tracking_sha,
         )
-        return rc == 0, out, _is_local_git_error(out)
 
     rc, out = _run_git_cmd(["checkout", "--detach", target], cwd=repo_path, env=env)
     return rc == 0, out, _is_local_git_error(out)
@@ -1089,6 +1178,18 @@ target: {target}")
     attempts = get_mirror_attempt_order(remote_url, use_mirror=use_mirror)
     last_out = ""
 
+    # Snapshot the pre-fetch remote tracking SHA before `git fetch` updates it,
+    # so shallow-repo fast-forward validation can distinguish an untouched branch
+    # tip from a locally diverged branch.
+    pre_fetch_tracking_sha = ""
+    if not _is_full_sha(target):
+        rc_trk, trk_out = _run_git_cmd(
+            ["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{target}"],
+            cwd=repo_path,
+        )
+        if rc_trk == 0:
+            pre_fetch_tracking_sha = trk_out.strip()
+
     # Phase 1: try targeted fetch across ALL candidate sources first so a lagging
     # Gitee mirror fails over cleanly to GitHub without destroying `.git/shallow`.
     # Only pass `--depth 1` when the repository is ALREADY shallow; passing
@@ -1115,7 +1216,12 @@ target: {target}")
             )
             if fetched:
                 co_ok, co_out, co_stop = _checkout_fetched_target(
-                    repo_path, git_dir, target, env=env, from_fetch_head=True
+                    repo_path,
+                    git_dir,
+                    target,
+                    env=env,
+                    from_fetch_head=True,
+                    pre_fetch_tracking_sha=pre_fetch_tracking_sha,
                 )
                 if co_ok:
                     logger.info(f"Git checkout {target}.")
@@ -1162,7 +1268,12 @@ target: {target}")
         )
         if ok_full:
             co_ok, co_out, co_stop = _checkout_fetched_target(
-                repo_path, git_dir, target, env=env, from_fetch_head=False
+                repo_path,
+                git_dir,
+                target,
+                env=env,
+                from_fetch_head=False,
+                pre_fetch_tracking_sha=pre_fetch_tracking_sha,
             )
             if co_ok:
                 logger.info(f"Git checkout {target}.")
@@ -1205,21 +1316,53 @@ def _is_strict_subpath(child_path: str, parent_path: str) -> bool:
         return False
 
 
+def _worktree_has_user_files(wt_abs: str) -> bool:
+    """Return True if a worktree directory contains anything besides a `.git` pointer."""
+    if not wt_abs or not os.path.isdir(wt_abs):
+        return False
+    try:
+        entries = os.listdir(wt_abs)
+    except OSError:
+        return True
+    return any(name != ".git" for name in entries)
+
+
+def _mod_gitdir_has_local_refs(mod_gitdir: str, env: Dict[str, str]) -> bool:
+    """Return True if a submodule gitdir already has local branches, tags, or stashes."""
+    rc, out = _run_git_cmd(
+        [
+            "--git-dir",
+            mod_gitdir,
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/tags",
+            "refs/stash",
+        ],
+        env=env,
+    )
+    if rc != 0:
+        return False
+    return any(line.strip().startswith("refs/") for line in (out or "").splitlines())
+
+
 def _unshallow_or_clean_shallow_submodules(
     git_dir: str,
     env: Dict[str, str],
     repo_root: Optional[str] = None,
-) -> None:
+) -> bool:
     """Clear shallow boundaries left by a failed `--depth 1` submodule update.
 
     Recursively finds every `.git/modules/.../shallow` file (including nested
-    submodules). Uninitialized/broken module gitdirs are removed cleanly so the
-    subsequent full `git submodule update` clones fresh; initialized shallow
-    modules are unshallowed so historical pinned commits become reachable.
+    submodules). Only truly empty/half-initialized module gitdirs (no HEAD, no
+    local refs, and no user files in the worktree) are removed; modules with
+    uncommitted/untracked worktree files or local refs (e.g. an orphan branch)
+    are preserved and reported as an error so user data is never deleted.
+    Returns True if recovery can proceed safely, False otherwise.
     """
     modules_root = os.path.join(git_dir, "modules")
     if not os.path.isdir(modules_root):
-        return
+        return True
 
     expected_root = repo_root or os.path.dirname(os.path.abspath(git_dir))
 
@@ -1228,25 +1371,44 @@ def _unshallow_or_clean_shallow_submodules(
         if "shallow" in files:
             shallow_gitdirs.append(root)
 
+    safe = True
     for mod_gitdir in shallow_gitdirs:
         rc_head, _ = _run_git_cmd(
             ["--git-dir", mod_gitdir, "rev-parse", "--verify", "--quiet", "HEAD"],
             env=env,
         )
         if rc_head != 0:
-            # Half-initialized shallow module: remove both broken gitdir and
-            # its worktree pointer (if strictly inside repo_root) so full update clones cleanly.
-            rc_wt, wt_rel = _run_git_cmd(
+            rc_wt, wt_out = _run_git_cmd(
                 ["--git-dir", mod_gitdir, "config", "--get", "core.worktree"],
                 env=env,
             )
+            wt_lines = [
+                ln.strip()
+                for ln in (wt_out or "").splitlines()
+                if ln.strip() and not ln.strip().startswith("warning:")
+            ]
+            wt_rel = wt_lines[-1] if rc_wt == 0 and wt_lines else ""
             wt_abs = (
-                os.path.normpath(os.path.join(mod_gitdir, wt_rel.strip()))
-                if rc_wt == 0 and wt_rel.strip()
+                os.path.normpath(os.path.join(mod_gitdir, wt_rel))
+                if wt_rel
                 else ""
             )
+            wt_inside_repo = bool(
+                wt_abs and os.path.isdir(wt_abs) and _is_strict_subpath(wt_abs, expected_root)
+            )
+            if (wt_inside_repo and _worktree_has_user_files(wt_abs)) or _mod_gitdir_has_local_refs(
+                mod_gitdir, env=env
+            ):
+                get_logger().error(
+                    f"Cannot safely recover submodule [{mod_gitdir}]: unresolved HEAD with "
+                    "existing worktree files or local refs (preserving local data)."
+                )
+                safe = False
+                continue
+
+            # Truly empty half-initialized shallow module: safe to remove so full update clones cleanly.
             _safe_rmtree(mod_gitdir)
-            if wt_abs and os.path.isdir(wt_abs) and _is_strict_subpath(wt_abs, expected_root):
+            if wt_inside_repo:
                 _safe_rmtree(wt_abs)
             continue
 
@@ -1271,6 +1433,7 @@ def _unshallow_or_clean_shallow_submodules(
             get_logger().warning(
                 f"Failed to unshallow submodule [{mod_gitdir}]: {out_unsh.strip()}"
             )
+    return safe
 
 
 def download_submoudules(
@@ -1339,11 +1502,13 @@ def download_submoudules(
     # Phase 2: clear stuck shallow boundaries and run full submodule update.
     for idx, mirror in enumerate(attempts):
         if shallow:
-            _unshallow_or_clean_shallow_submodules(
+            if not _unshallow_or_clean_shallow_submodules(
                 repo.git_dir,
                 env=build_git_env(use_mirror=mirror),
                 repo_root=repo_path,
-            )
+            ):
+                logger.error("Download submoudules failed.")
+                return False
         full_cmd = [
             "git",
             *protocol_args,
