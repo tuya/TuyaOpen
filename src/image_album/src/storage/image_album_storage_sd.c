@@ -3,9 +3,9 @@
  * @brief SD card storage backend for image album
  *
  * Mounts the SD card (same flow as examples/peripherals/sd), ensures an album
- * directory under the mount point, and stores each picture as a file. The opaque
- * @c path handle returned by save() is a heap-allocated full path string
- * (contrast: memory backend uses @c path as data pointer).
+ * directory under the mount point, and stores each picture as a file. If the
+ * card is absent or cannot be mounted, this driver stores pictures in memory
+ * instead so the album remains usable without changing the upper-layer channel.
  *
  * @copyright Copyright (c) 2021-2025 Tuya Inc. All Rights Reserved.
  *
@@ -17,6 +17,7 @@
  #include "tal_memory.h"
  #include "tkl_fs.h"
  #include "mix_method.h"
+ #include "image_album_priv.h"
 
 /***********************************************************
 ************************macro define************************
@@ -31,12 +32,28 @@
 #define ALBUM_SD_ROOT_PATH_MAX_LEN 64
 #endif
 
+#define ALBUM_SD_MEM_ALIGN_UP(n) (((n) + 3U) & ~(size_t)3U)
+
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
 typedef struct {
     char root_path[ALBUM_SD_ROOT_PATH_MAX_LEN+1];
+    bool_t mounted;
 } ALBUM_STORAGE_SD_CTX_T;
+
+typedef enum {
+    ALBUM_SD_PATH_FILE = 0,
+    ALBUM_SD_PATH_MEMORY,
+} ALBUM_SD_PATH_KIND_E;
+
+typedef struct {
+    ALBUM_SD_PATH_KIND_E kind;
+    union {
+        char    *file;
+        uint8_t *memory;
+    } data;
+} ALBUM_SD_PATH_T;
 
 /***********************************************************
 ***********************variable define**********************
@@ -67,8 +84,37 @@ static IMAGE_ALBUM_STORAGE_INTFS_T sg_album_storage_sd;
     return OPRT_OK;
 }
 
+static OPERATE_RET __sd_save_to_memory(const uint8_t *data, size_t size, void **path)
+{
+    const IMAGE_ALBUM_MEM_OPS_T *ops = image_album_mem_ops_get();
+    ALBUM_SD_PATH_T *path_ctx = (ALBUM_SD_PATH_T *)Malloc(sizeof(ALBUM_SD_PATH_T));
+    uint8_t *buf = NULL;
+
+    if (path_ctx == NULL) {
+        return OPRT_MALLOC_FAILED;
+    }
+
+    buf = (uint8_t *)ops->alloc(ALBUM_SD_MEM_ALIGN_UP(size));
+    if (buf == NULL) {
+        Free(path_ctx);
+        return OPRT_MALLOC_FAILED;
+    }
+
+    if (ops->copy(buf, data, size) == NULL) {
+        ops->free(buf);
+        Free(path_ctx);
+        return OPRT_COM_ERROR;
+    }
+
+    path_ctx->kind = ALBUM_SD_PATH_MEMORY;
+    path_ctx->data.memory = buf;
+    *path = path_ctx;
+
+    return OPRT_OK;
+}
+
 /**
- * @brief Initialize SD storage: mount SD, create album directory
+ * @brief Initialize SD storage, falling back to memory when it is unavailable
  * @param[in] album_name Album subfolder under mount (may be NULL)
  * @param[out] handle Backend context
  * @return OPRT_OK on success
@@ -77,12 +123,6 @@ static OPERATE_RET __sd_init(char *album_name, void **handle)
 {
     OPERATE_RET rt = OPRT_OK;
     ALBUM_STORAGE_SD_CTX_T *ctx = NULL;
-
-    rt = tkl_fs_mount(ALBUM_SD_MOUNT_PATH, DEV_SDCARD);
-    if (rt != OPRT_OK) {
-        PR_ERR("tkl_fs_mount %s failed, rt=%d", ALBUM_SD_MOUNT_PATH, rt);
-        return rt;
-    }
 
     ctx = (ALBUM_STORAGE_SD_CTX_T *)Malloc(sizeof(ALBUM_STORAGE_SD_CTX_T));
     if (ctx == NULL) {
@@ -97,17 +137,27 @@ static OPERATE_RET __sd_init(char *album_name, void **handle)
         return OPRT_COM_ERROR;
     }
 
+    rt = tkl_fs_mount(ALBUM_SD_MOUNT_PATH, DEV_SDCARD);
+    if (rt != OPRT_OK) {
+        PR_WARN("tkl_fs_mount %s failed, rt=%d; album will use memory fallback",
+                ALBUM_SD_MOUNT_PATH, rt);
+        *handle = ctx;
+        return OPRT_OK;
+    }
+
     BOOL_T is_exist =FALSE;
 
     tkl_fs_is_exist(ctx->root_path, &is_exist);
     if(!is_exist) {
         if(tkl_fs_mkdir(ctx->root_path) != 0) {
-            PR_ERR("mkdir %s", ctx->root_path);
-            Free(ctx);
-            return OPRT_COM_ERROR;
+            PR_WARN("mkdir %s failed; album will use memory fallback", ctx->root_path);
+            tkl_fs_unmount(ALBUM_SD_MOUNT_PATH);
+            *handle = ctx;
+            return OPRT_OK;
         }
     }
 
+    ctx->mounted = TRUE;
     *handle = ctx;
     PR_DEBUG("sd storage init ok, path=%s", ctx->root_path);
 
@@ -149,6 +199,10 @@ static OPERATE_RET __sd_save(void *handle, const char *filename,
         return OPRT_INVALID_PARM;
     }
 
+    if (!ctx->mounted) {
+        return __sd_save_to_memory(data, size, path);
+    }
+
     char *full_path = (char *)Malloc(ALBUM_SD_PATH_MAX_LEN + 1);
     if (full_path == NULL) {
         return OPRT_MALLOC_FAILED;
@@ -164,21 +218,31 @@ static OPERATE_RET __sd_save(void *handle, const char *filename,
 
     TUYA_FILE fp = tkl_fopen(full_path, "w");
     if (NULL == fp) {
-        PR_ERR("Open file %s failed", full_path);
+        PR_WARN("Open file %s failed; falling back to memory", full_path);
         Free(full_path);
-        return OPRT_FILE_OPEN_FAILED;
+        return __sd_save_to_memory(data, size, path);
     }
 
     int written = tkl_fwrite((void *)data, (int)size, fp);
     tkl_fclose(fp);
 
     if (written != (int)size) {
-        PR_ERR("tkl_fwrite failed: %s, expect %u got %d", full_path, (unsigned)size, written);
+        PR_WARN("tkl_fwrite failed: %s, expect %u got %d; falling back to memory",
+                full_path, (unsigned)size, written);
         tkl_fs_remove(full_path);
-        return OPRT_FILE_WRITE_FAILED;
+        Free(full_path);
+        return __sd_save_to_memory(data, size, path);
     }
-    
-    *path = full_path;
+
+    ALBUM_SD_PATH_T *path_ctx = (ALBUM_SD_PATH_T *)Malloc(sizeof(ALBUM_SD_PATH_T));
+    if (path_ctx == NULL) {
+        tkl_fs_remove(full_path);
+        Free(full_path);
+        return OPRT_MALLOC_FAILED;
+    }
+    path_ctx->kind = ALBUM_SD_PATH_FILE;
+    path_ctx->data.file = full_path;
+    *path = path_ctx;
 
     return OPRT_OK;
 }
@@ -199,7 +263,16 @@ static OPERATE_RET __sd_read(void *handle, void *path, size_t size, uint8_t *buf
         return OPRT_INVALID_PARM;
     }
 
-    const char *fpath = (const char *)path;
+    const ALBUM_SD_PATH_T *path_ctx = (const ALBUM_SD_PATH_T *)path;
+
+    if (path_ctx->kind == ALBUM_SD_PATH_MEMORY) {
+        if (image_album_mem_ops_get()->copy(buf, path_ctx->data.memory, size) == NULL) {
+            return OPRT_COM_ERROR;
+        }
+        return OPRT_OK;
+    }
+
+    const char *fpath = path_ctx->data.file;
     TUYA_FILE fp = tkl_fopen(fpath, "rb");
     if (fp == NULL) {
         return OPRT_FILE_OPEN_FAILED;
@@ -230,12 +303,16 @@ static OPERATE_RET __sd_remove(void *handle, void *path)
         return OPRT_INVALID_PARM;
     }
 
-    char *fpath = (char *)path;
-    if (fpath[0] != '\0') {
-        tkl_fs_remove(fpath);
+    ALBUM_SD_PATH_T *path_ctx = (ALBUM_SD_PATH_T *)path;
+
+    if (path_ctx->kind == ALBUM_SD_PATH_MEMORY) {
+        image_album_mem_ops_get()->free(path_ctx->data.memory);
+    } else if (path_ctx->data.file[0] != '\0') {
+        tkl_fs_remove(path_ctx->data.file);
+        Free(path_ctx->data.file);
     }
 
-    Free(fpath);
+    Free(path_ctx);
     
     return OPRT_OK;
 }
@@ -253,6 +330,10 @@ static OPERATE_RET __sd_recover(void *handle, ALBUM_STORAGE_RECOVER_CB cb, void 
 
     if (ctx == NULL || cb == NULL) {
         return OPRT_INVALID_PARM;
+    }
+
+    if (!ctx->mounted) {
+        return OPRT_OK;
     }
 
     TUYA_DIR dir = NULL;
@@ -286,15 +367,24 @@ static OPERATE_RET __sd_recover(void *handle, ALBUM_STORAGE_RECOVER_CB cb, void 
             continue;
         }
 
+        ALBUM_SD_PATH_T *path_ctx = (ALBUM_SD_PATH_T *)Malloc(sizeof(ALBUM_SD_PATH_T));
+        if (path_ctx == NULL) {
+            Free(full_path);
+            break;
+        }
+        path_ctx->kind = ALBUM_SD_PATH_FILE;
+        path_ctx->data.file = full_path;
+
         ALBUM_STORAGE_RECOVER_ITEM_T item = {
             .filename  = name,
             .file_size = (size_t)fsize,
-            .path      = full_path,
+            .path      = path_ctx,
         };
 
         OPERATE_RET cb_rt = cb(&item, user_data);
         if (cb_rt != OPRT_OK) {
-            Free(full_path);
+            Free(path_ctx->data.file);
+            Free(path_ctx);
             break;
         }
     }

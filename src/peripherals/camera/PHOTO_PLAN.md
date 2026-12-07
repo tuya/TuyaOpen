@@ -6,8 +6,9 @@
 `your_chat_bot` 当前只启用本地预览，拍照和相册按用户要求暂缓。
 当前接口与验证结果见 [组件说明](README.md) 和
 [Chatbot 预览记录](../../../apps/tuya.ai/your_chat_bot/CAMERA_PREVIEW.md)。
-板上拍照性能、内存峰值和完整回归仍待验收；大帧 DMA 分段问题已登记为
-[CAM-001](KNOWN_ISSUES.md)，本轮只记录，后续修复。
+板上拍照性能、内存峰值和完整回归仍待验收；大帧 DMA 分段属于 GD32H77X 平台
+后端限制，已登记在
+[DVP DMA 分段文档](../../../platform/GD32H77X/docs/dvp-dma-segmentation.md)，本轮只记录，后续修复。
 
 目标是在摄像头驱动组件中提供安全帧管理和同步拍照能力，替换 `your_chat_bot` 摄像头链路中分散的内存分配和裸指针访问。GD32H779 的大块帧数据存放在 PSRAM，实际 PSRAM 读写必须使用对齐的 32 位访问。
 

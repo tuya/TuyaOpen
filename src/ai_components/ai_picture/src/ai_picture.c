@@ -36,10 +36,25 @@ typedef struct {
 ***********************variable define**********************
 ***********************************************************/
 static AI_PICTURE_CTX_T sg_picture_ctx;
+static uint64_t         sg_save_seq;
 
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
+static void __ensure_jpeg_extension(char *filename, size_t filename_size)
+{
+    size_t len;
+
+    if (filename == NULL || filename_size == 0 || strrchr(filename, '.') != NULL) {
+        return;
+    }
+
+    len = strlen(filename);
+    if (len + sizeof(".jpg") <= filename_size) {
+        memcpy(filename + len, ".jpg", sizeof(".jpg"));
+    }
+}
+
 /**
  * @brief Trim album to max image count, deleting oldest images when exceeded
  * @param[in] album_handle album handle
@@ -129,8 +144,9 @@ OPERATE_RET ai_picture_save_to_album(uint8_t *picture, uint32_t len, const char 
     char       filename[AI_PICTURE_NAME_MAX_LEN + 1] = {0};
     if (in_name && in_name[0] != '\0') {
         strncpy(filename, in_name, AI_PICTURE_NAME_MAX_LEN);
+        __ensure_jpeg_extension(filename, sizeof(filename));
     } else {
-        snprintf(filename, sizeof(filename), "ai_pic_%llu", timestamp);
+        snprintf(filename, sizeof(filename), "ai_pic_%llu.jpg", timestamp);
     }
 
     ALBUM_IMAGE_SAVE_INFO_T info = {
@@ -138,6 +154,7 @@ OPERATE_RET ai_picture_save_to_album(uint8_t *picture, uint32_t len, const char 
         .format    = ALBUM_IMAGE_FORMAT_JPEG,
         .file_data = picture,
         .file_size = len,
+        .seq       = ++sg_save_seq,
         .timestamp = timestamp,
     };
 

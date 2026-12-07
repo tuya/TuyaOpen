@@ -60,6 +60,9 @@ typedef struct {
     uint8_t                *buf_2_1;
     uint8_t                *buf_2_2;
     uint8_t                *rotate_buf;
+    uint8_t                *buf_2_1_alloc;
+    uint8_t                *buf_2_2_alloc;
+    uint8_t                *rotate_buf_alloc;
     TDL_DISP_FRAME_BUFF_T  *disp_fb;      /* full-frame: current fb from fb_mag */
     TDL_FB_MANAGE_HANDLE_T  fb_mag;       /* full-frame: fb pool */
     TDL_DISP_FRAME_BUFF_T   partial_fb;   /* partial: reusable flush descriptor */

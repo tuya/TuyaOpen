@@ -20,22 +20,13 @@ extern "C" {
 /***********************************************************
 ************************macro define************************
 ***********************************************************/
-#define AI_PICTURE_ALBUM_STORAGE_MASK IMAGE_ALBUM_STORAGE_TP_ALL
-
-/**
- * @brief Backend selector for @ref image_album_get_next_item / @ref image_album_item_retain_locked paths.
- *        Ai picture uses in-memory payload pointer from the memory backend.
- */
-#define AI_PICTURE_GET_STORAGE_TP IMAGE_ALBUM_STORAGE_TP_MEMORY
-
-/**
- * @brief Storage backend used as source of truth for image list recovery at init.
- *        Set to @ref IMAGE_ALBUM_STORAGE_TP_SD when persistent SD storage is enabled,
- *        0 when no persistent storage (image list starts empty on each boot).
- */
 #if defined(ENABLE_IMAGE_ALBUM_STORAGE_SD) && (ENABLE_IMAGE_ALBUM_STORAGE_SD)
+#define AI_PICTURE_ALBUM_STORAGE_MASK IMAGE_ALBUM_STORAGE_TP_SD
+#define AI_PICTURE_GET_STORAGE_TP     IMAGE_ALBUM_STORAGE_TP_SD
 #define AI_PICTURE_ALBUM_RECOVER_TP IMAGE_ALBUM_STORAGE_TP_SD
 #else
+#define AI_PICTURE_ALBUM_STORAGE_MASK IMAGE_ALBUM_STORAGE_TP_MEMORY
+#define AI_PICTURE_GET_STORAGE_TP     IMAGE_ALBUM_STORAGE_TP_MEMORY
 #define AI_PICTURE_ALBUM_RECOVER_TP 0
 #endif
 

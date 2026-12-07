@@ -241,7 +241,7 @@ static void __disp_qspi_wait_te(DISP_QSPI_DEV_T *dev,
         (uint32_t)tal_system_get_millisecond() - wait_start_ms;
 }
 
-static void __disp_qspi_set_window(DISP_QSPI_DEV_T *dev,
+static OPERATE_RET __disp_qspi_set_window(DISP_QSPI_DEV_T *dev,
                                    const TDL_DISP_FRAME_BUFF_T *fb)
 {
     uint8_t range[4];
@@ -259,7 +259,7 @@ static void __disp_qspi_set_window(DISP_QSPI_DEV_T *dev,
         rt = __disp_qspi_send_cmd(&dev->cfg, dev->cfg.cmd_caset, range,
                                   sizeof(range));
         if (rt != OPRT_OK) {
-            return;
+            return rt;
         }
         dev->win_x1 = x_start;
         dev->win_x2 = x_end;
@@ -270,11 +270,15 @@ static void __disp_qspi_set_window(DISP_QSPI_DEV_T *dev,
         range[1] = (uint8_t)y_start;
         range[2] = (uint8_t)(y_end >> 8U);
         range[3] = (uint8_t)y_end;
-        (void)__disp_qspi_send_cmd(&dev->cfg, dev->cfg.cmd_raset, range,
-                                   sizeof(range));
+        rt = __disp_qspi_send_cmd(&dev->cfg, dev->cfg.cmd_raset, range,
+                                  sizeof(range));
+        if (rt != OPRT_OK) {
+            return rt;
+        }
         dev->win_y1 = y_start;
         dev->win_y2 = y_end;
     }
+    return OPRT_OK;
 }
 
 static OPERATE_RET __disp_qspi_send_frame(DISP_QSPI_DEV_T *dev,
@@ -327,22 +331,44 @@ static OPERATE_RET __disp_qspi_display_frame(TDD_DISP_DEV_HANDLE_T device,
         return OPRT_INVALID_PARM;
     }
 
-    __disp_qspi_set_window(dev, fb);
-    return __disp_qspi_send_frame(dev, fb);
+    OPERATE_RET rt = __disp_qspi_set_window(dev, fb);
+    if (rt == OPRT_OK) {
+        rt = __disp_qspi_send_frame(dev, fb);
+    }
+    if (rt != OPRT_OK) {
+        /* Retry both window commands after a failed/partial transaction. */
+        dev->win_x1 = UINT16_MAX;
+        dev->win_x2 = UINT16_MAX;
+        dev->win_y1 = UINT16_MAX;
+        dev->win_y2 = UINT16_MAX;
+        PR_ERR("QSPI region x=%u y=%u w=%u h=%u bytes=%u failed: %d",
+               fb->x_start, fb->y_start, fb->width, fb->height, fb->len, rt);
+    }
+    return rt;
 }
 
-static OPERATE_RET __tdd_disp_reset(TUYA_GPIO_NUM_E rst_pin)
+static OPERATE_RET __tdd_disp_reset(const DISP_QSPI_BASE_CFG_T *cfg)
 {
+    TUYA_GPIO_NUM_E rst_pin = cfg->rst_pin;
+    uint16_t pre_ms = DISP_QSPI_RESET_PRE_MS;
+    uint16_t low_ms = DISP_QSPI_RESET_LOW_MS;
+    uint16_t high_ms = DISP_QSPI_RESET_HIGH_MS;
+
     if (!__disp_qspi_pin_valid(rst_pin)) {
         return OPRT_OK;
     }
+    if (cfg->reset_timing != NULL) {
+        pre_ms = cfg->reset_timing->pre_ms;
+        low_ms = cfg->reset_timing->low_ms;
+        high_ms = cfg->reset_timing->high_ms;
+    }
 
     (void)tkl_gpio_write(rst_pin, TUYA_GPIO_LEVEL_HIGH);
-    tal_system_sleep(DISP_QSPI_RESET_PRE_MS);
+    tal_system_sleep(pre_ms);
     (void)tkl_gpio_write(rst_pin, TUYA_GPIO_LEVEL_LOW);
-    tal_system_sleep(DISP_QSPI_RESET_LOW_MS);
+    tal_system_sleep(low_ms);
     (void)tkl_gpio_write(rst_pin, TUYA_GPIO_LEVEL_HIGH);
-    tal_system_sleep(DISP_QSPI_RESET_HIGH_MS);
+    tal_system_sleep(high_ms);
     return OPRT_OK;
 }
 
@@ -356,7 +382,7 @@ static OPERATE_RET __tdd_disp_init_seq(DISP_QSPI_BASE_CFG_T *cfg,
         return OPRT_INVALID_PARM;
     }
 
-    rt = __tdd_disp_reset(cfg->rst_pin);
+    rt = __tdd_disp_reset(cfg);
     if (rt != OPRT_OK) {
         return rt;
     }
@@ -593,6 +619,7 @@ OPERATE_RET tdd_disp_qspi_panel_register(char *name,
     cfg.cfg.use_dma = dev_cfg->use_dma;
     cfg.cfg.te_sync_enable = dev_cfg->te_sync_enable;
     cfg.cfg.te_wait_div = dev_cfg->te_wait_div;
+    cfg.cfg.reset_timing = dev_cfg->reset_timing;
     cfg.rotation = dev_cfg->rotation;
     cfg.bl = dev_cfg->bl;
     cfg.power = dev_cfg->power;
@@ -617,6 +644,10 @@ OPERATE_RET tdd_disp_qspi_device_register(char *name, TDD_DISP_QSPI_CFG_T *qspi)
     memset(dev, 0, sizeof(*dev));
     dev->cfg = qspi->cfg;
     dev->init_seq = qspi->init_seq;
+    dev->win_x1 = UINT16_MAX;
+    dev->win_x2 = UINT16_MAX;
+    dev->win_y1 = UINT16_MAX;
+    dev->win_y2 = UINT16_MAX;
 
     info.type = TUYA_DISPLAY_QSPI;
     info.width = qspi->cfg.width;

@@ -39,6 +39,12 @@ typedef struct {
     TUYA_DISPLAY_IO_CTRL_T power;
 } DISP_RGB_DEVICE_CFG_T;
 
+typedef struct disp_qspi_reset_timing {
+    uint16_t pre_ms;
+    uint16_t low_ms;
+    uint16_t high_ms;
+} DISP_QSPI_RESET_TIMING_T;
+
 typedef struct {
     uint16_t width;
     uint16_t height;
@@ -75,6 +81,8 @@ typedef struct {
     bool use_dma;
     bool te_sync_enable;
     uint8_t te_wait_div;
+    /* Panel-specific reset timing; NULL uses the transport defaults. */
+    const struct disp_qspi_reset_timing *reset_timing;
 } DISP_QSPI_DEVICE_CFG_T;
 
 typedef struct {

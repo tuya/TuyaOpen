@@ -90,6 +90,7 @@ typedef struct {
     uint32_t  size;   /**< Size of @a buf in bytes */
     uint16_t  width;  /**< Actual thumbnail width */
     uint16_t  height; /**< Actual thumbnail height */
+    bool_t    scale_owned; /**< Internal: buffer was allocated by tal_image_scale */
 } ALBUM_THUMB_T;
 
 /**

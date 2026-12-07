@@ -216,6 +216,12 @@ static const uint8_t cST77916_PANEL_INIT_SEQ[] = {
     0
 };
 
+static const DISP_QSPI_RESET_TIMING_T cST77916_RESET_TIMING = {
+    .pre_ms = 200U,
+    .low_ms = 300U,
+    .high_ms = 200U,
+};
+
 static TDD_DISP_QSPI_CFG_T sg_disp_qspi_cfg = {
     .cfg = {
         .refresh_method = QSPI_REFRESH_BY_FRAME,
@@ -237,6 +243,7 @@ static TDD_DISP_QSPI_CFG_T sg_disp_qspi_cfg = {
         .has_vram = true,
         .cmd_caset = ST77916_CASET,
         .cmd_raset = ST77916_RASET,
+        .reset_timing = &cST77916_RESET_TIMING,
     },
     .init_seq = cST77916_PANEL_INIT_SEQ,
     .is_swap = true,

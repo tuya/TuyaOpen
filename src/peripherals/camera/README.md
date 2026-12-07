@@ -103,7 +103,8 @@ ARM 仿真测试使用构建后的 `compile_commands.json` 和 `liblibjpegturbo.
 
 板上验收仍需测量 DCI DMA 直写 PSRAM 的稳定性、编码耗时、任务栈和堆峰值、持续预览与拍照并发，以及反复开关后的资源占用。
 
-## 待修复问题
+## 平台限制
 
-[CAM-001：GD32 DVP 大帧 DMA 分段支持](KNOWN_ISSUES.md#cam-001gd32-dvp-大帧超过单次-dma-计数范围)
-已记录为后续必须修复项。当前后端对超过单次 DMA 计数范围的帧明确返回不支持。
+摄像头组件本身不定义具体分辨率和 DMA 分段能力，这些由平台 TKL 后端决定。GD32H77X
+当前的大帧 DMA 分段限制记录在
+[DVP DMA 分段文档](../../../platform/GD32H77X/docs/dvp-dma-segmentation.md)。

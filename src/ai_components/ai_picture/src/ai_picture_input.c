@@ -41,6 +41,7 @@ static int8_t             sg_pic_num = 0;
 /***********************************************************
 ********************function declaration********************
 ***********************************************************/
+
 extern IMAGE_ALBUM_HANDLE ai_picture_get_album_handle(void);
 
 /**
@@ -204,8 +205,10 @@ OPERATE_RET ai_picture_input_recognize(uint8_t *data, uint32_t len)
     }
 
     tuya_ai_input_start(TRUE);
-    TUYA_CALL_ERR_RETURN(tuya_ai_image_input(timestamp, (uint8_t *)data, len, len));
-    TUYA_CALL_ERR_RETURN(tuya_ai_text_input((uint8_t *)text, strlen(text), strlen(text)));
+    rt = tuya_ai_image_input(timestamp, data, len, len);
+    if (rt == OPRT_OK) {
+        rt = tuya_ai_text_input((uint8_t *)text, strlen(text), strlen(text));
+    }
     tuya_ai_input_stop();
 
     return rt;

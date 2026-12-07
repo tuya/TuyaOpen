@@ -142,17 +142,12 @@ lv_display_t *lv_port_get_lv_disp_by_name(char *device)
  *   STATIC FUNCTIONS
  **********************/
 
-static uint8_t *__disp_draw_buf_align_alloc(uint32_t size_bytes)
+static uint8_t *__disp_draw_buf_align(uint8_t *raw)
 {
-    uint8_t *buf_u8 = NULL;
-    size_bytes += DISP_DRAW_BUF_ALIGN - 1;
-    buf_u8 = (uint8_t *)LV_DRAW_BUF_ALLOC(size_bytes);
-    if (buf_u8) {
-        buf_u8 += DISP_DRAW_BUF_ALIGN - 1;
-        buf_u8 = (uint8_t *)((uintptr_t)buf_u8 & ~(uintptr_t)(DISP_DRAW_BUF_ALIGN - 1));
-    }
+    if (raw == NULL) return NULL;
 
-    return buf_u8;
+    uintptr_t address = (uintptr_t)raw + DISP_DRAW_BUF_ALIGN - 1U;
+    return (uint8_t *)(address & ~(uintptr_t)(DISP_DRAW_BUF_ALIGN - 1U));
 }
 
 static lv_color_format_t __disp_get_lv_color_format(TUYA_DISPLAY_PIXEL_FMT_E pixel_fmt)
@@ -249,10 +244,12 @@ static LV_DISP_NODE_T *__create_lv_disp_dev(TDL_DISP_HANDLE_T dev_hdl)
 
     uint32_t buf_len = (lv_disp_node->dev_info.height / LV_DRAW_BUF_PARTS) * lv_disp_node->dev_info.width * per_pixel_byte;
 
-    lv_disp_node->buf_2_1 = __disp_draw_buf_align_alloc(buf_len);
+    lv_disp_node->buf_2_1_alloc = LV_DRAW_BUF_ALLOC(buf_len + DISP_DRAW_BUF_ALIGN - 1U);
+    lv_disp_node->buf_2_1 = __disp_draw_buf_align(lv_disp_node->buf_2_1_alloc);
     TUYA_CHECK_NULL_GOTO(lv_disp_node->buf_2_1, __CREATE_ERR);
 
-    lv_disp_node->buf_2_2 = __disp_draw_buf_align_alloc(buf_len);
+    lv_disp_node->buf_2_2_alloc = LV_DRAW_BUF_ALLOC(buf_len + DISP_DRAW_BUF_ALIGN - 1U);
+    lv_disp_node->buf_2_2 = __disp_draw_buf_align(lv_disp_node->buf_2_2_alloc);
     TUYA_CHECK_NULL_GOTO(lv_disp_node->buf_2_2, __CREATE_ERR);
 
     lv_display_set_buffers(disp, lv_disp_node->buf_2_1, lv_disp_node->buf_2_2, buf_len, LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -304,17 +301,17 @@ static void __release_lv_disp_dev(LV_DISP_NODE_T *node)
     }
 
     if (node->buf_2_1) {
-        LV_DRAW_BUF_FREE(node->buf_2_1);
+        LV_DRAW_BUF_FREE(node->buf_2_1_alloc);
         node->buf_2_1 = NULL;
     }
 
     if (node->buf_2_2) {
-        LV_DRAW_BUF_FREE(node->buf_2_2);
+        LV_DRAW_BUF_FREE(node->buf_2_2_alloc);
         node->buf_2_2 = NULL;
     }
 
     if (node->rotate_buf) {
-        LV_MEM_CUSTOM_FREE(node->rotate_buf);
+        LV_MEM_CUSTOM_FREE(node->rotate_buf_alloc);
         node->rotate_buf = NULL;
     }
 
@@ -392,12 +389,8 @@ static void disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_ma
                 uint32_t per_pixel = lv_color_format_get_size(cf);
                 uint32_t buf_len = (node->dev_info.height / LV_DRAW_BUF_PARTS) * node->dev_info.width * per_pixel;
                 uint32_t alloc_size = buf_len + DISP_DRAW_BUF_ALIGN - 1;
-                uint8_t *raw = (uint8_t *)LV_MEM_CUSTOM_ALLOC(alloc_size);
-                if (raw) {
-                    raw += DISP_DRAW_BUF_ALIGN - 1;
-                    raw = (uint8_t *)((uintptr_t)raw & ~(uintptr_t)(DISP_DRAW_BUF_ALIGN - 1));
-                }
-                node->rotate_buf = raw;
+                node->rotate_buf_alloc = LV_MEM_CUSTOM_ALLOC(alloc_size);
+                node->rotate_buf = __disp_draw_buf_align(node->rotate_buf_alloc);
             }
             if (node->rotate_buf != NULL) {
                 rotated_area.x1 = area->x1;

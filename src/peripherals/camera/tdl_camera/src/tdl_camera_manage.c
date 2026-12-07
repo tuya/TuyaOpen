@@ -62,7 +62,7 @@ typedef struct {
     TDL_CAMERA_GET_FRAME_CB     get_encoded_frame_cb;
     TDL_CAMERA_GET_FRAME_HANDLE_CB get_frame_handle_cb;
     TDD_CAMERA_FRAME_T            *latest;
-    bool                           photo_busy;
+    volatile bool                  photo_busy;
     uint32_t                       raw_capacity;
     uint32_t                       session;
 
@@ -311,13 +311,13 @@ static struct tdl_camera_frame __camera_borrow(CAMERA_DEVICE_T *dev, TDD_CAMERA_
 static void __camera_publish_latest(CAMERA_DEVICE_T *dev, TDD_CAMERA_FRAME_T *frame)
 {
     TDD_CAMERA_FRAME_T *old = NULL;
-    TAL_ENTER_CRITICAL();
+    tal_mutex_lock(dev->mutex);
     if (dev->is_open && dev->is_streaming) {
         ++((CAMERA_FRAME_NODE_T *)frame->sys_param)->refs;
         old         = dev->latest;
         dev->latest = frame;
     }
-    TAL_EXIT_CRITICAL();
+    tal_mutex_unlock(dev->mutex);
     if (old != NULL) {
         tdl_camera_release_tdd_frame(dev->tdd_hdl, old);
     }
@@ -554,12 +554,12 @@ OPERATE_RET tdl_camera_dev_start(TDL_CAMERA_HANDLE_T camera_hdl)
 
     /* Drop any queued frames from an earlier session before allowing new
      * callbacks to reach the application. */
-    TAL_ENTER_CRITICAL();
+    tal_mutex_lock(camera_dev->mutex);
     ++camera_dev->session;
     stale = camera_dev->latest;
     camera_dev->latest = NULL;
     camera_dev->is_streaming = true;
-    TAL_EXIT_CRITICAL();
+    tal_mutex_unlock(camera_dev->mutex);
     if (stale != NULL) {
         tdl_camera_release_tdd_frame(camera_dev->tdd_hdl, stale);
     }
@@ -567,10 +567,10 @@ OPERATE_RET tdl_camera_dev_start(TDL_CAMERA_HANDLE_T camera_hdl)
     if (camera_dev->intfs.start != NULL) {
         rt = camera_dev->intfs.start(camera_dev->tdd_hdl);
         if (rt != OPRT_OK) {
-            TAL_ENTER_CRITICAL();
+            tal_mutex_lock(camera_dev->mutex);
             camera_dev->is_streaming = false;
             ++camera_dev->session;
-            TAL_EXIT_CRITICAL();
+            tal_mutex_unlock(camera_dev->mutex);
         }
     }
     return rt;
@@ -589,21 +589,18 @@ OPERATE_RET tdl_camera_dev_stop(TDL_CAMERA_HANDLE_T camera_hdl)
         return OPRT_OK;
     }
 
-    TAL_ENTER_CRITICAL();
+    tal_mutex_lock(camera_dev->mutex);
     camera_dev->is_streaming = false;
     ++camera_dev->session;
     stale = camera_dev->latest;
     camera_dev->latest = NULL;
-    TAL_EXIT_CRITICAL();
+    tal_mutex_unlock(camera_dev->mutex);
     if (stale != NULL) {
         tdl_camera_release_tdd_frame(camera_dev->tdd_hdl, stale);
     }
 
     for (;;) {
-        TAL_ENTER_CRITICAL();
-        bool busy = camera_dev->photo_busy;
-        TAL_EXIT_CRITICAL();
-        if (!busy) {
+        if (!camera_dev->photo_busy) {
             break;
         }
         tal_system_sleep(1U);
@@ -639,20 +636,17 @@ OPERATE_RET tdl_camera_dev_close(TDL_CAMERA_HANDLE_T camera_hdl)
     stop_rt = tdl_camera_dev_stop(camera_dev);
 
     /* Cleared first, so queued frames drain without reaching a closed app. */
-    TAL_ENTER_CRITICAL();
+    tal_mutex_lock(camera_dev->mutex);
     camera_dev->is_open = false;
     ++camera_dev->session;
     TDD_CAMERA_FRAME_T *latest = camera_dev->latest;
     camera_dev->latest         = NULL;
-    TAL_EXIT_CRITICAL();
+    tal_mutex_unlock(camera_dev->mutex);
     if (latest != NULL) {
         tdl_camera_release_tdd_frame(camera_dev->tdd_hdl, latest);
     }
     for (;;) {
-        TAL_ENTER_CRITICAL();
-        bool busy = camera_dev->photo_busy;
-        TAL_EXIT_CRITICAL();
-        if (!busy) {
+        if (!camera_dev->photo_busy) {
             break;
         }
         tal_system_sleep(1U);
@@ -690,6 +684,11 @@ OPERATE_RET tdl_camera_device_register(char *name, TDD_CAMERA_DEV_HANDLE_T tdd_h
         return OPRT_MALLOC_FAILED;
     }
     memset(camera_dev, 0, sizeof(CAMERA_DEVICE_T));
+    OPERATE_RET rt = tal_mutex_create_init(&camera_dev->mutex);
+    if (rt != OPRT_OK) {
+        FreeNode(camera_dev);
+        return rt;
+    }
 
     strncpy(camera_dev->name, name, CAMERA_DEV_NAME_MAX_LEN);
 
@@ -733,13 +732,13 @@ TDD_CAMERA_FRAME_T *tdl_camera_create_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl,
         return NULL;
     }
 
-    TAL_ENTER_CRITICAL();
+    tal_mutex_lock(camera_dev->mutex);
 
     pframe_list = (false == __is_camera_frame_encoded(fmt)) ? \
                     &camera_dev->raw_frame_node_list : &camera_dev->encoded_frame_node_list;
 
     if(tuya_list_empty(pframe_list)) {
-        TAL_EXIT_CRITICAL();
+        tal_mutex_unlock(camera_dev->mutex);
         return NULL;
     }
 
@@ -752,7 +751,7 @@ TDD_CAMERA_FRAME_T *tdl_camera_create_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl,
     /* Restore buffer capacity for driver-side size checks. */
     pnode->tdd_frame.frame.data_len = pnode->buf_len;
 
-    TAL_EXIT_CRITICAL();
+    tal_mutex_unlock(camera_dev->mutex);
 
     return &pnode->tdd_frame;
 }
@@ -782,7 +781,7 @@ void tdl_camera_release_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMERA_FR
     if (NULL == camera_dev) {
         return;
     }
-    TAL_ENTER_CRITICAL();
+    tal_mutex_lock(camera_dev->mutex);
 
     pframe_list = (false == __is_camera_frame_encoded(frame->frame.fmt)) ? \
                   &camera_dev->raw_frame_node_list : &camera_dev->encoded_frame_node_list;
@@ -790,7 +789,7 @@ void tdl_camera_release_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMERA_FR
     pnode = (CAMERA_FRAME_NODE_T *)frame->sys_param;
 
     if (pnode->refs == 0U || --pnode->refs != 0U) {
-        TAL_EXIT_CRITICAL();
+        tal_mutex_unlock(camera_dev->mutex);
         return;
     }
     tuya_list_add_tail(&pnode->node, pframe_list);
@@ -802,7 +801,7 @@ void tdl_camera_release_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMERA_FR
     frame->frame.height = 0;
     frame->frame.total_frame_len = 0;
 
-    TAL_EXIT_CRITICAL();
+    tal_mutex_unlock(camera_dev->mutex);
 
     return;
 }
@@ -839,13 +838,19 @@ OPERATE_RET tdl_camera_post_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMER
     if (NULL == camera_dev) {
         return OPRT_COM_ERROR;
     }
-    if (!camera_dev->is_open || !camera_dev->is_streaming) {
+    if (tal_mutex_lock(camera_dev->mutex) != OPRT_OK) {
+        return OPRT_COM_ERROR;
+    }
+    bool ready = camera_dev->is_open && camera_dev->is_streaming;
+    uint32_t session = camera_dev->session;
+    tal_mutex_unlock(camera_dev->mutex);
+    if (!ready) {
         return OPRT_RESOURCE_NOT_READY;
     }
 
     msg.tdd_frame = frame;
     msg.dev       = camera_dev;
-    msg.session   = camera_dev->session;
+    msg.session   = session;
 
     return tal_queue_post(queue, &msg, 0);
 }
@@ -894,19 +899,19 @@ OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_P
             return OPRT_INVALID_PARM;
         }
     }
-    TAL_ENTER_CRITICAL();
+    tal_mutex_lock(dev->mutex);
     if (dev->photo_busy) {
-        TAL_EXIT_CRITICAL();
+        tal_mutex_unlock(dev->mutex);
         return OPRT_EXCEED_UPPER_LIMIT;
     }
     capture = dev->latest;
     if (!dev->is_open || !dev->is_streaming || capture == NULL) {
-        TAL_EXIT_CRITICAL();
+        tal_mutex_unlock(dev->mutex);
         return OPRT_RESOURCE_NOT_READY;
     }
     dev->photo_busy = true;
     ++((CAMERA_FRAME_NODE_T *)capture->sys_param)->refs;
-    TAL_EXIT_CRITICAL();
+    tal_mutex_unlock(dev->mutex);
 
     struct tdl_camera_frame borrowed = __camera_borrow(dev, capture);
     rt                               = tdl_camera_frame_create(borrowed.info.data_len, &io.yuv);
@@ -945,11 +950,7 @@ OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_P
     if (io.yuv != NULL) {
         tdl_camera_frame_release(io.yuv);
     }
-    {
-        TAL_ENTER_CRITICAL();
-        dev->photo_busy = false;
-        TAL_EXIT_CRITICAL();
-    }
+    dev->photo_busy = false;
     return rt;
 #else
     return OPRT_NOT_SUPPORTED;

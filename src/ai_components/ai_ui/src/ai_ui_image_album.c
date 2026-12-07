@@ -16,10 +16,10 @@
 /***********************************************************
 ************************macro define************************
 ***********************************************************/
-#if defined(ENABLE_IMAGE_ALBUM_STORAGE_MEM) && (ENABLE_IMAGE_ALBUM_STORAGE_MEM)
-#define AI_UI_ALBUM_STORAGE_TP   IMAGE_ALBUM_STORAGE_TP_MEMORY
-#elif defined(ENABLE_IMAGE_ALBUM_STORAGE_SD) && (ENABLE_IMAGE_ALBUM_STORAGE_SD)
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_SD) && (ENABLE_IMAGE_ALBUM_STORAGE_SD)
 #define AI_UI_ALBUM_STORAGE_TP   IMAGE_ALBUM_STORAGE_TP_SD
+#elif defined(ENABLE_IMAGE_ALBUM_STORAGE_MEM) && (ENABLE_IMAGE_ALBUM_STORAGE_MEM)
+#define AI_UI_ALBUM_STORAGE_TP   IMAGE_ALBUM_STORAGE_TP_MEMORY
 #else
 #define AI_UI_ALBUM_STORAGE_TP   IMAGE_ALBUM_STORAGE_TP_CUSTOM
 #endif

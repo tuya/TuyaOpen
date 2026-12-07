@@ -14,6 +14,9 @@ menuconfig ENABLE_IMAGE_ALBUM
             bool "ENABLE_IMAGE_ALBUM_STORAGE_SD: Enable filesystem storage backend"
             default n
             help
-              Store pictures on filesystem (SD card, flash, etc.)
-              for persistent storage across power cycles.
+              Store pictures on the platform SD-card filesystem for persistent
+              storage across power cycles. When the SD card cannot be mounted,
+              the backend keeps pictures in memory until the next boot.
+              This backend calls tkl_fs directly and does not select the global
+              ENABLE_FILE_SYSTEM option, which would change tal_kv's backend.
     endif # ENABLE_IMAGE_ALBUM

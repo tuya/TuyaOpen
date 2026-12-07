@@ -6,6 +6,7 @@
  */
 
 #include "lv_port_disp_internal.h"
+#include "tkl_memory.h"
 
 #if !defined(ENABLE_LVGL_PARTIAL_FLUSH) || (ENABLE_LVGL_PARTIAL_FLUSH != 1)
 
@@ -112,14 +113,20 @@ static void __dma2d_framebuffer_memcpy_async(TDL_DISP_DEV_INFO_T *dev_info,
  **********************/
 
 static void __disp_framebuffer_memcpy(TDL_DISP_DEV_INFO_T *dev_info,
+                                      TDL_DISP_FRAME_BUFF_T *dst_fb,
                                       uint8_t *dst_frame, uint8_t *src_frame,
                                       uint32_t frame_size)
 {
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
     __dma2d_framebuffer_memcpy_async(dev_info, dst_frame, src_frame);
 #else
-    (void)dev_info;
-    memcpy(dst_frame, src_frame, frame_size);
+    if (dst_fb != NULL && dst_fb->type == DISP_FB_TP_PSRAM) {
+        if (tkl_system_psram_memcpy(dst_frame, src_frame, frame_size) == NULL) {
+            PR_ERR("PSRAM framebuffer copy failed");
+        }
+    } else {
+        memcpy(dst_frame, src_frame, frame_size);
+    }
 #endif
 }
 
@@ -200,7 +207,15 @@ static void __disp_fill_display_framebuffer(const lv_area_t *area, uint8_t *px_m
 
         offset = (area->y1 * fb->width + area->x1) * per_pixel_byte;
         for (y = area->y1; y <= area->y2 && y < fb->height; y++) {
-            memcpy(fb->frame + offset, color_ptr, width * per_pixel_byte);
+            if (fb->type == DISP_FB_TP_PSRAM) {
+                if (tkl_system_psram_memcpy(fb->frame + offset, color_ptr,
+                                            width * per_pixel_byte) == NULL) {
+                    PR_ERR("PSRAM draw buffer copy failed");
+                    break;
+                }
+            } else {
+                memcpy(fb->frame + offset, color_ptr, width * per_pixel_byte);
+            }
             offset += fb->width * per_pixel_byte;
             color_ptr += width * per_pixel_byte;
         }
@@ -258,7 +273,7 @@ void lv_port_flush_execute(LV_DISP_NODE_T *node, lv_display_t *disp,
 
         TDL_DISP_FRAME_BUFF_T *next_fb = tdl_disp_get_free_fb(node->fb_mag);
         if (next_fb && next_fb != node->disp_fb) {
-            __disp_framebuffer_memcpy(&node->dev_info, next_fb->frame,
+            __disp_framebuffer_memcpy(&node->dev_info, next_fb, next_fb->frame,
                                       node->disp_fb->frame, node->disp_fb->len);
             node->disp_fb = next_fb;
         }
@@ -274,7 +289,7 @@ void lv_port_flush_on_enable(LV_DISP_NODE_T *node)
 
         TDL_DISP_FRAME_BUFF_T *next_fb = tdl_disp_get_free_fb(node->fb_mag);
         if (next_fb && next_fb != node->disp_fb) {
-            __disp_framebuffer_memcpy(&node->dev_info, next_fb->frame,
+            __disp_framebuffer_memcpy(&node->dev_info, next_fb, next_fb->frame,
                                       node->disp_fb->frame, node->disp_fb->len);
             node->disp_fb = next_fb;
         }

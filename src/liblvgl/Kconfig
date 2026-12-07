@@ -69,6 +69,14 @@ menuconfig ENABLE_LIBLVGL
             bool "enable lvgl LODEPNG decoder library"
             default n
 
+        config ENABLE_LVGL_GIF_CACHE_DECODE_DATA
+            bool "Use cached LZW GIF decoder"
+            depends on LVGL_VERSION_9
+            default n
+            help
+                Use the fixed dictionary GIF decoder. Adds 16 KiB per open
+                animation and avoids reallocating the LZW dictionary each frame.
+
         config ENABLE_LVGL_PARTIAL_FLUSH
             bool "enable partial flush (bypass full-frame buffer)"
             default n

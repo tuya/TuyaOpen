@@ -15,6 +15,9 @@
 #include "image_album_priv.h"
 #include "tal_image.h"
 #include "tal_log.h"
+#if defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
+#include "tkl_memory.h"
+#endif
 #include <string.h>
 
 /***********************************************************
@@ -117,7 +120,14 @@ static OPERATE_RET __crop_center(const uint8_t *src,
     for (y = 0u; y < crop_h; y++) {
         const uint8_t *src_row = src + ((uint32_t)(off_y + y) * src_w + off_x) * bpp;
         uint8_t       *dst_row = buf + (uint32_t)y * row_bytes;
+#if defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
+        if (tkl_system_psram_memcpy(dst_row, src_row, row_bytes) == NULL) {
+            Free(buf);
+            return OPRT_COM_ERROR;
+        }
+#else
         memcpy(dst_row, src_row, row_bytes);
+#endif
     }
 
     *out_buf  = buf;
@@ -145,6 +155,55 @@ static OPERATE_RET __make_thumb(const uint8_t *file_data, size_t file_size,
     if (format != ALBUM_IMAGE_FORMAT_JPEG) {
         PR_ERR("thumb: format %d not supported", (int)format);
         return OPRT_NOT_SUPPORTED;
+    }
+
+    /* Small covers are downsampled twice: generate a 2x image through the
+     * regular high-quality path, then average each 2x2 block. This avoids the
+     * aliasing and blocky look caused by sampling a 320x240 JPEG directly at
+     * small icon sizes while keeping the decoder buffer bounded. */
+    if (cfg->fmt == ALBUM_THUMB_FMT_RGB565 && cfg->fit == ALBUM_THUMB_FIT_COVER &&
+        cfg->width > 0U && cfg->height > 0U && cfg->width <= 64U && cfg->height <= 64U) {
+        ALBUM_THUMB_CFG_T hi_cfg = {
+            (uint16_t)(cfg->width * 2U),
+            (uint16_t)(cfg->height * 2U),
+            ALBUM_THUMB_FMT_RGB565,
+            ALBUM_THUMB_FIT_COVER,
+        };
+        ALBUM_THUMB_T hi = {0};
+
+        rt = __make_thumb(file_data, file_size, format, &hi_cfg, &hi);
+        if (rt == OPRT_OK && hi.buf != NULL && hi.width == hi_cfg.width && hi.height == hi_cfg.height) {
+            uint32_t out_size = (uint32_t)cfg->width * cfg->height * 2U;
+            uint8_t *dst = (uint8_t *)Malloc(out_size);
+            if (dst == NULL) {
+                album_thumb_free(&hi);
+                return OPRT_MALLOC_FAILED;
+            }
+            const uint16_t *src = (const uint16_t *)hi.buf;
+            uint16_t *out16 = (uint16_t *)dst;
+            for (uint32_t y = 0U; y < cfg->height; ++y) {
+                for (uint32_t x = 0U; x < cfg->width; ++x) {
+                    uint32_t r = 0U, g = 0U, b = 0U;
+                    for (uint32_t sy = 0U; sy < 2U; ++sy) {
+                        for (uint32_t sx = 0U; sx < 2U; ++sx) {
+                            uint16_t p = src[(y * 2U + sy) * hi.width + x * 2U + sx];
+                            r += (p >> 11) & 0x1FU;
+                            g += (p >> 5) & 0x3FU;
+                            b += p & 0x1FU;
+                        }
+                    }
+                    out16[y * cfg->width + x] = (uint16_t)(((r / 4U) << 11) | ((g / 4U) << 5) | (b / 4U));
+                }
+            }
+            album_thumb_free(&hi);
+            out->buf = dst;
+            out->size = out_size;
+            out->width = cfg->width;
+            out->height = cfg->height;
+            return OPRT_OK;
+        }
+        album_thumb_free(&hi);
+        if (rt != OPRT_OK) return rt;
     }
 
     if (cfg->fit != ALBUM_THUMB_FIT_STRETCH) {
@@ -212,6 +271,7 @@ static OPERATE_RET __make_thumb(const uint8_t *file_data, size_t file_size,
         out->size   = scale_out.size;
         out->width  = scale_out.width;
         out->height = scale_out.height;
+        out->scale_owned = TRUE;
     }
 
     return OPRT_OK;
@@ -335,9 +395,20 @@ OPERATE_RET album_thumb_free(ALBUM_THUMB_T *out)
         return OPRT_INVALID_PARM;
     }
     if (out->buf != NULL) {
-        Free(out->buf);
+        if (out->scale_owned) {
+            TAL_IMAGE_SCALE_OUT_T scale_out = {
+                .buf    = out->buf,
+                .size   = out->size,
+                .width  = out->width,
+                .height = out->height,
+            };
+            tal_image_scale_buf_free(&scale_out);
+        } else {
+            Free(out->buf);
+        }
         out->buf  = NULL;
         out->size = 0u;
+        out->scale_owned = FALSE;
     }
     return OPRT_OK;
 }
@@ -468,12 +539,7 @@ OPERATE_RET image_album_thumb_batch_free(ALBUM_THUMB_BATCH_T *batch)
 
     if (batch->items != NULL) {
         for (i = 0u; i < batch->count; i++) {
-            ALBUM_THUMB_T *t = &batch->items[i].thumb;
-            if (t->buf != NULL) {
-                Free(t->buf);
-                t->buf  = NULL;
-                t->size = 0u;
-            }
+            album_thumb_free(&batch->items[i].thumb);
         }
         Free(batch->items);
         batch->items = NULL;

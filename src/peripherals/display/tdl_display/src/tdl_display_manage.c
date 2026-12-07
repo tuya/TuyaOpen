@@ -91,7 +91,10 @@ static void __tdl_blacklight_init(TUYA_DISPLAY_BL_CTRL_T *bl_cfg)
         tkl_gpio_init(bl_cfg->gpio.pin, &cfg);
     } else if (bl_cfg->type == TUYA_DISP_BL_TP_PWM) {
 #if defined(ENABLE_PWM) && (ENABLE_PWM == 1)
-        tkl_pwm_init(bl_cfg->pwm.id, &bl_cfg->pwm.cfg);
+        OPERATE_RET rt = tkl_pwm_init(bl_cfg->pwm.id, &bl_cfg->pwm.cfg);
+        if (rt != OPRT_OK && rt != OPRT_INIT_MORE_THAN_ONCE) {
+            PR_ERR("[BL] PWM init failed: %d", rt);
+        }
 #endif
     } else if (bl_cfg->type == TUYA_DISP_BL_TP_NONE) {
         PR_NOTICE("There is no backlight control pin on the board");
@@ -195,13 +198,17 @@ OPERATE_RET tdl_disp_dev_open(TDL_DISP_HANDLE_T disp_hdl)
 
     __tdl_power_ctrl_io_init(&display_dev->power);
 
+    /* Hold the backlight inactive throughout controller reset and RAM setup. */
+    __tdl_blacklight_init(&display_dev->bl);
+
     if (display_dev->intfs.open) {
         TUYA_CALL_ERR_RETURN(display_dev->intfs.open(display_dev->tdd_hdl));
     }
 
-    __tdl_blacklight_init(&display_dev->bl);
-
-    tdl_disp_set_brightness(disp_hdl, display_dev->brightness);
+    rt = tdl_disp_set_brightness(disp_hdl, display_dev->brightness);
+    if (rt != OPRT_OK) {
+        PR_ERR("[BL] Startup brightness %u failed: %d", (unsigned)display_dev->brightness, rt);
+    }
 
 
     display_dev->is_open = true;
@@ -307,10 +314,13 @@ OPERATE_RET tdl_disp_set_brightness(TDL_DISP_HANDLE_T disp_hdl, uint8_t brightne
 #if defined(ENABLE_PWM) && (ENABLE_PWM == 1)
         if (b) {
             display_dev->bl.pwm.cfg.duty = b * 100;
-            tkl_pwm_info_set(display_dev->bl.pwm.id, &display_dev->bl.pwm.cfg);
-            tkl_pwm_start(display_dev->bl.pwm.id);
+            OPERATE_RET rt = tkl_pwm_info_set(display_dev->bl.pwm.id, &display_dev->bl.pwm.cfg);
+            if (rt != OPRT_OK) return rt;
+            rt = tkl_pwm_start(display_dev->bl.pwm.id);
+            if (rt != OPRT_OK) return rt;
         } else {
-            tkl_pwm_stop(display_dev->bl.pwm.id);
+            OPERATE_RET rt = tkl_pwm_stop(display_dev->bl.pwm.id);
+            if (rt != OPRT_OK) return rt;
         }
 #endif
     } else if (display_dev->bl.type == TUYA_DISP_BL_TP_CUSTOM) {

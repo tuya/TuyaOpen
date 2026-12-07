@@ -74,6 +74,7 @@ typedef struct {
     bool                        use_dma;
     bool                        te_sync_enable;
     uint8_t                     te_wait_div;
+    const DISP_QSPI_RESET_TIMING_T *reset_timing;
 }DISP_QSPI_BASE_CFG_T;
 
 typedef struct { 
