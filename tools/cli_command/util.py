@@ -413,7 +413,7 @@ def parse_yaml(yaml_file: str) -> dict:
         return {}
 
 
-def do_subprocess(cmd, cwd: str = None) -> int:
+def do_subprocess(cmd, cwd: str = None, env: dict = None) -> int:
     '''
     Run cmd and return its exit code (0 == success).
 
@@ -444,7 +444,7 @@ def do_subprocess(cmd, cwd: str = None) -> int:
         printable = " ".join(shlex.quote(str(c)) for c in cmd)
         logger.info(f">>> subprocess >>>\n{printable}")
         try:
-            return subprocess.call(cmd, shell=False, cwd=cwd)
+            return subprocess.call(cmd, shell=False, cwd=cwd, env=env)
         except Exception as e:
             logger.error(f"Do subprocess error: {str(e)}")
             logger.info(f"do subprocess: {printable}")
@@ -453,7 +453,7 @@ def do_subprocess(cmd, cwd: str = None) -> int:
     logger.info(f">>> subprocess >>>\n{cmd}")
 
     try:
-        return subprocess.call(cmd, shell=True, cwd=cwd)
+        return subprocess.call(cmd, shell=True, cwd=cwd, env=env)
     except Exception as e:
         # Usually a missing or invalid cwd, which the old shell-level
         # `cd` reported as a non-zero exit instead of raising.

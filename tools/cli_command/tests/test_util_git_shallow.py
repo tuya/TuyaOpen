@@ -89,7 +89,7 @@ class TestGitVersionCapabilities(unittest.TestCase):
             with patch.object(util_git, "Repo", return_value=fake_repo), \
                     patch.object(util_git, "is_china_region", return_value=False), \
                     patch.object(util_git, "get_git_version", return_value=(2, 4, 0)), \
-                    patch.object(util_git, "do_subprocess", side_effect=lambda c, cwd=None: seen.append(c) or 0):
+                    patch.object(util_git, "do_subprocess", side_effect=lambda c, cwd=None, env=None: seen.append(c) or 0):
                 self.assertTrue(util_git.download_submoudules(tmp))
 
             self.assertEqual(len(seen), 1)
@@ -373,7 +373,7 @@ class TestRealGitShallowCloneAndCheckout(unittest.TestCase):
 
             real_do = util_git.do_subprocess
 
-            def simulate_shallow_stuck(cmd, cwd=None):
+            def simulate_shallow_stuck(cmd, cwd=None, env=None):
                 # Allow file:// protocol for local test repos.
                 full_cmd = [cmd[0], "-c", "protocol.file.allow=always", *cmd[1:]]
                 if "--depth" in full_cmd:
@@ -393,7 +393,7 @@ class TestRealGitShallowCloneAndCheckout(unittest.TestCase):
                     self.assertTrue(os.path.isfile(os.path.join(mod_dir, "shallow")))
                     self.assertEqual(_git(wt_dir, "rev-parse", "HEAD"), sub_commits[2])
                     return 1
-                return real_do(full_cmd, cwd=cwd)
+                return real_do(full_cmd, cwd=cwd, env=env)
 
             with patch.object(util_git, "do_subprocess", side_effect=simulate_shallow_stuck), \
                     patch.object(util_git, "_protocol_v2_args", return_value=["-c", "protocol.file.allow=always"]):

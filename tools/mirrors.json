@@ -1,0 +1,36 @@
+{
+  "pypi": [
+    {
+      "label": "Aliyun PyPI mirror (CN)",
+      "url": "https://mirrors.aliyun.com/pypi/simple/"
+    },
+    {
+      "label": "Tsinghua PyPI mirror (CN)",
+      "url": "https://pypi.tuna.tsinghua.edu.cn/simple"
+    }
+  ],
+  "git": {
+    "armink/FlashDB": "https://gitee.com/tuya-open/FlashDB",
+    "littlefs-project/littlefs": "https://gitee.com/tuya-open/littlefs",
+    "DaveGamble/cJSON": "https://gitee.com/tuya-open/cJSON",
+    "FreeRTOS/backoffAlgorithm": "https://gitee.com/tuya-open/backoffAlgorithm",
+    "FreeRTOS/coreHTTP": "https://gitee.com/tuya-open/coreHTTP",
+    "FreeRTOS/coreMQTT": "https://gitee.com/tuya-open/coreMQTT",
+    "Mbed-TLS/mbedtls": "https://gitee.com/tuya-open/mbedtls",
+    "nodejs/llhttp": "https://gitee.com/tuya-open/llhttp",
+    "fukuchi/libqrencode": "https://gitee.com/tuya-open/libqrencode",
+    "tuya/TuyaOpen-Core": "https://gitee.com/tuya-open/TuyaOpen-Core",
+    "tuya/TuyaOpen-T2": "https://gitee.com/tuya-open/TuyaOpen-T2",
+    "tuya/TuyaOpen-T3": "https://gitee.com/tuya-open/TuyaOpen-T3",
+    "tuya/TuyaOpen-ubuntu": "https://gitee.com/tuya-open/TuyaOpen-ubuntu",
+    "tuya/TuyaOpen-T5AI": "https://gitee.com/tuya-open/TuyaOpen-T5AI",
+    "tuya/TuyaOpen-esp32": "https://gitee.com/tuya-open/TuyaOpen-esp32",
+    "tuya/TuyaOpen-ln882h": "https://gitee.com/tuya-open/TuyaOpen-ln882h",
+    "tuya/TuyaOpen-bk7231x": "https://gitee.com/tuya-open/TuyaOpen-bk7231x",
+    "tuya/TuyaOpen-JieLi": "https://gitee.com/tuya-open/TuyaOpen-JieLi",
+    "tuya/TuyaOpen-GigaDevice": "https://gitee.com/tuya-open/TuyaOpen-GigaDevice",
+    "tuya/TuyaOpen-SiliconLabs": "https://gitee.com/tuya-open/TuyaOpen-SiliconLabs",
+    "tuya/TuyaOpen-T9": "https://gitee.com/tuya-open/TuyaOpen-T9",
+    "tuya/arduino-tuyaopen": "https://gitee.com/tuya-open/arduino-TuyaOpen"
+  }
+}

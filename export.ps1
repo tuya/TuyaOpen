@@ -705,9 +705,10 @@ function Get-TuyaUvManifest {
     param([string]$Root)
 
     $manifest = @{
-        Version        = $script:UvVersion
-        BaseUrls       = @($script:TuyaUvDefaultBaseUrl)
-        ArtifactChecks = @{}
+        Version               = $script:UvVersion
+        BaseUrls              = @($script:TuyaUvDefaultBaseUrl)
+        ArtifactChecks        = @{}
+        PythonInstallMirrorCn = $script:TuyaPythonInstallMirrorCn
     }
 
     $envFile = Join-Path $Root 'uv-manifest.env'
@@ -727,6 +728,9 @@ function Get-TuyaUvManifest {
             $astralUrl = $Matches[1].Trim()
         } elseif ($line -match '^\s*UV_DOWNLOAD_SOURCE_GITHUB\s*=\s*(.+)\s*$') {
             $githubUrl = $Matches[1].Trim()
+        } elseif ($line -match '^\s*PYTHON_INSTALL_MIRROR_CN\s*=\s*(.+)\s*$') {
+            $manifest.PythonInstallMirrorCn = $Matches[1].Trim()
+            $script:TuyaPythonInstallMirrorCn = $manifest.PythonInstallMirrorCn
         } elseif ($line -match '^\s*UV_([A-Za-z0-9_]+)_DOWNLOAD_CN\s*=\s*(.+)\s*$') {
             $key = $Matches[1].ToUpperInvariant()
             if (-not $manifest.ArtifactChecks.ContainsKey($key)) {
@@ -1577,13 +1581,14 @@ function Install-TuyaPython {
     # Otherwise in mainland China try the CN mirror first and fall back to the
     # default (GitHub) source — uv does not fall back automatically.
     $savedMirror = $env:UV_PYTHON_INSTALL_MIRROR
+    $pyCnMirror = (Get-TuyaUvManifest -Root $Root).PythonInstallMirrorCn
     $exitCode = 0
     if ($savedMirror) {
         Write-TuyaOpenDebug "[TuyaOpen] Python mirror URL: $savedMirror"
         $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'custom mirror'
-    } elseif ($script:TuyaUseCnDownload -and $script:TuyaPythonInstallMirrorCn) {
-        $env:UV_PYTHON_INSTALL_MIRROR = $script:TuyaPythonInstallMirrorCn
-        Write-TuyaOpenDebug "[TuyaOpen] Python mirror URL: $($script:TuyaPythonInstallMirrorCn)"
+    } elseif ($script:TuyaUseCnDownload -and $pyCnMirror) {
+        $env:UV_PYTHON_INSTALL_MIRROR = $pyCnMirror
+        Write-TuyaOpenDebug "[TuyaOpen] Python mirror URL: $pyCnMirror"
         try {
             $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'npmmirror (CN mirror)' -Streamed
         } finally {
@@ -1598,12 +1603,12 @@ function Install-TuyaPython {
         }
     } else {
         $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'GitHub (default)' -Streamed
-        if ($exitCode -ne 0 -and $script:TuyaPythonInstallMirrorCn) {
+        if ($exitCode -ne 0 -and $pyCnMirror) {
             $osReason = if (Test-TuyaUvDiagIsNetwork) { 'network error' } else { "exit $exitCode" }
             Write-TuyaOpenInfo "[TuyaOpen] Default Python source failed ($osReason); falling back to npmmirror (CN mirror)..."
             if ($script:TuyaOpenVerbose) { Write-TuyaUvDiag }
-            $env:UV_PYTHON_INSTALL_MIRROR = $script:TuyaPythonInstallMirrorCn
-            Write-TuyaOpenDebug "[TuyaOpen] Python mirror URL: $($script:TuyaPythonInstallMirrorCn)"
+            $env:UV_PYTHON_INSTALL_MIRROR = $pyCnMirror
+            Write-TuyaOpenDebug "[TuyaOpen] Python mirror URL: $pyCnMirror"
             try {
                 $exitCode = Invoke-TuyaPythonInstallAttempt -UvExe $UvExe -Version $version -InstallDir $installDir -Source 'npmmirror (CN mirror)'
             } finally {
