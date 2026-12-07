@@ -16,6 +16,7 @@ from git import RemoteProgress
 from git.exc import GitCommandError
 
 from tools.cli_command.util import get_logger, do_subprocess, is_china_region
+from tools.cli_command import util_mirrors
 
 
 _INSTEADOF_KEY_RE = re.compile(r"^url\.(.+)\.insteadOf$", re.IGNORECASE)
@@ -48,21 +49,10 @@ _SHALLOW_SHA_REJECTED_RE = re.compile(
 )
 
 
-MIRROR_LIST = [
-    "armink/FlashDB",
-    "littlefs-project/littlefs",
-    "DaveGamble/cJSON",
-    "FreeRTOS/backoffAlgorithm",
-    "fukuchi/libqrencode",
-    "tuya/TuyaOpen-T2",
-    "tuya/TuyaOpen-T3",
-    "tuya/TuyaOpen-ubuntu",
-    "tuya/TuyaOpen-T5AI",
-    "tuya/TuyaOpen-esp32",
-    "tuya/TuyaOpen-ln882h",
-    "tuya/TuyaOpen-bk7231x",
-    "tuya/arduino-tuyaopen",
-]
+# Loaded from `tools/mirrors.json` ("<github_owner>/<repo>" -> "<mirror_base_url>").
+GIT_MIRRORS: Dict[str, str] = util_mirrors.get_git_mirrors()
+# Retained for backward compatibility with callers inspecting mirrored repo slugs.
+MIRROR_LIST: List[str] = list(GIT_MIRRORS.keys())
 
 DEFAULT_CLONE_RETRIES = 2
 DEFAULT_RETRY_DELAY_SEC = 2.0
@@ -384,9 +374,8 @@ def _ensure_standard_origin_config(repo_path: str, env: Optional[Dict[str, str]]
 def get_git_mirror_pairs() -> List[Tuple[str, str]]:
     """Return process-scoped (config_key, github_prefix) insteadOf pairs."""
     pairs: List[Tuple[str, str]] = []
-    for target in MIRROR_LIST:
-        repo_name = target.split("/")[1]
-        gitee = f"https://gitee.com/tuya-open/{repo_name}"
+    for target, mirror_base in GIT_MIRRORS.items():
+        gitee = mirror_base.rstrip("/")
         github = f"https://github.com/{target}"
         pairs.append((f"url.{gitee}.insteadOf", github))
         pairs.append((f"url.{gitee}.git.insteadOf", f"{github}.git"))
@@ -522,11 +511,11 @@ def resolve_effective_git_url(repo_url, use_mirror: Optional[bool] = None):
     if (
         use_mirror is False
         and effective != repo_url
-        and "gitee.com/tuya-open/" in effective
+        and "gitee.com/" in effective
     ):
         get_logger().warning(
             "Detected stale global git insteadOf rule rewriting to Gitee "
-            f"({effective}). Remove old url.https://gitee.com/tuya-open.*.insteadOf "
+            f"({effective}). Remove old url.https://gitee.com/*.insteadOf "
             "entries from ~/.gitconfig to allow direct GitHub failover."
         )
     return effective
@@ -1476,7 +1465,6 @@ def download_submoudules(
             shallow_cmd = [
                 "git",
                 *protocol_args,
-                *build_git_mirror_args(use_mirror=mirror),
                 "submodule",
                 "update",
                 "--init",
@@ -1485,7 +1473,9 @@ def download_submoudules(
                 "1",
                 *job_args,
             ]
-            if 0 == do_subprocess(shallow_cmd, cwd=repo_path):
+            if 0 == do_subprocess(
+                shallow_cmd, cwd=repo_path, env=build_git_env(use_mirror=mirror)
+            ):
                 logger.note("Download submoudules successfully.")
                 return True
             if idx + 1 < len(attempts):
@@ -1501,10 +1491,11 @@ def download_submoudules(
 
     # Phase 2: clear stuck shallow boundaries and run full submodule update.
     for idx, mirror in enumerate(attempts):
+        mirror_env = build_git_env(use_mirror=mirror)
         if shallow:
             if not _unshallow_or_clean_shallow_submodules(
                 repo.git_dir,
-                env=build_git_env(use_mirror=mirror),
+                env=mirror_env,
                 repo_root=repo_path,
             ):
                 logger.error("Download submoudules failed.")
@@ -1512,14 +1503,13 @@ def download_submoudules(
         full_cmd = [
             "git",
             *protocol_args,
-            *build_git_mirror_args(use_mirror=mirror),
             "submodule",
             "update",
             "--init",
             "--recursive",
             *job_args,
         ]
-        if 0 == do_subprocess(full_cmd, cwd=repo_path):
+        if 0 == do_subprocess(full_cmd, cwd=repo_path, env=mirror_env):
             logger.note("Download submoudules successfully.")
             return True
         if idx + 1 < len(attempts):

@@ -27,6 +27,42 @@ class TestProcessScopedGitMirror(unittest.TestCase):
             "url.https://gitee.com/tuya-open/TuyaOpen-T5AI.insteadOf=https://github.com/tuya/TuyaOpen-T5AI",
             args,
         )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/TuyaOpen-JieLi.insteadOf=https://github.com/tuya/TuyaOpen-JieLi",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/TuyaOpen-Core.insteadOf=https://github.com/tuya/TuyaOpen-Core",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/TuyaOpen-GigaDevice.insteadOf=https://github.com/tuya/TuyaOpen-GigaDevice",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/TuyaOpen-SiliconLabs.insteadOf=https://github.com/tuya/TuyaOpen-SiliconLabs",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/TuyaOpen-T9.insteadOf=https://github.com/tuya/TuyaOpen-T9",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/coreHTTP.insteadOf=https://github.com/FreeRTOS/coreHTTP",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/coreMQTT.insteadOf=https://github.com/FreeRTOS/coreMQTT",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/mbedtls.insteadOf=https://github.com/Mbed-TLS/mbedtls",
+            args,
+        )
+        self.assertIn(
+            "url.https://gitee.com/tuya-open/llhttp.insteadOf=https://github.com/nodejs/llhttp",
+            args,
+        )
 
         params = util_git.build_git_config_parameters(
             use_mirror=True,
@@ -47,6 +83,36 @@ class TestProcessScopedGitMirror(unittest.TestCase):
             self.assertEqual(
                 util_git.resolve_effective_git_url(url, use_mirror=True),
                 "https://gitee.com/tuya-open/TuyaOpen-T5AI",
+            )
+            self.assertEqual(
+                util_git.resolve_effective_git_url(
+                    "https://github.com/tuya/TuyaOpen-Core.git", use_mirror=True
+                ),
+                "https://gitee.com/tuya-open/TuyaOpen-Core.git",
+            )
+            self.assertEqual(
+                util_git.resolve_effective_git_url(
+                    "https://github.com/FreeRTOS/coreHTTP", use_mirror=True
+                ),
+                "https://gitee.com/tuya-open/coreHTTP",
+            )
+            self.assertEqual(
+                util_git.resolve_effective_git_url(
+                    "https://github.com/FreeRTOS/coreMQTT", use_mirror=True
+                ),
+                "https://gitee.com/tuya-open/coreMQTT",
+            )
+            self.assertEqual(
+                util_git.resolve_effective_git_url(
+                    "https://github.com/Mbed-TLS/mbedtls", use_mirror=True
+                ),
+                "https://gitee.com/tuya-open/mbedtls",
+            )
+            self.assertEqual(
+                util_git.resolve_effective_git_url(
+                    "https://github.com/nodejs/llhttp.git", use_mirror=True
+                ),
+                "https://gitee.com/tuya-open/llhttp.git",
             )
             self.assertEqual(
                 util_git.resolve_effective_git_url(url, use_mirror=False),
@@ -212,9 +278,11 @@ class TestGitBidirectionalFailover(unittest.TestCase):
             fake_repo.submodules = [MagicMock()]
 
             seen_cmds = []
+            seen_envs = []
 
-            def fake_subproc(cmd, cwd=None):
+            def fake_subproc(cmd, cwd=None, env=None):
                 seen_cmds.append(cmd)
+                seen_envs.append(env or {})
                 # 1st: CN shallow fails -> 2nd: GitHub shallow fails -> 3rd: CN full succeeds
                 return 0 if len(seen_cmds) == 3 else 1
 
@@ -228,14 +296,18 @@ class TestGitBidirectionalFailover(unittest.TestCase):
             self.assertTrue(ok)
             self.assertEqual(len(seen_cmds), 3)
             # Phase 1: CN shallow, then GitHub shallow (cross-source before unshallowing!)
+            # Mirrors are injected via GIT_CONFIG_PARAMETERS env rather than cluttering argv.
             self.assertIn("--depth", seen_cmds[0])
             self.assertIn("--jobs", seen_cmds[0])
-            self.assertTrue(any("gitee.com/tuya-open" in tok for tok in seen_cmds[0]))
+            self.assertFalse(any("insteadOf" in tok for tok in seen_cmds[0]))
+            self.assertIn("gitee.com/tuya-open", seen_envs[0].get("GIT_CONFIG_PARAMETERS", ""))
+            self.assertIn("gitee.com/tuya-open/mbedtls", seen_envs[0].get("GIT_CONFIG_PARAMETERS", ""))
             self.assertIn("--depth", seen_cmds[1])
-            self.assertFalse(any("gitee.com/tuya-open" in tok for tok in seen_cmds[1]))
+            self.assertNotIn("GIT_CONFIG_PARAMETERS", seen_envs[1])
             # Phase 2: cleanup called before full update
             clean_fn.assert_called_once()
             self.assertNotIn("--depth", seen_cmds[2])
+            self.assertIn("gitee.com/tuya-open", seen_envs[2].get("GIT_CONFIG_PARAMETERS", ""))
 
     def test_git_checkout_mirror_network_failure_does_not_unshallow_on_broken_mirror(self):
         sha = "a" * 40

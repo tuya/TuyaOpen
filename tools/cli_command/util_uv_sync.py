@@ -33,13 +33,23 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 try:
-    from tools.cli_command import util_region
+    from tools.cli_command import util_mirrors, util_region
 except ImportError:
+    import util_mirrors  # type: ignore
     import util_region  # type: ignore
 
 
-ALIYUN_PYPI_INDEX = "https://mirrors.aliyun.com/pypi/simple/"
-TSINGHUA_PYPI_INDEX = "https://pypi.tuna.tsinghua.edu.cn/simple"
+_PYPI_MIRRORS_DEFAULT = util_mirrors.get_pypi_mirrors()
+ALIYUN_PYPI_INDEX = (
+    _PYPI_MIRRORS_DEFAULT[0][1]
+    if len(_PYPI_MIRRORS_DEFAULT) >= 1
+    else "https://mirrors.aliyun.com/pypi/simple/"
+)
+TSINGHUA_PYPI_INDEX = (
+    _PYPI_MIRRORS_DEFAULT[1][1]
+    if len(_PYPI_MIRRORS_DEFAULT) >= 2
+    else "https://pypi.tuna.tsinghua.edu.cn/simple"
+)
 
 DEFAULT_HTTP_RETRIES = "3"
 
@@ -103,12 +113,14 @@ def build_sync_sources(
     if user_index:
         return [SyncSource("custom PyPI index", user_index, preserve_extra_indexes=True)]
 
+    pypi_mirrors = util_mirrors.get_pypi_mirrors()
+    cn_sources = [SyncSource(label, url) for label, url in pypi_mirrors]
+
     # 2. Explicit TUYAOPEN_PYPI_MIRROR override (backward compatibility).
     pypi_override = environ.get("TUYAOPEN_PYPI_MIRROR", "").strip()
     if pypi_override == "1":
         return [
-            SyncSource("Aliyun PyPI mirror (CN)", ALIYUN_PYPI_INDEX),
-            SyncSource("Tsinghua PyPI mirror (CN)", TSINGHUA_PYPI_INDEX),
+            *cn_sources,
             SyncSource("PyPI (default)", None),
         ]
     if pypi_override == "0":
@@ -123,15 +135,14 @@ def build_sync_sources(
 
     if is_cn:
         return [
-            SyncSource("Aliyun PyPI mirror (CN)", ALIYUN_PYPI_INDEX),
-            SyncSource("Tsinghua PyPI mirror (CN)", TSINGHUA_PYPI_INDEX),
+            *cn_sources,
             SyncSource("PyPI (default)", None),
         ]
 
-    return [
-        SyncSource("PyPI (default)", None),
-        SyncSource("Aliyun PyPI mirror (CN)", ALIYUN_PYPI_INDEX),
-    ]
+    overseas_sources = [SyncSource("PyPI (default)", None)]
+    if cn_sources:
+        overseas_sources.append(cn_sources[0])
+    return overseas_sources
 
 
 def is_recoverable_sync_error(output_text: str) -> bool:

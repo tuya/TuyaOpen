@@ -238,6 +238,7 @@ tuya_decide_region_from_probe() {
 
 tuya_probe_region_curl() {
     local tz_is_cn="${1:-0}" tmpdir='' gh_ms='' gt_ms='' p1='' p2=''
+    [ -n "${ZSH_VERSION:-}" ] && setopt localoptions nomonitor nonotify
     tuya_has_cmd curl || return 1
     tmpdir=$(mktemp -d 2>/dev/null) || return 1
     ( tuya_probe_url_ms 'https://github.com' > "$tmpdir/gh" 2>/dev/null ) &
@@ -463,6 +464,7 @@ tuya_uv_run_stream() {
     # UV_NO_PROGRESS and UV_LINK_MODE are set/exported here and restored on exit.
     local on_line="$1"
     shift
+    [ -n "${ZSH_VERSION:-}" ] && setopt localoptions nomonitor nonotify
     local rc=0 line="" fifo="" tmp="" uv_pid=0
     local _saved_no_prog="${UV_NO_PROGRESS:-}"
     local _saved_link="${UV_LINK_MODE:-}"
@@ -683,7 +685,7 @@ tuya_error() {
 
 tuya_cleanup() {
     unset _tuya_script_dir _tuya_pwd_dir tuya_is_env_active
-    unset _tuya_uv_ver _tuya_uv_triple _tuya_uv_artifact _tuya_uv_url_astral _tuya_uv_url_github _tuya_use_cn_download _tuya_region_msg
+    unset _tuya_uv_ver _tuya_uv_triple _tuya_uv_artifact _tuya_uv_url_astral _tuya_uv_url_github _tuya_python_install_mirror_cn _tuya_use_cn_download _tuya_region_msg
     unset _tuya_cold_kind_saved _tuya_region_probed _tuya_region_override _tuya_region_probe_origin
     unset _tuya_uv_dl_size _tuya_uv_dl_sha256 _tuya_uv_tools_dir
     unset _tuya_uv_archive _tuya_uv_exe
@@ -877,6 +879,7 @@ tuya_load_uv_manifest() {
     _tuya_uv_ver="$TUYA_UV_VERSION"
     _tuya_uv_url_github="$TUYA_UV_BASE_URL"
     _tuya_uv_url_astral="$TUYA_UV_ASTRAL_BASE_URL"
+    _tuya_python_install_mirror_cn="$TUYA_PYTHON_INSTALL_MIRROR_CN"
 
     if [ -f "$env_file" ]; then
         local key val
@@ -887,6 +890,7 @@ tuya_load_uv_manifest() {
                 UV_VERSION=*) _tuya_uv_ver="$(tuya_trim_manifest_value "${line#UV_VERSION=}")" ;;
                 UV_DOWNLOAD_SOURCE_ASTRAL=*) _tuya_uv_url_astral="$(tuya_trim_manifest_value "${line#UV_DOWNLOAD_SOURCE_ASTRAL=}")" ;;
                 UV_DOWNLOAD_SOURCE_GITHUB=*) _tuya_uv_url_github="$(tuya_trim_manifest_value "${line#UV_DOWNLOAD_SOURCE_GITHUB=}")" ;;
+                PYTHON_INSTALL_MIRROR_CN=*) _tuya_python_install_mirror_cn="$(tuya_trim_manifest_value "${line#PYTHON_INSTALL_MIRROR_CN=}")" ;;
                 UV_*_DOWNLOAD_CN=*)
                     key="${line%%_DOWNLOAD_CN=*}"
                     key="${key#UV_}"
@@ -1471,6 +1475,7 @@ tuya_run_python_install() {
 
 tuya_install_python() {
     local install_dir rc=0 saved_py_mirror="" reason=""
+    local py_cn_mirror="${_tuya_python_install_mirror_cn:-${TUYA_PYTHON_INSTALL_MIRROR_CN:-}}"
     install_dir=$(tuya_python_install_dir)
     saved_py_mirror="${UV_PYTHON_INSTALL_MIRROR:-}"
 
@@ -1484,10 +1489,10 @@ tuya_install_python() {
 
     # In mainland China, try the CN mirror first, then fall back to the default
     # (Astral/GitHub) source; overseas tries default first and falls back to CN.
-    if [ "${_tuya_use_cn_download:-0}" -eq 1 ] && [ -n "${TUYA_PYTHON_INSTALL_MIRROR_CN:-}" ]; then
-        UV_PYTHON_INSTALL_MIRROR="$TUYA_PYTHON_INSTALL_MIRROR_CN"
+    if [ "${_tuya_use_cn_download:-0}" -eq 1 ] && [ -n "$py_cn_mirror" ]; then
+        UV_PYTHON_INSTALL_MIRROR="$py_cn_mirror"
         export UV_PYTHON_INSTALL_MIRROR
-        tuya_debug "[TuyaOpen] Python mirror URL: $TUYA_PYTHON_INSTALL_MIRROR_CN"
+        tuya_debug "[TuyaOpen] Python mirror URL: $py_cn_mirror"
         tuya_run_python_install "$install_dir" 'npmmirror (CN mirror)' 1
         rc=$?
         unset UV_PYTHON_INSTALL_MIRROR
@@ -1513,7 +1518,7 @@ tuya_install_python() {
     if [ "$rc" -eq 0 ]; then
         return 0
     fi
-    if [ -n "${TUYA_PYTHON_INSTALL_MIRROR_CN:-}" ]; then
+    if [ -n "$py_cn_mirror" ]; then
         if tuya_uv_diag_is_network; then
             reason='network error'
         else
@@ -1521,9 +1526,9 @@ tuya_install_python() {
         fi
         tuya_info "[TuyaOpen] Default Python source failed (${reason}); falling back to npmmirror (CN mirror)..."
         [ -n "${TUYAOPEN_EXPORT_VERBOSE:-}" ] && tuya_uv_print_diag
-        UV_PYTHON_INSTALL_MIRROR="$TUYA_PYTHON_INSTALL_MIRROR_CN"
+        UV_PYTHON_INSTALL_MIRROR="$py_cn_mirror"
         export UV_PYTHON_INSTALL_MIRROR
-        tuya_debug "[TuyaOpen] Python mirror URL: $TUYA_PYTHON_INSTALL_MIRROR_CN"
+        tuya_debug "[TuyaOpen] Python mirror URL: $py_cn_mirror"
         tuya_run_python_install "$install_dir" 'npmmirror (CN mirror)'
         rc=$?
         unset UV_PYTHON_INSTALL_MIRROR
