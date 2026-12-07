@@ -50,7 +50,15 @@
  *
  */
 #ifndef AUTO_UPGRADE_CHECK_INTERVAL
-#define AUTO_UPGRADE_CHECK_INTERVAL (1000U * 60 * 60 * 24) // 24 hours
+#define AUTO_UPGRADE_CHECK_INTERVAL (1000U * (6U * 60U * 60U - 30U)) // 6 hours - 30 seconds
+#endif
+
+#ifndef AUTO_UPGRADE_EXEC_INTERVAL
+#define AUTO_UPGRADE_EXEC_INTERVAL (1000U * (2U * 60U * 60U - 30U)) // 2 hours - 30 seconds
+#endif
+
+#ifndef AUTO_UPGRADE_RETRY_INTERVAL
+#define AUTO_UPGRADE_RETRY_INTERVAL (1000U * 5U) // 5 seconds
 #endif
 
 /**

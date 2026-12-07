@@ -18,6 +18,7 @@
 #include "cJSON.h"
 #include "matop_service.h"
 #include "atop_base.h"
+#include "tuya_iot_rtc.h"
 #include "tal_api.h"
 
 #define MATOP_DEFAULT_BUFFER_LEN (128)
@@ -76,6 +77,12 @@ static int matop_service_data_receive_cb(void *context, const uint8_t *input, si
                                      .result = result,
                                      .t = success ? cJSON_GetObjectItem(data, "t")->valueint : 0,
                                      .user_data = target_message->user_data};
+
+#if defined(ENABLE_RTC) && (ENABLE_RTC == 1)
+    if (response.success && response.t != 0) {
+        (void)tuya_iot_rtc_sync(response.t, "matop");
+    }
+#endif
 
     if (target_message->notify_cb) {
         target_message->notify_cb(&response, target_message->user_data);

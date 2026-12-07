@@ -24,6 +24,8 @@
 #include "atop_base.h"
 #include "tuya_config_defaults.h"
 #include "tal_log.h"
+#include "tal_system.h"
+#include "tal_time_service.h"
 #include "tuya_endpoint.h"
 #include "http_client_interface.h"
 #include "cJSON.h"
@@ -32,6 +34,9 @@
 #include "tal_memory.h"
 #include "cipher_wrapper.h"
 #include "uni_random.h"
+#if defined(ENABLE_RTC) && (ENABLE_RTC == 1)
+#include "tuya_iot_rtc.h"
+#endif
 
 #define MD5SUM_LENGTH               (16)
 #define POST_DATA_PREFIX            (5) // 'data='
@@ -467,6 +472,10 @@ int atop_base_request(const atop_base_request_t *request, atop_base_response_t *
 
     /* HTTP Request send */
     PR_DEBUG("http request send!");
+#if defined(ENABLE_RTC) && (ENABLE_RTC == 1)
+    SYS_TIME_T request_start_ms = tal_system_get_millisecond();
+    bool time_was_synced = (tal_time_check_time_sync() == OPRT_OK);
+#endif
     const tuya_endpoint_t *endpoint = tuya_endpoint_get();
     http_status = http_client_request(&(const http_client_request_t){.cacert = endpoint->cert,
                                                                      .cacert_len = endpoint->cert_len,
@@ -508,6 +517,19 @@ int atop_base_request(const atop_base_request_t *request, atop_base_response_t *
         PR_NOTICE("atop_response_decode error:%d, try parse the plaintext data.", rt);
         rt = atop_response_result_parse_cjson(http_response.body, http_response.body_length, response);
     }
+
+#if defined(ENABLE_RTC) && (ENABLE_RTC == 1)
+    if (rt == OPRT_OK && response->success && response->t != 0) {
+        TIME_T sync_timestamp = (TIME_T)response->t;
+        uint32_t elapsed_ms = (uint32_t)(tal_system_get_millisecond() - request_start_ms);
+        if (time_was_synced) {
+            sync_timestamp += (TIME_T)(elapsed_ms / 1000U);
+        }
+        PR_DEBUG("HTTP ATOP time sync: t=%u elapsed=%ums adjusted=%u",
+                 (unsigned)response->t, (unsigned)elapsed_ms, (unsigned)sync_timestamp);
+        (void)tuya_iot_rtc_sync(sync_timestamp, "http");
+    }
+#endif
 
     http_client_free(&http_response);
     tal_free(result_buffer);

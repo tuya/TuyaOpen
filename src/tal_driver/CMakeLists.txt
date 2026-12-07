@@ -26,6 +26,13 @@ if (CONFIG_ENABLE_DMA2D STREQUAL "y")
     list(APPEND LIB_PUBLIC_INC ${MODULE_PATH}/dma2d)
 endif()
 
+# Add RTC source files
+if (CONFIG_ENABLE_RTC STREQUAL "y")
+    file(GLOB_RECURSE RTC_SRCS "${MODULE_PATH}/rtc/*.c")
+    list(APPEND LIB_SRCS ${RTC_SRCS})
+    list(APPEND LIB_PUBLIC_INC ${MODULE_PATH}/rtc)
+endif()
+
 ########################################
 # Target Configure
 ########################################

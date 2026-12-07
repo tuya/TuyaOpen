@@ -15,6 +15,7 @@
 #include "tuya_config_defaults.h"
 #include "tuya_error_code.h"
 #include "tuya_iot.h"
+#include "tuya_iot_rtc.h"
 
 #include <stdio.h>
 
@@ -42,6 +43,9 @@
 #endif
 #include "netmgr.h"
 #include "tuya_health.h"
+#if defined(ENABLE_RTC) && (ENABLE_RTC == 1)
+#include "tal_rtc.h"
+#endif
 #if defined(ENABLE_BLUETOOTH) && (ENABLE_BLUETOOTH == 1)
 #include "ble_mgr.h"
 #endif
@@ -67,6 +71,94 @@ typedef enum {
 } tuya_run_state_t;
 
 static tuya_iot_client_t *s_iot_client_solo;
+
+#if defined(ENABLE_RTC) && (ENABLE_RTC == 1)
+#define TUYA_IOT_RTC_SYNC_INTERVAL_MS 30000U
+
+static TIMER_ID s_rtc_sync_timer = NULL;
+static bool s_rtc_initialized;
+
+static void tuya_iot_rtc_sync_cb(TIMER_ID timer_id, void *arg)
+{
+    (void)timer_id;
+    (void)arg;
+    TIME_T timestamp = 0;
+    OPERATE_RET ret = tal_rtc_time_get(&timestamp);
+    if (ret == OPRT_OK) {
+        PR_DEBUG("RTC read success: %u", (unsigned)timestamp);
+        tal_time_set_posix(timestamp, 0);
+    } else {
+        PR_WARN("RTC read failed: %d", ret);
+    }
+}
+
+OPERATE_RET tuya_iot_rtc_sync(TIME_T timestamp, const char *source)
+{
+    if (timestamp == 0U) {
+        PR_WARN("RTC sync skipped: source=%s invalid timestamp", source ? source : "unknown");
+        return OPRT_INVALID_PARM;
+    }
+
+    TIME_T now = tal_time_get_posix();
+    if (tal_time_check_time_sync() == OPRT_OK && timestamp <= now &&
+        now - timestamp <= (TIME_T)5) {
+        PR_DEBUG("RTC sync skipped: source=%s timestamp=%u current=%u",
+                 source ? source : "unknown", (unsigned)timestamp, (unsigned)now);
+        return OPRT_OK;
+    }
+
+    OPERATE_RET ret = tal_rtc_time_set(timestamp);
+    if (ret != OPRT_OK) {
+        PR_ERR("RTC write failed: source=%s timestamp=%u ret=%d",
+               source ? source : "unknown", (unsigned)timestamp, ret);
+        return ret;
+    }
+
+    tal_time_set_posix(timestamp, 1);
+
+    TIME_T readback = 0;
+    ret = tal_rtc_time_get(&readback);
+    if (ret != OPRT_OK) {
+        PR_ERR("RTC readback failed after write: source=%s timestamp=%u ret=%d",
+               source ? source : "unknown", (unsigned)timestamp, ret);
+        return ret;
+    }
+
+    if (readback < timestamp || readback > timestamp + (TIME_T)2) {
+        PR_ERR("RTC readback mismatch: source=%s write=%u read=%u",
+               source ? source : "unknown", (unsigned)timestamp, (unsigned)readback);
+        return OPRT_COM_ERROR;
+    }
+
+    PR_NOTICE("RTC write/readback success: source=%s write=%u read=%u",
+              source ? source : "unknown", (unsigned)timestamp, (unsigned)readback);
+    return OPRT_OK;
+}
+
+static OPERATE_RET tuya_iot_rtc_init(void)
+{
+    if (s_rtc_initialized) return OPRT_OK;
+
+    OPERATE_RET ret = tal_rtc_init();
+    if (ret != OPRT_OK) {
+        PR_ERR("RTC init failed: %d", ret);
+        return ret;
+    }
+
+    ret = tal_sw_timer_create(tuya_iot_rtc_sync_cb, NULL, &s_rtc_sync_timer);
+    if (ret != OPRT_OK) return ret;
+    ret = tal_sw_timer_start(s_rtc_sync_timer, TUYA_IOT_RTC_SYNC_INTERVAL_MS, TAL_TIMER_CYCLE);
+    if (ret != OPRT_OK) return ret;
+
+    if (tal_time_check_time_sync() == OPRT_OK) {
+        (void)tuya_iot_rtc_sync(tal_time_get_posix(), "startup");
+    } else {
+        tuya_iot_rtc_sync_cb(NULL, NULL);
+    }
+    s_rtc_initialized = true;
+    return OPRT_OK;
+}
+#endif
 
 /* -------------------------------------------------------------------------- */
 /*                          Internal utils functions                          */
@@ -335,8 +427,13 @@ static void matop_upgrade_info_on(atop_base_response_t *response, void *user_dat
     int rt = OPRT_OK;
     tuya_iot_client_t *client = (tuya_iot_client_t *)user_data;
 
+    PR_DEBUG("auto upgrade info response: success=%d t=%u",
+             response->success, (unsigned)response->t);
+
     /* response error, abort upgrade */
     if (response->success == false) {
+        PR_WARN("auto upgrade info response failed; skip RTC sync");
+        tal_sw_timer_start(client->check_upgrade_timer, AUTO_UPGRADE_RETRY_INTERVAL, TAL_TIMER_ONCE);
         return;
     }
 
@@ -354,6 +451,7 @@ static void matop_upgrade_info_on(atop_base_response_t *response, void *user_dat
 
     /* Param verify */
     if (response->result == NULL) {
+        tal_sw_timer_start(client->check_upgrade_timer, AUTO_UPGRADE_CHECK_INTERVAL, TAL_TIMER_ONCE);
         return;
     }
 
@@ -366,6 +464,7 @@ static void matop_upgrade_info_on(atop_base_response_t *response, void *user_dat
 
 
     TUYA_CALL_ERR_LOG(tuya_ota_start(response->result));
+    tal_sw_timer_start(client->check_upgrade_timer, AUTO_UPGRADE_EXEC_INTERVAL, TAL_TIMER_ONCE);
 }
 
 static void mqtt_atop_dp_cache_notify_cb(tuya_protocol_event_t *ev)
@@ -383,6 +482,7 @@ static void matop_app_notify_upgrade_info_on(atop_base_response_t *response, voi
     /* response error, abort upgrade */
     if (response->success == false) {
         matop_service_upgrade_status_update(&client->matop, 0, 4);
+        tal_sw_timer_start(client->check_upgrade_timer, AUTO_UPGRADE_RETRY_INTERVAL, TAL_TIMER_ONCE);
         return;
     }
     matop_upgrade_info_on(response, user_data);
@@ -413,10 +513,8 @@ static void mqtt_client_connected_on(void *context, void *user_data)
     matop_serice_init(&client->matop,
                       &(const matop_config_t){.mqctx = &client->mqctx, .devid = client->activate.devid});
 
-    /* Auto check upgrade timer start */
-    if (tal_sw_timer_is_running(client->check_upgrade_timer) == false) {
-        tal_sw_timer_start(client->check_upgrade_timer, 1000 * 1, TAL_TIMER_ONCE);
-    }
+    /* Re-check immediately after every MQTT connection. */
+    tal_sw_timer_start(client->check_upgrade_timer, 1000 * 1, TAL_TIMER_ONCE);
 
     /* Send connected event*/
     client->event.id = TUYA_EVENT_MQTT_CONNECTED;
@@ -470,9 +568,20 @@ static void mqtt_client_unbind_on(void *context, void *user_data)
 static void check_auto_upgrade_timeout_on(TIMER_ID timer, void *user_data)
 {
     tuya_iot_client_t *client = (tuya_iot_client_t *)user_data;
+    bool connected = tuya_mqtt_connected(&client->mqctx);
 
-    if (tuya_mqtt_connected(&client->mqctx)) {
-        matop_service_auto_upgrade_info_get(&client->matop, matop_upgrade_info_on, client);
+    PR_DEBUG("auto upgrade check: mqtt_connected=%d", connected);
+
+    if (connected) {
+        int rt = matop_service_auto_upgrade_info_get(&client->matop, matop_upgrade_info_on, client);
+        if (rt != OPRT_OK) {
+            PR_ERR("auto upgrade info request failed: %d", rt);
+            tal_sw_timer_start(timer, AUTO_UPGRADE_RETRY_INTERVAL, TAL_TIMER_ONCE);
+            return;
+        }
+    } else {
+        tal_sw_timer_start(timer, AUTO_UPGRADE_RETRY_INTERVAL, TAL_TIMER_ONCE);
+        return;
     }
 
     tal_sw_timer_start(timer, AUTO_UPGRADE_CHECK_INTERVAL, TAL_TIMER_ONCE);
@@ -601,6 +710,11 @@ int tuya_iot_init(tuya_iot_client_t *client, const tuya_iot_config_t *config)
 
     /* Save the client config */
     client->config = *config;
+
+#if defined(ENABLE_RTC) && (ENABLE_RTC == 1)
+    ret = tuya_iot_rtc_init();
+    if (ret != OPRT_OK) return ret;
+#endif
 
     /* Config param dump */
     // PR_DEBUG("software_ver:%s", client->config.software_ver);
