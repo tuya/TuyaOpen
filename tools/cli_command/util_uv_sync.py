@@ -160,10 +160,12 @@ def _build_uv_env(
 ) -> Dict[str, str]:
     env = dict(base_env)
     if clear_index_vars:
+        # Always preserve user-supplied UV_EXTRA_INDEX_URL so private extra
+        # indexes keep working alongside CN mirrors as well as custom indexes.
         keys = (
             ("UV_DEFAULT_INDEX", "UV_INDEX_URL")
             if preserve_extra_indexes
-            else ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX", "UV_EXTRA_INDEX_URL")
+            else ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX")
         )
         for k in keys:
             env.pop(k, None)
@@ -367,13 +369,12 @@ def sync_dependencies(
         else verbose
     )
 
-    sources = build_sync_sources(base_env)
     total_pkgs = count_lock_packages(project_root)
     wheelhouse = _resolve_wheelhouse_dir(project_root, base_env)
 
     # Fast path: when .venv + local uv cache already satisfy uv.lock completely
     # (e.g. warm verbose self-check or offline rebuild), finish in milliseconds
-    # with zero network requests before touching any remote mirror.
+    # with zero network requests before touching region detection or any remote mirror.
     if not reinstall_package and os.path.isfile(venv_python):
         offline_env = _build_uv_env(base_env, clear_index_vars=False, ide_mode=is_ide)
         offline_cmd = [uv_exe, "sync", "--frozen", "--offline"]
@@ -398,6 +399,8 @@ def sync_dependencies(
                 return 0
         except OSError:
             pass
+
+    sources = build_sync_sources(base_env)
 
     exported_req: Optional[str] = None
     export_failed = False

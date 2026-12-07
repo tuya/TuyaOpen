@@ -522,6 +522,109 @@ class TestRealGitShallowCloneAndCheckout(unittest.TestCase):
             self.assertFalse(os.path.exists(bad_mod))
             self.assertTrue(os.path.isfile(marker))
 
+    def test_submodule_recovery_preserves_orphan_branch_and_untracked_files(self):
+        """Regression test (P1): a shallow submodule switched to an unborn orphan branch
+        with local untracked files must NOT be deleted during submodule recovery."""
+        with tempfile.TemporaryDirectory() as tmp:
+            sub_root = os.path.join(tmp, "sub_src")
+            os.makedirs(sub_root)
+            sub_url, _, _, _ = _create_bare_repo_with_commits(sub_root, count=2)
+
+            super_repo = os.path.join(tmp, "super")
+            os.makedirs(super_repo)
+            _git(super_repo, "init")
+            _git(super_repo, "checkout", "-b", "master")
+            _git(super_repo, "-c", "protocol.file.allow=always", "submodule", "add", sub_url, "libs/sub")
+            _git(super_repo, "add", ".")
+            _git(super_repo, "commit", "-m", "add submodule")
+
+            fresh = os.path.join(tmp, "fresh")
+            _git(tmp, "clone", super_repo, fresh)
+
+            # Initialize submodule shallowly, then switch it to an unborn orphan branch
+            # and create an untracked local file.
+            mod_dir = os.path.join(fresh, ".git", "modules", "libs", "sub")
+            wt_dir = os.path.join(fresh, "libs", "sub")
+            os.makedirs(os.path.dirname(mod_dir), exist_ok=True)
+            util_git._safe_rmtree(wt_dir)
+            _git(
+                fresh,
+                "-c", "protocol.file.allow=always",
+                "clone", "--separate-git-dir", mod_dir, "--depth", "1",
+                sub_url, wt_dir,
+            )
+            _git(wt_dir, "checkout", "--orphan", "local_wip")
+            local_file = os.path.join(wt_dir, "untracked_notes.txt")
+            with open(local_file, "w", encoding="utf-8") as f:
+                f.write("important local work\n")
+
+            # Shallow update fails; Phase 2 recovery must refuse deletion and report failure.
+            with patch.object(util_git, "do_subprocess", return_value=1):
+                ok = util_git.download_submoudules(fresh, use_mirror=False, shallow=True, jobs=2)
+
+            self.assertFalse(ok)
+            self.assertTrue(os.path.isfile(local_file))
+            with open(local_file, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "important local work\n")
+            self.assertTrue(os.path.isdir(mod_dir))
+
+    def test_git_checkout_branch_refuses_to_reset_diverged_local_commits(self):
+        """Regression test (P2): git_checkout(repo, branch) must fast-forward only and
+        refuse to discard local-only commits on both full and shallow repos."""
+        with tempfile.TemporaryDirectory() as tmp:
+            url, bare, work, _ = _create_bare_repo_with_commits(tmp, count=2)
+
+            # 1. Full clone with a diverged local commit on master.
+            full_repo = os.path.join(tmp, "full_diverged")
+            _git(tmp, "clone", url, full_repo)
+            with open(os.path.join(full_repo, "local_only.txt"), "w", encoding="utf-8") as f:
+                f.write("local commit\n")
+            _git(full_repo, "add", ".")
+            _git(full_repo, "commit", "-m", "local work")
+            local_sha = _git(full_repo, "rev-parse", "HEAD")
+
+            # Push a different commit to origin/master so branches diverge.
+            with open(os.path.join(work, "remote_only.txt"), "w", encoding="utf-8") as f:
+                f.write("remote commit\n")
+            _git(work, "add", ".")
+            _git(work, "commit", "-m", "remote work")
+            _git(work, "push", bare, "master")
+
+            # Both Phase 1 (shallow=True) and Phase 2 (shallow=False) must refuse reset.
+            self.assertFalse(
+                util_git.git_checkout(full_repo, "master", use_mirror=False, shallow=True, retries=1, retry_delay=0)
+            )
+            self.assertEqual(_git(full_repo, "rev-parse", "HEAD"), local_sha)
+            self.assertTrue(os.path.isfile(os.path.join(full_repo, "local_only.txt")))
+
+            self.assertFalse(
+                util_git.git_checkout(full_repo, "master", use_mirror=False, shallow=False, retries=1, retry_delay=0)
+            )
+            self.assertEqual(_git(full_repo, "rev-parse", "HEAD"), local_sha)
+
+            # 2. Shallow clone with a local commit on master must also refuse reset.
+            shallow_repo = os.path.join(tmp, "shallow_diverged")
+            self.assertTrue(
+                util_git.git_clone(url, shallow_repo, branch="master", use_mirror=False, retries=1, retry_delay=0)
+            )
+            with open(os.path.join(shallow_repo, "shallow_local.txt"), "w", encoding="utf-8") as f:
+                f.write("shallow local commit\n")
+            _git(shallow_repo, "add", ".")
+            _git(shallow_repo, "commit", "-m", "shallow local work")
+            shallow_local_sha = _git(shallow_repo, "rev-parse", "HEAD")
+
+            with open(os.path.join(work, "remote_only_2.txt"), "w", encoding="utf-8") as f:
+                f.write("remote commit 2\n")
+            _git(work, "add", ".")
+            _git(work, "commit", "-m", "remote work 2")
+            _git(work, "push", bare, "master")
+
+            self.assertFalse(
+                util_git.git_checkout(shallow_repo, "master", use_mirror=False, shallow=True, retries=1, retry_delay=0)
+            )
+            self.assertEqual(_git(shallow_repo, "rev-parse", "HEAD"), shallow_local_sha)
+            self.assertTrue(os.path.isfile(os.path.join(shallow_repo, "shallow_local.txt")))
+
 
 class TestCliBuildDownloadPlatformIntegration(unittest.TestCase):
     def test_download_platform_passes_branch_and_commit_without_duplicate_checkout(self):
