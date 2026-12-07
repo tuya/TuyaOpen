@@ -29,9 +29,6 @@
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
 #include "netconn_wifi.h"
 #include "tkl_wifi.h"
-#if defined(APP_AT_EARLY_WARMUP) && (APP_AT_EARLY_WARMUP == 1)
-#include "at_device.h"
-#endif
 #endif
 #if defined(ENABLE_WIRED) && (ENABLE_WIRED == 1)
 #include "netconn_wired.h"
@@ -305,30 +302,6 @@ bool user_network_check(void)
     netmgr_conn_get(NETCONN_AUTO, NETCONN_CMD_STATUS, &status);
     return status == NETMGR_LINK_DOWN ? false : true;
 }
-
-#if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1) && defined(APP_AT_EARLY_WARMUP) && (APP_AT_EARLY_WARMUP == 1)
-static THREAD_HANDLE s_at_warmup_thread = NULL;
-
-static void at_warmup_thread(void *arg)
-{
-    (void)arg;
-    at_status_t status = at_device_negotiate(10000U);
-    tkl_log_output("[AT] early warmup status=%ld\r\n", (long)status);
-    tal_thread_delete(s_at_warmup_thread);
-    s_at_warmup_thread = NULL;
-}
-
-void tuya_app_early_init(void)
-{
-    THREAD_CFG_T cfg = {
-        .stackDepth = 4096U,
-        .priority = 5,
-        .thrdname = "at_warmup",
-    };
-    tal_thread_create_and_start(&s_at_warmup_thread, NULL, NULL,
-                                at_warmup_thread, NULL, &cfg);
-}
-#endif
 
 void user_main(void)
 {

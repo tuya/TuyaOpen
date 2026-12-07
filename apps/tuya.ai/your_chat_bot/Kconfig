@@ -9,14 +9,6 @@ config TUYA_PRODUCT_ID
     string "product ID of project"
     default "p320pepzvmm1ghse"
 
-config APP_AT_EARLY_WARMUP
-    bool "Warm up an AT-based Wi-Fi transport before application startup"
-    depends on ENABLE_WIFI
-    default n
-    help
-        Enable in project configurations whose platform provides at_device.h
-        and at_device_negotiate. Native Wi-Fi platforms leave this disabled.
-
 rsource "src/display2/Kconfig"
 
 config ENABLE_BATTERY
