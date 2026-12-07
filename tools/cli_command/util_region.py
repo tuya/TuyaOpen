@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -150,6 +151,11 @@ def detect_region_from_env(env: Optional[Dict[str, str]] = None) -> Optional[Reg
     environ = os.environ if env is None else env
 
     country_raw = environ.get("OPEN_COUNTRY_CODE", "")
+    exported_cc = environ.get("_TUYA_EXPORTED_COUNTRY_CODE", "")
+    # Ignore OPEN_COUNTRY_CODE auto-exported by export.sh / export.ps1 / tos.py
+    # so Layer 2 proxy-aware TTL cache and Layer 3 re-probing remain active.
+    if country_raw and country_raw == exported_cc:
+        country_raw = ""
     country_norm = normalize_region_value(country_raw)
     if country_norm is not None:
         return RegionResult(
@@ -283,7 +289,9 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_PROBE_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+def _build_probe_opener() -> urllib.request.OpenerDirector:
+    """Build a fresh opener per probe so proxy env changes take effect immediately."""
+    return urllib.request.build_opener(_NoRedirectHandler())
 
 
 def _is_reachable_http_status(status: Optional[int]) -> bool:
@@ -302,9 +310,10 @@ def _probe_single_url(url: str, timeout: float = PROBE_TIMEOUT_SEC) -> Optional[
         method="HEAD",
         headers={"User-Agent": "TuyaOpen-RegionProbe/1.0"},
     )
+    opener = _build_probe_opener()
     start = time.monotonic()
     try:
-        with _PROBE_OPENER.open(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             status = getattr(resp, "status", None)
             if status is None:
                 status = resp.getcode() if hasattr(resp, "getcode") else 200
@@ -398,10 +407,14 @@ def decide_region_from_probe(
     )
 
 
-def _resolve_cache_file(cache_dir: Optional[str] = None) -> Optional[str]:
+def _resolve_cache_file(
+    cache_dir: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Optional[str]:
     if cache_dir:
         return os.path.join(cache_dir, CACHE_FILENAME)
-    sdk_root = os.environ.get("OPEN_SDK_ROOT", "").strip()
+    environ = os.environ if env is None else env
+    sdk_root = environ.get("OPEN_SDK_ROOT", "").strip()
     if sdk_root and os.path.isdir(sdk_root):
         return os.path.join(sdk_root, ".cache", CACHE_FILENAME)
     # Fallback relative to this file: <open_root>/tools/cli_command/util_region.py
@@ -470,10 +483,18 @@ def _write_disk_cache(cache_file: Optional[str], proxy_fp: str, result: RegionRe
             "proxy_fingerprint": proxy_fp,
             "timestamp": now,
         }
-        tmp_file = f"{cache_file}.{os.getpid()}.tmp"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
-        os.replace(tmp_file, cache_file)
+        tmp_file = f"{cache_file}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+            os.replace(tmp_file, cache_file)
+        except OSError:
+            try:
+                if os.path.exists(tmp_file):
+                    os.remove(tmp_file)
+            except OSError:
+                pass
+            raise
     except OSError:
         # Read-only filesystem or sandbox: silently keep in-memory cache only.
         pass
@@ -493,7 +514,7 @@ def persist_probe_result(
         return None
     now = time.time()
     proxy_fp = compute_proxy_fingerprint(env)
-    cache_file = _resolve_cache_file(cache_dir)
+    cache_file = _resolve_cache_file(cache_dir, env=env)
     res = RegionResult(region=norm, source=source, reason=reason)
     _write_disk_cache(cache_file, proxy_fp, res, now)
     ttl = CACHE_TTL_PROBE_SEC if source == "probe" else CACHE_TTL_TIMEZONE_SEC
@@ -516,7 +537,7 @@ def detect_region(
         return env_res
 
     proxy_fp = compute_proxy_fingerprint(env)
-    cache_file = _resolve_cache_file(cache_dir)
+    cache_file = _resolve_cache_file(cache_dir, env=env)
     mem_key = (cache_file or "", proxy_fp)
     now = time.time()
 
@@ -564,8 +585,13 @@ def is_china_region(allow_network: bool = True) -> bool:
 
 def export_country_code(allow_network: bool = True) -> str:
     """Detect and publish OPEN_COUNTRY_CODE ('China' or 'Other') to os.environ."""
+    prev_cc = os.environ.get("OPEN_COUNTRY_CODE", "")
+    prev_exported = os.environ.get("_TUYA_EXPORTED_COUNTRY_CODE", "")
+    user_explicit = bool(prev_cc and prev_cc != prev_exported)
     code = get_country_code(allow_network=allow_network)
     os.environ["OPEN_COUNTRY_CODE"] = code
+    if not user_explicit:
+        os.environ["_TUYA_EXPORTED_COUNTRY_CODE"] = code
     return code
 
 

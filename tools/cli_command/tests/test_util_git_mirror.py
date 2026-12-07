@@ -243,6 +243,9 @@ class TestGitBidirectionalFailover(unittest.TestCase):
             fake_repo = MagicMock()
             fake_repo.bare = False
             fake_repo.git_dir = os.path.join(tmp, ".git")
+            os.makedirs(fake_repo.git_dir, exist_ok=True)
+            with open(os.path.join(fake_repo.git_dir, "shallow"), "w", encoding="utf-8") as f:
+                f.write("0" * 40 + "\n")
             fake_origin = MagicMock()
             fake_origin.urls = iter(["https://github.com/tuya/TuyaOpen-T5AI"])
             fake_repo.remote.return_value = fake_origin

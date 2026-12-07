@@ -1943,6 +1943,7 @@ tuya_teardown() {
     fi
     unset -f deactivate 2>/dev/null || true
     unset -f exit 2>/dev/null || true
+    unset -f tuya_restore_country_code 2>/dev/null || true
     if [ "$silent" -eq 0 ]; then
         tuya_info 'TuyaOpen environment deactivated. Re-enter: . ./export.sh'
     fi

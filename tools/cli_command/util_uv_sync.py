@@ -61,6 +61,7 @@ _PKG_SUMMARY_RE = re.compile(r"\b(?:Installed|Audited)\s+(\d+)\s+packages?\b", r
 class SyncSource:
     label: str
     index_url: Optional[str]  # None => native `uv sync --frozen` (PyPI default)
+    preserve_extra_indexes: bool = False
 
 
 def count_lock_packages(project_root: str) -> int:
@@ -100,7 +101,7 @@ def build_sync_sources(
     # 1. Respect explicit user uv index settings (never clobber private mirrors).
     user_index = _extract_user_index(environ)
     if user_index:
-        return [SyncSource("custom PyPI index", user_index)]
+        return [SyncSource("custom PyPI index", user_index, preserve_extra_indexes=True)]
 
     # 2. Explicit TUYAOPEN_PYPI_MIRROR override (backward compatibility).
     pypi_override = environ.get("TUYAOPEN_PYPI_MIRROR", "").strip()
@@ -154,11 +155,17 @@ def _build_uv_env(
     base_env: Dict[str, str],
     *,
     clear_index_vars: bool,
+    preserve_extra_indexes: bool = False,
     ide_mode: bool = False,
 ) -> Dict[str, str]:
     env = dict(base_env)
     if clear_index_vars:
-        for k in ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX", "UV_EXTRA_INDEX_URL"):
+        keys = (
+            ("UV_DEFAULT_INDEX", "UV_INDEX_URL")
+            if preserve_extra_indexes
+            else ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX", "UV_EXTRA_INDEX_URL")
+        )
+        for k in keys:
             env.pop(k, None)
     if not env.get("UV_HTTP_RETRIES", "").strip():
         env["UV_HTTP_RETRIES"] = DEFAULT_HTTP_RETRIES
@@ -422,6 +429,7 @@ def sync_dependencies(
             run_env = _build_uv_env(
                 base_env,
                 clear_index_vars=(source.index_url is not None),
+                preserve_extra_indexes=source.preserve_extra_indexes,
                 ide_mode=is_ide,
             )
 

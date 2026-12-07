@@ -702,7 +702,11 @@ def _shallow_branch_clone_into(
         if not ok:
             return False, out, stop_all
 
-    rc, out = _run_git_cmd(["checkout", "--detach", commit], cwd=staging_dir, env=env)
+    if not _is_full_sha(commit) and _is_remote_branch(staging_dir, commit):
+        checkout_args = ["checkout", "-B", commit, f"refs/remotes/origin/{commit}"]
+    else:
+        checkout_args = ["checkout", "--detach", commit]
+    rc, out = _run_git_cmd(checkout_args, cwd=staging_dir, env=env)
     if rc != 0:
         return False, out, _is_local_git_error(out)
     return True, "", False
@@ -1085,14 +1089,20 @@ target: {target}")
     attempts = get_mirror_attempt_order(remote_url, use_mirror=use_mirror)
     last_out = ""
 
-    # Phase 1: try shallow fetch across ALL candidate sources first so a lagging
+    # Phase 1: try targeted fetch across ALL candidate sources first so a lagging
     # Gitee mirror fails over cleanly to GitHub without destroying `.git/shallow`.
+    # Only pass `--depth 1` when the repository is ALREADY shallow; passing
+    # `--depth 1` on a full clone would unexpectedly truncate developer history.
+    repo_is_shallow = _is_shallow_repository(repo_path, git_dir=git_dir)
+    use_depth_1 = shallow and repo_is_shallow
     shallow_eligible = shallow and ((not _is_full_sha(target)) or git_supports_shallow_sha_fetch())
     shallow_outputs: Dict[bool, str] = {}
     if shallow_eligible:
         for idx, mirror in enumerate(attempts):
             env = build_git_env(use_mirror=mirror)
-            fetch_args = [*_protocol_v2_args(), "fetch", "--depth", "1"]
+            fetch_args = [*_protocol_v2_args(), "fetch"]
+            if use_depth_1:
+                fetch_args.extend(["--depth", "1"])
             if _is_full_sha(target):
                 fetch_args.append("--no-tags")
             fetch_args.extend(["origin", target])
@@ -1185,9 +1195,20 @@ def git_get_commit(repo_path):
     return repo.head.commit.hexsha
 
 
+def _is_strict_subpath(child_path: str, parent_path: str) -> bool:
+    """Return True if `child_path` resolves strictly inside `parent_path`."""
+    try:
+        abs_parent = os.path.realpath(parent_path)
+        abs_child = os.path.realpath(child_path)
+        return os.path.commonpath([abs_parent, abs_child]) == abs_parent and abs_child != abs_parent
+    except ValueError:
+        return False
+
+
 def _unshallow_or_clean_shallow_submodules(
     git_dir: str,
     env: Dict[str, str],
+    repo_root: Optional[str] = None,
 ) -> None:
     """Clear shallow boundaries left by a failed `--depth 1` submodule update.
 
@@ -1199,6 +1220,8 @@ def _unshallow_or_clean_shallow_submodules(
     modules_root = os.path.join(git_dir, "modules")
     if not os.path.isdir(modules_root):
         return
+
+    expected_root = repo_root or os.path.dirname(os.path.abspath(git_dir))
 
     shallow_gitdirs: List[str] = []
     for root, dirs, files in os.walk(modules_root):
@@ -1212,7 +1235,7 @@ def _unshallow_or_clean_shallow_submodules(
         )
         if rc_head != 0:
             # Half-initialized shallow module: remove both broken gitdir and
-            # its worktree pointer (if any) so full update clones cleanly.
+            # its worktree pointer (if strictly inside repo_root) so full update clones cleanly.
             rc_wt, wt_rel = _run_git_cmd(
                 ["--git-dir", mod_gitdir, "config", "--get", "core.worktree"],
                 env=env,
@@ -1223,7 +1246,7 @@ def _unshallow_or_clean_shallow_submodules(
                 else ""
             )
             _safe_rmtree(mod_gitdir)
-            if wt_abs and os.path.isdir(wt_abs):
+            if wt_abs and os.path.isdir(wt_abs) and _is_strict_subpath(wt_abs, expected_root):
                 _safe_rmtree(wt_abs)
             continue
 
@@ -1237,16 +1260,17 @@ def _unshallow_or_clean_shallow_submodules(
             ],
             env=env,
         )
-        rc_unsh, _ = _run_git_cmd(
+        rc_unsh, out_unsh = _run_git_cmd(
             [*_protocol_v2_args(), "--git-dir", mod_gitdir, "fetch", "--unshallow", "origin"],
             env=env,
         )
         if rc_unsh != 0:
-            # Fallback: remove stuck shallow boundary file if unshallow failed.
-            try:
-                os.remove(os.path.join(mod_gitdir, "shallow"))
-            except OSError:
-                pass
+            # Never unlink the `shallow` file when unshallow fails: doing so
+            # without the missing parent objects corrupts the object database
+            # and prevents a subsequent mirror fallback from unshallowing.
+            get_logger().warning(
+                f"Failed to unshallow submodule [{mod_gitdir}]: {out_unsh.strip()}"
+            )
 
 
 def download_submoudules(
@@ -1316,7 +1340,9 @@ def download_submoudules(
     for idx, mirror in enumerate(attempts):
         if shallow:
             _unshallow_or_clean_shallow_submodules(
-                repo.git_dir, env=build_git_env(use_mirror=mirror)
+                repo.git_dir,
+                env=build_git_env(use_mirror=mirror),
+                repo_root=repo_path,
             )
         full_cmd = [
             "git",

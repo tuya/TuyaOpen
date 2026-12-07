@@ -420,6 +420,108 @@ class TestRealGitShallowCloneAndCheckout(unittest.TestCase):
             leftovers = [n for n in os.listdir(tmp) if n.startswith(".broken_platform.tmp")]
             self.assertEqual(leftovers, [])
 
+    def test_git_checkout_on_full_repo_preserves_full_history(self):
+        """Regression test: git_checkout on an existing full clone must NOT pass
+        --depth 1 and truncate developer history."""
+        with tempfile.TemporaryDirectory() as tmp:
+            url, bare, work, commits = _create_bare_repo_with_commits(tmp, count=3)
+            full_clone = os.path.join(tmp, "full_platform")
+            _git(tmp, "clone", url, full_clone)
+            self.assertEqual(_git(full_clone, "rev-parse", "--is-shallow-repository"), "false")
+
+            # Push a 4th commit to bare origin.
+            with open(os.path.join(work, "file_4.txt"), "w", encoding="utf-8") as f:
+                f.write("commit 4\n")
+            _git(work, "add", ".")
+            _git(work, "commit", "-m", "commit 4")
+            new_sha = _git(work, "rev-parse", "HEAD")
+            _git(work, "push", bare, "master")
+
+            ok = util_git.git_checkout(full_clone, new_sha, use_mirror=False, retries=1, retry_delay=0)
+            self.assertTrue(ok)
+            self.assertEqual(_git(full_clone, "rev-parse", "HEAD"), new_sha)
+            self.assertEqual(_git(full_clone, "rev-parse", "--is-shallow-repository"), "false")
+            self.assertEqual(_git(full_clone, "rev-list", "--count", "HEAD"), "4")
+
+    def test_shallow_branch_clone_checks_out_remote_branch_as_commit_without_full_clone(self):
+        """Regression test: commit='<remote_branch>' in Tier 2 checks out the branch
+        after unshallow instead of failing `checkout --detach <branch>` and re-cloning."""
+        with tempfile.TemporaryDirectory() as tmp:
+            url, bare, work, _ = _create_bare_repo_with_commits(tmp, count=2)
+            _git(work, "checkout", "-b", "develop")
+            with open(os.path.join(work, "dev.txt"), "w", encoding="utf-8") as f:
+                f.write("dev branch\n")
+            _git(work, "add", ".")
+            _git(work, "commit", "-m", "dev commit")
+            dev_sha = _git(work, "rev-parse", "HEAD")
+            _git(work, "push", bare, "develop")
+
+            target = os.path.join(tmp, "dev_platform")
+            with patch.object(util_git, "_full_clone_into") as mock_full:
+                ok = util_git.git_clone(
+                    url,
+                    target,
+                    branch="master",
+                    commit="develop",
+                    use_mirror=False,
+                    retries=1,
+                    retry_delay=0,
+                )
+            self.assertTrue(ok)
+            mock_full.assert_not_called()
+            self.assertEqual(_git(target, "rev-parse", "HEAD"), dev_sha)
+            self.assertEqual(_git(target, "rev-parse", "--abbrev-ref", "HEAD"), "develop")
+
+    def test_unshallow_failure_preserves_shallow_file_and_checks_worktree_bounds(self):
+        """Regression test: failed fetch --unshallow must NOT unlink the shallow file,
+        and half-init cleanup must refuse to delete a worktree outside repo_root."""
+        with tempfile.TemporaryDirectory() as tmp:
+            url, _, _, _ = _create_bare_repo_with_commits(tmp, count=2)
+            repo_root = os.path.join(tmp, "super")
+            git_dir = os.path.join(repo_root, ".git")
+            mod_dir = os.path.join(git_dir, "modules", "sub")
+            wt_dir = os.path.join(repo_root, "sub")
+            os.makedirs(os.path.dirname(mod_dir), exist_ok=True)
+            _git(
+                tmp,
+                "-c", "protocol.file.allow=always",
+                "clone", "--separate-git-dir", mod_dir, "--depth", "1",
+                url, wt_dir,
+            )
+            shallow_file = os.path.join(mod_dir, "shallow")
+            self.assertTrue(os.path.isfile(shallow_file))
+
+            # Simulate network failure on `fetch --unshallow` (rc=128).
+            real_run = util_git._run_git_cmd
+
+            def fail_unshallow(args, *, cwd=None, env=None, stream=False):
+                if "--unshallow" in args:
+                    return 128, "fatal: unable to access gitee: timed out"
+                return real_run(args, cwd=cwd, env=env, stream=stream)
+
+            with patch.object(util_git, "_run_git_cmd", side_effect=fail_unshallow):
+                util_git._unshallow_or_clean_shallow_submodules(git_dir, env={}, repo_root=repo_root)
+
+            # Shallow boundary MUST stay intact so next mirror can unshallow cleanly.
+            self.assertTrue(os.path.isfile(shallow_file))
+
+            # Half-initialized module with core.worktree escaping repo_root must NOT delete outside dir.
+            outside_dir = os.path.join(tmp, "outside_precious")
+            os.makedirs(outside_dir)
+            marker = os.path.join(outside_dir, "keep.txt")
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write("keep")
+            bad_mod = os.path.join(git_dir, "modules", "bad")
+            os.makedirs(bad_mod)
+            _git(bad_mod, "init", "--bare")
+            _git(bad_mod, "config", "core.worktree", os.path.relpath(outside_dir, bad_mod))
+            with open(os.path.join(bad_mod, "shallow"), "w", encoding="utf-8") as f:
+                f.write("0" * 40 + "\n")
+
+            util_git._unshallow_or_clean_shallow_submodules(git_dir, env={}, repo_root=repo_root)
+            self.assertFalse(os.path.exists(bad_mod))
+            self.assertTrue(os.path.isfile(marker))
+
 
 class TestCliBuildDownloadPlatformIntegration(unittest.TestCase):
     def test_download_platform_passes_branch_and_commit_without_duplicate_checkout(self):
