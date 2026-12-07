@@ -61,6 +61,10 @@ config ENABLE_I2C
     bool "Enable I2C adapter"
     default y
 
+config ENABLE_RTC
+    bool "Enable RTC adapter"
+    default n
+
 config ENABLE_SPI
     bool "Enable SPI adapter"
     default y

@@ -1,0 +1,25 @@
+#ifndef UI_OTA_PAGE_H
+#define UI_OTA_PAGE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Call these functions from the LVGL task or with the display lock held. */
+typedef enum {
+    UI_OTA_IDLE, /* Check complete. The current version is the latest. */
+    UI_OTA_AVAILABLE,
+    UI_OTA_UPDATING,
+    UI_OTA_FAILED,
+    UI_OTA_CHECKING,
+} UI_OTA_STATE_T;
+
+void ui_ota_page_show(void);
+void ui_ota_page_hide(void);
+void ui_ota_set_state(UI_OTA_STATE_T state);
+/* Numeric dotted versions such as 1.0.0 or v1.0.0. NULL keeps that value. */
+bool ui_ota_set_versions(const char *current, const char *available);
+/* Reports progress and selects the updating view. */
+void ui_ota_set_progress(uint8_t progress);
+uint8_t ui_ota_get_progress(void);
+
+#endif

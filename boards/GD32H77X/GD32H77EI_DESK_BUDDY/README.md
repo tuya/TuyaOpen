@@ -34,19 +34,23 @@
 | `docs/PSRAM_PORTING.md` | APS6408L 八线 PSRAM 适配说明 |
 | `docs/psram/bsp_driver-main.zip` | PSRAM 参考驱动包 |
 
-## 调试期烧录
+## 烧录与 option bytes
 
-当前调试阶段临时使用 SWD：
-
-```text
-CONFIG_ENABLE_GD32H77X_FLASH_BACKEND_SWD=y
-```
-
-调试结束后、提交代码前必须恢复 DFU 默认后端：
+产线默认使用 DFU：
 
 ```text
 CONFIG_ENABLE_GD32H77X_FLASH_BACKEND_DFU=y
 ```
+
+DFU/SWD 烧录前会按布局擦除 ECNVM repair source
+`0x08700000..0x08720000` 并回读确认全 `0xFF`。H77 ROM 的 DfuSe leave
+不能可靠复位 MCU，产线必须提供外部 RESET 或受控断电上电。复位后平台启动
+代码负责迁移 `OBREPCTL_MDF=0xFE10FF3A`，再自动 system reset 启动应用。
+应用不包含 option-byte 逻辑。
+
+UART ROM ISP 当前不能擦除 ECNVM repair source；需要该步骤时必须使用 DFU
+或 SWD。完整规则见
+`platform/GD32H77X/docs/cnvm-repair-layout-policy.md`。
 
 ## 选择与构建
 

@@ -10,6 +10,9 @@
 
 #include "tuya_cloud_types.h"
 
+#define BOARD_FLASH_LED_NAME   "flash_led"
+#define BOARD_FLASH_LED_NAME_2 "flash_led_2"
+
 #ifdef __cplusplus
 extern "C" {
 #endif

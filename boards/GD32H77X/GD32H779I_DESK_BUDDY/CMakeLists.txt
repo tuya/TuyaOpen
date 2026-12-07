@@ -4,9 +4,15 @@
 #/
 
 set(MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
-get_filename_component(MODULE_NAME ${MODULE_PATH} NAME)
+get_filename_component(MODULE_NAME ${CMAKE_CURRENT_SOURCE_DIR} NAME)
 
-aux_source_directory(${MODULE_PATH} LIB_SRCS)
+set(LIB_SRCS
+    "${MODULE_PATH}/board_com_api.c"
+    "${MODULE_PATH}/tdd_power_deskbuddy.c"
+)
+if(CONFIG_ENABLE_GD32H779I_LED_WS2812_GPIO STREQUAL "y")
+    list(APPEND LIB_SRCS "${MODULE_PATH}/tdd_led_ws2812_gpio.c")
+endif()
 set(LIB_PUBLIC_INC ${MODULE_PATH})
 
 add_library(${MODULE_NAME})
@@ -15,6 +21,13 @@ target_sources(${MODULE_NAME}
     PRIVATE
         ${LIB_SRCS}
     )
+
+# Some board sources access the vendor peripheral registers directly.
+if(TOS_PROJECT_CHIP STREQUAL "GD32H77EIW")
+    target_compile_definitions(${MODULE_NAME} PRIVATE GD32H77EXW)
+elseif(TOS_PROJECT_CHIP STREQUAL "GD32H779IW")
+    target_compile_definitions(${MODULE_NAME} PRIVATE GD32H779XW)
+endif()
 
 target_include_directories(${MODULE_NAME}
     PRIVATE

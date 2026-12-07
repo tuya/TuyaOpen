@@ -1,33 +1,45 @@
 # Your Desk Buddy
 
-`your_desk_buddy` 是 GD32H779I_DESK_BUDDY 的本地外设自测应用。当前不连接云端 AI，
-首页只负责选择外设，点击任一设备会进入独立的测试详情页，再通过“开始”运行测试。
+面向 `GD32H77EI_DESK_BUDDY`（主控 `GD32H77EIW`）的桌面陪伴设备应用。应用基于
+TuyaOpen AI Chat 组件，使用 360 × 360 Watch UI，提供语音对话、配网、云校时、
+OTA、AI 识图、相册、2048、设置、RTC、SC7A20 动作识别和状态栏。
 
-测试任务在独立线程中执行，触摸回调只负责投递请求，避免相机采集、SD 挂载等阻塞操作卡住
-LVGL 界面。前后摄像头共享 DVP 总线，因此测试请求通过单线程队列串行执行。
+本项目由 `H77EI_Desk_Buddy_Port_20261202.zip` 的适配基线整理而来；原
+`your_desk_buddy` 外设自测代码已移除。板端只保留实际使用的 Watch UI，不再引入
+桌面模拟器和 `display2` 资源。
 
-Desk Buddy 从 AXISRAM 的预留空隙中划出约 304 KiB 作为板级摄像头帧内存池，并通过
-`tdl_camera_set_frame_mem_ops()` 接入 TDL。前后两路摄像头共用两个 320×240 YUV422
-帧缓冲：优先按独立帧依次分配，独立区不足时自动回退到两个共享帧循环分配。因此同一时刻
-只能打开一路摄像头；自测队列已经保证这一约束。帧内存不再占用通用堆。
+## 目录
 
-LED 目前由 `ENABLE_LED` 条件保护，默认关闭。使能后还需要板级注册可用的 LED TDD 设备。
-
-## 测试与关闭
-
-- 前后摄像头：采集通过后自动调用 `tdl_camera_dev_close()` 关闭。
-- SD 卡：读写校验完成后删除测试文件并调用 `tkl_fs_unmount()` 卸载。
-- 氛围灯：两路灯依次点亮，测试结束后切灭并调用 `tdl_led_close()` 关闭。
-- 加速度计：读取成功后自动调用 `tdl_motion_close()` 关闭。
-- 编码器：测试通过后保持打开，以便详情页持续显示位置和按键状态；点击“停止并关闭”或返回首页时关闭。
-
-详情页的“停止并关闭”会取消正在运行的测试，并等待对应 worker 完成资源清理。无论测试是通过、失败还是被停止，返回首页前都会关闭本次测试打开的外设。
+| 路径 | 用途 |
+| --- | --- |
+| `src/tuya_main.c` | 应用入口、Tuya IoT、网络和云端事件 |
+| `src/desk_buddy_chat.c` | Desk Buddy 聊天入口、音频和事件分发 |
+| `src/desk_buddy_mode.c` | Desk Buddy 自定义 HOLD 模式状态机 |
+| `src/desk_buddy_ui.c` | UI、编码器、电源和业务状态桥接 |
+| `src/desk_buddy_camera.c` | OV5640 预览、拍照和 AI 识图 |
+| `src/desk_buddy_motion.c` | SC7A20 动作识别 |
+| `src/ui/` | Watch UI 页面、组件、字体和动画资源 |
+| `config/GD32H77EI_DESK_BUDDY.config` | 应用板型配置 |
+| `docs/` | H77EI 外设与 Watch UI 导航说明 |
 
 ## 编译
 
+从仓库根目录初始化环境后执行：
+
 ```bash
+. ./export.sh
 cd apps/tuya.ai/your_desk_buddy
-tos.py config choice -c GD32H779I_DESK_BUDDY.config
+tos.py config choice -c GD32H77EI_DESK_BUDDY.config
 tos.py build
-tos.py flash
 ```
+
+构建摘要中的板型和芯片应为 `GD32H77EI_DESK_BUDDY` 和 `GD32H77EIW`。
+产物位于 `dist/your_desk_buddy_<版本>/`。
+
+设备授权通过 CLI 写入，或在本地创建不入库的
+`include/tuya_config_secrets.h`。产品 PID 使用 `CONFIG_TUYA_PRODUCT_ID` 配置。
+
+## 当前整理范围
+
+本次先建立可继续维护的板端应用基线，保留适配包中的功能。后续再按约定继续统一
+代码分层、命名、事件流、错误处理和 UI 视觉与交互效果。

@@ -6,24 +6,32 @@
  */
 
 #include "board_com_api.h"
+#include "tdd_power_deskbuddy.h"
 #include "tal_api.h"
+#include "gd32h77x_78x.h"
 #include "tkl_gpio.h"
-#include "tkl_memory.h"
 #include "tkl_pinmux.h"
 #if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1)
 #include "tdd_disp_st77916.h"
 #endif
 #include "tdd_audio_ty_uart.h"
 #include "tdd_button_gpio.h"
-#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1)
-#include "image_album.h"
-#endif
-
+#include "tdd_led_ws2812_gpio.h"
 #define BOARD_LCD_WIDTH                 360U
 #define BOARD_LCD_HEIGHT                360U
 #define BOARD_LCD_QSPI_PORT             TUYA_QSPI_NUM_0
-/* Validated stable LCD QSPI clock. 75 MHz caused corrupted frames on this board. */
-#define BOARD_LCD_QSPI_CLK_HZ           46875000U
+#define BOARD_LCD_QSPI_CLK_HZ            46875000U
+#define BOARD_LCD_CS_PIN                TUYA_GPIO_NUM_36 /* PC4 */
+#define BOARD_LCD_RST_PIN               TUYA_GPIO_NUM_94 /* PF14 */
+#define BOARD_LCD_BL_PIN                TUYA_GPIO_NUM_118 /* PH6 */
+#define BOARD_LCD_SCK_PIN               TUYA_GPIO_NUM_76  /* PE12 */
+#define BOARD_LCD_IO0_PIN               TUYA_GPIO_NUM_78  /* PE14 */
+#define BOARD_LCD_IO1_PIN               TUYA_GPIO_NUM_77  /* PE13 */
+#define BOARD_LCD_IO2_PIN               TUYA_GPIO_NUM_73  /* PE9 */
+#define BOARD_LCD_IO3_PIN               TUYA_GPIO_NUM_74  /* PE10 */
+#define BOARD_LCD_DCX_PIN               TUYA_GPIO_NUM_117 /* PH5, held high */
+#define BOARD_LCD_TE_PIN                TUYA_GPIO_NUM_79  /* PE15, input only */
+#define BOARD_FLASH_LED_PIN             TUYA_GPIO_NUM_71 /* PE7, WS2812 data */
 
 /* Voice module UART2 is cross-connected to GD32 UART3:
  * voice TX -> PD0/UART3_RX, voice RX <- PD1/UART3_TX. */
@@ -32,9 +40,6 @@
 #define BOARD_AUDIO_UART_TX_PIN        TUYA_GPIO_NUM_49 /* PD1 */
 #define BOARD_AUDIO_SPK_FLOW_PIN       TUYA_GPIO_NUM_15 /* PA15 */
 #define BOARD_AUDIO_BAUDRATE           1000000U
-#define BOARD_LCD_CS_PIN                TUYA_GPIO_NUM_36 /* PC4 */
-#define BOARD_LCD_RST_PIN               TUYA_GPIO_NUM_94 /* PF14 */
-#define BOARD_LCD_BL_PIN                TUYA_GPIO_NUM_118 /* PH6 */
 
 #if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1)
 #define BOARD_BUTTON_PIN                TUYA_GPIO_NUM_0   /* PA0 */
@@ -56,7 +61,7 @@
 #define BOARD_MOTION_I2C_SDA_PIN        TUYA_GPIO_NUM_120 /* PH8 */
 #define BOARD_MOTION_INT1_PIN           TUYA_GPIO_NUM_92  /* PF12 */
 #define BOARD_MOTION_I2C_ADDR           0x19U
-#define BOARD_MOTION_I2C_SPEED_HZ       400000U
+#define BOARD_MOTION_I2C_SPEED_HZ       100000U
 #endif
 
 #if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && \
@@ -72,6 +77,7 @@
 #define BOARD_CAMERA_CN3_RST_PIN    TUYA_GPIO_NUM_98 /* PG2 */
 #define BOARD_CAMERA_CN4_RST_PIN    TUYA_GPIO_NUM_10 /* PA10 */
 #define BOARD_CAMERA_PWR_PIN        TUYA_GPIO_NUM_101 /* PG5 */
+
 
 
 #endif
@@ -147,6 +153,21 @@ static OPERATE_RET __board_register_display(void)
     OPERATE_RET rt = OPRT_OK;
 
 #if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(DISPLAY_NAME)
+    TUYA_GPIO_BASE_CFG_T bl_off_cfg = {
+        .mode = TUYA_GPIO_PUSH_PULL,
+        .direct = TUYA_GPIO_OUTPUT,
+        .level = TUYA_GPIO_LEVEL_LOW,
+    };
+    TUYA_GPIO_BASE_CFG_T dcx_cfg = {
+        .mode = TUYA_GPIO_PUSH_PULL,
+        .direct = TUYA_GPIO_OUTPUT,
+        .level = TUYA_GPIO_LEVEL_HIGH,
+    };
+    TUYA_GPIO_BASE_CFG_T te_cfg = {
+        .mode = TUYA_GPIO_FLOATING,
+        .direct = TUYA_GPIO_INPUT,
+        .level = TUYA_GPIO_LEVEL_NONE,
+    };
     DISP_QSPI_DEVICE_CFG_T display_cfg = {
         .width = BOARD_LCD_WIDTH,
         .height = BOARD_LCD_HEIGHT,
@@ -160,7 +181,7 @@ static OPERATE_RET __board_register_display(void)
         .spi_clk = BOARD_LCD_QSPI_CLK_HZ,
         .mode = TUYA_QSPI_MODE0,
         .data_lines = TUYA_QSPI_4WIRE,
-        .te_pin = TUYA_GPIO_NUM_79, /* PE15 */
+        .te_pin = TUYA_GPIO_NUM_MAX,
         .te_active_level = TUYA_GPIO_LEVEL_HIGH,
         .bl = {
             .type = TUYA_DISP_BL_TP_GPIO,
@@ -178,11 +199,40 @@ static OPERATE_RET __board_register_display(void)
         .te_wait_div = 1U,
     };
 
+    const TUYA_MUL_PIN_CFG_T lcd_pins[] = {
+        {BOARD_LCD_SCK_PIN, TUYA_QSPI0_SCK},
+        {BOARD_LCD_IO0_PIN, TUYA_QSPI0_IO0},
+        {BOARD_LCD_IO1_PIN, TUYA_QSPI0_IO1},
+        {BOARD_LCD_IO2_PIN, TUYA_QSPI0_IO2},
+        {BOARD_LCD_IO3_PIN, TUYA_QSPI0_IO3},
+    };
+    /* Keep PH6 low until the startup screen is ready. */
+    rt = tkl_gpio_init(BOARD_LCD_BL_PIN, &bl_off_cfg);
+    if (rt != OPRT_OK) {
+        return rt;
+    }
+    rt = tkl_gpio_init(BOARD_LCD_DCX_PIN, &dcx_cfg);
+    if (rt != OPRT_OK) {
+        return rt;
+    }
+    rt = tkl_gpio_init(BOARD_LCD_TE_PIN, &te_cfg);
+    if (rt != OPRT_OK) {
+        return rt;
+    }
+    /* TKL updates its routing table before the display opens the bus. */
+    for (uint32_t i = 0U; i < sizeof(lcd_pins) / sizeof(lcd_pins[0]); ++i) {
+        rt = tkl_io_pinmux_config(lcd_pins[i].pin, lcd_pins[i].pin_func);
+        if (rt != OPRT_OK) {
+            return rt;
+        }
+    }
+    PR_DEBUG("LCD R48: ST77916 360x360 Mode0 1-1-4; CS=PC4 RST=PF14 BL=PH6");
     rt = tdd_disp_qspi_st77916_register(DISPLAY_NAME, &display_cfg);
 #endif
 
     return rt;
 }
+
 
 static OPERATE_RET __board_register_tp(void)
 {
@@ -201,7 +251,6 @@ static OPERATE_RET __board_register_tp(void)
             .x_max = BOARD_TP_WIDTH,
             .y_max = BOARD_TP_HEIGHT,
             .flags = {
-                /* Match 77E: report native coordinates; LVGL owns display rotation. */
                 .swap_xy = 0,
                 .mirror_x = 0,
                 .mirror_y = 0,
@@ -209,11 +258,14 @@ static OPERATE_RET __board_register_tp(void)
         },
     };
 
+    PR_DEBUG("Touch: CST816x I2C2 RST=PH3, %s; native coordinates",
+             BOARD_TP_INTR_PIN < TUYA_GPIO_NUM_MAX ? "PH4/EXTI4 falling edge" : "I2C polling");
     rt = tdd_tp_i2c_cst816x_register(DISPLAY_NAME, &tp_cfg);
 #endif
 
     return rt;
 }
+
 
 static OPERATE_RET __board_register_encoder(void)
 {
@@ -225,20 +277,22 @@ static OPERATE_RET __board_register_encoder(void)
         .pin_b = BOARD_ENCODER_B_PIN,
         .pin_button = BOARD_ENCODER_BUTTON_PIN,
         .pin_mode = TUYA_GPIO_PULLDOWN,
-        .button_pin_mode = TUYA_GPIO_PULLDOWN,
+        .button_pin_mode = TUYA_GPIO_FLOATING,
         .button_active_level = TUYA_GPIO_LEVEL_HIGH,
         .button_enabled = true,
-        .debounce_ms = 10U,
+        .debounce_ms = 20U,
         .steps_per_detent = 4U,
         .reverse = true,
         .irq_enabled = false,
     };
 
     rt = tdd_encoder_gpio_register(ENCODER_NAME, &encoder_cfg);
+    PR_DEBUG("Encoder: PH9/A PB12/B pulldown; PA0 button HIGH, no pulls, 20ms debounce");
 #endif
 
     return rt;
 }
+
 
 static OPERATE_RET __board_register_button(void)
 {
@@ -273,7 +327,7 @@ static OPERATE_RET __board_register_motion(void)
         .addr = BOARD_MOTION_I2C_ADDR,
         .speed_hz = BOARD_MOTION_I2C_SPEED_HZ,
         .int1_pin = BOARD_MOTION_INT1_PIN,
-        .int1_active_level = TUYA_GPIO_LEVEL_LOW,
+        .int1_active_level = TUYA_GPIO_LEVEL_HIGH,
         .int1_enabled = true,
     };
 
@@ -348,33 +402,81 @@ static OPERATE_RET __board_register_camera(void)
     return rt;
 }
 
-#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1) && \
-    defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
-static OPERATE_RET __board_register_image_album_memory(void)
+static OPERATE_RET __board_register_power(void)
 {
-    const IMAGE_ALBUM_MEM_OPS_T ops = {
-        .alloc = tkl_system_psram_malloc,
-        .free  = tkl_system_psram_free,
-        .copy  = tkl_system_psram_memcpy,
+    static const TDD_POWER_DESKBUDDY_CFG_T cfg = {
+        .adc_num = TUYA_ADC_NUM_2,
+        .adc_ch = 8U, /* PF6, ADC2_IN8 */
+        .ref_mv = 3300U,
+        .samples = 4U,
+        .divider_ratio = 2.0f,
+        .charge_pin = TUYA_GPIO_NUM_68, /* PE4 */
+        .charge_active = TUYA_GPIO_LEVEL_LOW,
+        .info = {
+            .battery = {
+                .v_full_mv = 4200U,
+                .v_empty_mv = 3300U,
+                .v_low_mv = 3500U,
+                .v_critical_mv = 3300U,
+            },
+        },
     };
 
-    return image_album_mem_ops_register(&ops);
+    return tdd_power_deskbuddy_register(POWER_NAME, &cfg);
 }
-#endif
+
+static OPERATE_RET __board_register_ws2812(void)
+{
+    const TUYA_GPIO_BASE_CFG_T idle_cfg = {
+        .mode = TUYA_GPIO_PUSH_PULL,
+        .direct = TUYA_GPIO_OUTPUT,
+        .level = TUYA_GPIO_LEVEL_LOW,
+    };
+    const TDD_LED_WS2812_GPIO_CHAIN_CFG_T chain_cfg = {
+        .pin = BOARD_FLASH_LED_PIN,
+        .cpu_hz = SystemCoreClock,
+        .pixel_count = 2U,
+        .order = TDD_LED_WS2812_GPIO_ORDER_GRB,
+    };
+    const TDD_LED_WS2812_GPIO_PIXEL_CFG_T pixel0_cfg = {
+        .pixel_index = 0U,
+        .red = 64U,
+        .green = 64U,
+        .blue = 64U,
+    };
+    const TDD_LED_WS2812_GPIO_PIXEL_CFG_T pixel1_cfg = {
+        .pixel_index = 1U,
+        .red = 64U,
+        .green = 64U,
+        .blue = 64U,
+    };
+    TDD_LED_WS2812_GPIO_CHAIN_T *chain = NULL;
+    OPERATE_RET rt;
+
+    rt = tkl_gpio_init(BOARD_FLASH_LED_PIN, &idle_cfg);
+    if (rt != OPRT_OK) return rt;
+
+    chain = tdd_led_ws2812_gpio_chain_create(&chain_cfg);
+    if (chain == NULL) return OPRT_MALLOC_FAILED;
+
+    rt = tdd_led_ws2812_gpio_register(chain, BOARD_FLASH_LED_NAME, &pixel0_cfg);
+    if (rt != OPRT_OK) return rt;
+    return tdd_led_ws2812_gpio_register(chain, BOARD_FLASH_LED_NAME_2, &pixel1_cfg);
+}
 
 OPERATE_RET board_register_hardware(void)
 {
     OPERATE_RET rt = OPRT_OK;
 
-#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1) && \
-    defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
-    TUYA_CALL_ERR_RETURN(__board_register_image_album_memory());
-#endif
-
     /* CH9114 channel 1 is wired to USART0 PF4/PF5. Keep the TKL chat UART
      * on the same route as the platform console; PA10 is camera reset here. */
     TUYA_CALL_ERR_RETURN(tkl_io_pinmux_config(TUYA_GPIO_NUM_84, TUYA_UART0_TX));
     TUYA_CALL_ERR_RETURN(tkl_io_pinmux_config(TUYA_GPIO_NUM_85, TUYA_UART0_RX));
+
+    rt = __board_register_power();
+    if (rt != OPRT_OK) {
+        return rt;
+    }
 
     rt = __board_register_audio();
     if (rt != OPRT_OK) {
@@ -383,6 +485,7 @@ OPERATE_RET board_register_hardware(void)
 
     rt = __board_register_display();
     if (rt != OPRT_OK) {
+        PR_ERR("LCD registration failed: %d", rt);
         return rt;
     }
 
@@ -407,6 +510,11 @@ OPERATE_RET board_register_hardware(void)
     }
 
     rt = __board_register_motion();
+    if (rt != OPRT_OK) {
+        return rt;
+    }
+
+    rt = __board_register_ws2812();
     if (rt != OPRT_OK) {
         return rt;
     }

@@ -1,0 +1,14 @@
+/** @brief Setting subpages. Call from the LVGL task or with the display lock. */
+#ifndef UI_LEVEL_PAGE_H
+#define UI_LEVEL_PAGE_H
+#include "lvgl.h"
+
+typedef enum { UI_LEVEL_VOLUME, UI_LEVEL_BRIGHTNESS, UI_LEVEL_COUNT } UI_LEVEL_KIND_T;
+typedef void (*UI_LEVEL_CHANGED_CB)(UI_LEVEL_KIND_T kind, uint8_t value);
+
+void ui_level_page_show(UI_LEVEL_KIND_T kind);
+void ui_level_page_hide(void);
+void ui_level_page_set_value(UI_LEVEL_KIND_T kind, uint8_t value);
+uint8_t ui_level_page_get_value(UI_LEVEL_KIND_T kind);
+void ui_level_page_set_changed_cb(UI_LEVEL_CHANGED_CB callback);
+#endif

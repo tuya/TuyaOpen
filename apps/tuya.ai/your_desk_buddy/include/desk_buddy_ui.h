@@ -1,21 +1,15 @@
-/**
- * @file desk_buddy_ui.h
- * @brief Desk Buddy self-test UI.
- *
- * @copyright Copyright (c) 2021-2026 Tuya Inc. All Rights Reserved.
- */
+#ifndef DESK_BUDDY_UI_H
+#define DESK_BUDDY_UI_H
 
-#ifndef _DESK_BUDDY_UI_H_
-#define _DESK_BUDDY_UI_H_
+#include "ai_user_event.h"
 
-#ifdef __cplusplus
-extern "C" {
+OPERATE_RET desk_buddy_ui_power_start(void);
+OPERATE_RET desk_buddy_ui_init(const char *product_id, const char *uuid);
+void desk_buddy_ui_set_online(bool online);
+void desk_buddy_ui_pairing_token_received(void);
+void desk_buddy_ui_sync_volume(void);
+void desk_buddy_ui_ota_available(const char *version);
+void desk_buddy_ui_chat_event(const AI_NOTIFY_EVENT_T *event);
+void desk_buddy_ui_set_camera_connector(unsigned connector);
+
 #endif
-
-void desk_buddy_ui_create(void);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif /* _DESK_BUDDY_UI_H_ */
