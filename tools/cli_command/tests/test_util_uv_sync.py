@@ -28,6 +28,28 @@ class TestUvSyncSourceSelection(unittest.TestCase):
         )
         self.assertEqual(len(sources_idx), 1)
         self.assertEqual(sources_idx[0].index_url, "https://pypi.internal.local/simple")
+        self.assertTrue(sources_idx[0].preserve_extra_indexes)
+
+    def test_custom_index_preserves_extra_index_vars_while_builtin_mirror_clears_them(self):
+        base = {
+            "UV_DEFAULT_INDEX": "https://pypi.corp.local/simple",
+            "UV_INDEX_URL": "https://legacy.corp.local/simple",
+            "UV_EXTRA_INDEX_URL": "https://extra.corp.local/simple",
+            "UV_INDEX": "extra2=https://extra2.corp.local/simple",
+        }
+        custom_env = util_uv_sync._build_uv_env(
+            base, clear_index_vars=True, preserve_extra_indexes=True
+        )
+        self.assertNotIn("UV_DEFAULT_INDEX", custom_env)
+        self.assertNotIn("UV_INDEX_URL", custom_env)
+        self.assertEqual(custom_env.get("UV_EXTRA_INDEX_URL"), "https://extra.corp.local/simple")
+        self.assertEqual(custom_env.get("UV_INDEX"), "extra2=https://extra2.corp.local/simple")
+
+        mirror_env = util_uv_sync._build_uv_env(
+            base, clear_index_vars=True, preserve_extra_indexes=False
+        )
+        for k in ("UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_INDEX"):
+            self.assertNotIn(k, mirror_env)
 
     def test_custom_env_isolated_from_process_os_environ(self):
         with patch.dict(os.environ, {"OPEN_COUNTRY_CODE": "China"}, clear=True):

@@ -172,6 +172,7 @@ set "TUYA_DEACTIVATE_BAT=%TEMP%\tuya_deactivate_%TUYA_SID%.bat"
 >>"%TUYA_DEACTIVATE_BAT%" echo set "TUYAOPEN_ENV_ACTIVE="
 >>"%TUYA_DEACTIVATE_BAT%" echo if defined _OLD_TUYA_COUNTRY_CODE (set "OPEN_COUNTRY_CODE=%%_OLD_TUYA_COUNTRY_CODE%%") else (set "OPEN_COUNTRY_CODE=")
 >>"%TUYA_DEACTIVATE_BAT%" echo set "_OLD_TUYA_COUNTRY_CODE="
+>>"%TUYA_DEACTIVATE_BAT%" echo set "_TUYA_EXPORTED_COUNTRY_CODE="
 >>"%TUYA_DEACTIVATE_BAT%" echo if defined _OLD_TUYA_CMD_PROMPT prompt %%_OLD_TUYA_CMD_PROMPT%%
 >>"%TUYA_DEACTIVATE_BAT%" echo set "_OLD_TUYA_CMD_PROMPT="
 >>"%TUYA_DEACTIVATE_BAT%" echo echo TuyaOpen environment deactivated. Re-enter: export.bat

@@ -2128,32 +2128,39 @@ function Invoke-TuyaUvSyncHelper {
         '--uv', $UvExe,
         '--project-root', $Root,
         '--venv-python', $VenvPython
-    ) | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }
+    ) | ForEach-Object {
+        $escaped = ($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1'
+        '"' + $escaped + '"'
+    }
     $psi.Arguments = ($quotedArgs -join ' ')
 
     $proc = [System.Diagnostics.Process]::new()
-    $proc.StartInfo = $psi
-    if (-not $proc.Start()) { return 1 }
+    try {
+        $proc.StartInfo = $psi
+        if (-not $proc.Start()) { return 1 }
 
-    $outTask = $proc.StandardOutput.ReadToEndAsync()
-    while (-not $proc.StandardError.EndOfStream) {
-        $line = $proc.StandardError.ReadLine()
-        if ($null -ne $line) {
-            Add-TuyaUvDiagLine -Line $line
-            [Console]::Error.WriteLine($line)
-        }
-    }
-    $proc.WaitForExit()
-    $extraOut = $outTask.GetAwaiter().GetResult()
-    if ($extraOut) {
-        foreach ($l in ($extraOut -split "`r?`n")) {
-            if ($l) {
-                Add-TuyaUvDiagLine -Line $l
-                [Console]::Error.WriteLine($l)
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        while (-not $proc.StandardError.EndOfStream) {
+            $line = $proc.StandardError.ReadLine()
+            if ($null -ne $line) {
+                Add-TuyaUvDiagLine -Line $line
+                [Console]::Error.WriteLine($line)
             }
         }
+        $proc.WaitForExit()
+        $extraOut = $outTask.GetAwaiter().GetResult()
+        if ($extraOut) {
+            foreach ($l in ($extraOut -split "`r?`n")) {
+                if ($l) {
+                    Add-TuyaUvDiagLine -Line $l
+                    [Console]::Error.WriteLine($l)
+                }
+            }
+        }
+        return $proc.ExitCode
+    } finally {
+        $proc.Dispose()
     }
-    return $proc.ExitCode
 }
 
 function Invoke-TuyaSetupVenv {
@@ -2481,6 +2488,7 @@ function Write-TuyaCmdEnvBat {
         "set `"OPEN_SDK_MAKE=$($env:OPEN_SDK_MAKE)`"",
         "set `"VIRTUAL_ENV=$($env:VIRTUAL_ENV)`"",
         "set `"OPEN_COUNTRY_CODE=$($env:OPEN_COUNTRY_CODE)`"",
+        "set `"_TUYA_EXPORTED_COUNTRY_CODE=$($env:_TUYA_EXPORTED_COUNTRY_CODE)`"",
         'set "PYTHONHOME="',
         'set "TUYAOPEN_ENV_ACTIVE=1"'
     ) | Set-Content -LiteralPath $OutputPath -Encoding ASCII

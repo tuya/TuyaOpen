@@ -87,7 +87,17 @@ class TestRegionProbeDecision(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-        with patch.object(util_region._PROBE_OPENER, "open", return_value=_DummyResp(200)):
+        class _DummyOpener:
+            def __init__(self, *, ret=None, err=None):
+                self._ret = ret
+                self._err = err
+
+            def open(self, req, timeout=None):
+                if self._err is not None:
+                    raise self._err
+                return self._ret
+
+        with patch.object(util_region, "_build_probe_opener", return_value=_DummyOpener(ret=_DummyResp(200))):
             ms = util_region._probe_single_url("https://github.com", timeout=0.5)
             self.assertIsNotNone(ms)
             self.assertGreaterEqual(ms, 0.0)
@@ -95,7 +105,7 @@ class TestRegionProbeDecision(unittest.TestCase):
         # 301/302 (non-redirected) and 403 prove target reachability.
         for ok_code in (301, 302, 403):
             http_err = urllib.error.HTTPError("https://github.com", ok_code, "OK-ish", {}, None)
-            with patch.object(util_region._PROBE_OPENER, "open", side_effect=http_err):
+            with patch.object(util_region, "_build_probe_opener", return_value=_DummyOpener(err=http_err)):
                 self.assertIsNotNone(
                     util_region._probe_single_url("https://github.com", timeout=0.5),
                     msg=f"status {ok_code} should count as reachable",
@@ -104,14 +114,32 @@ class TestRegionProbeDecision(unittest.TestCase):
         # 407 proxy auth and 5xx (502/503/504) must NOT count as fast reachable.
         for bad_code in (407, 500, 502, 503, 504):
             http_err = urllib.error.HTTPError("https://github.com", bad_code, "Proxy Error", {}, None)
-            with patch.object(util_region._PROBE_OPENER, "open", side_effect=http_err):
+            with patch.object(util_region, "_build_probe_opener", return_value=_DummyOpener(err=http_err)):
                 self.assertIsNone(
                     util_region._probe_single_url("https://github.com", timeout=0.5),
                     msg=f"status {bad_code} must be rejected as unreachable",
                 )
 
-        with patch.object(util_region._PROBE_OPENER, "open", side_effect=urllib.error.URLError("dns fail")):
+        with patch.object(
+            util_region,
+            "_build_probe_opener",
+            return_value=_DummyOpener(err=urllib.error.URLError("dns fail")),
+        ):
             self.assertIsNone(util_region._probe_single_url("https://github.com", timeout=0.5))
+
+    def test_probe_opener_reflects_proxy_env_changes(self):
+        import urllib.request
+
+        with patch.dict(os.environ, {}, clear=True):
+            op1 = util_region._build_probe_opener()
+            ph1 = [h for h in op1.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            self.assertEqual(ph1, [])
+
+        with patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:7890"}, clear=True):
+            op2 = util_region._build_probe_opener()
+            ph2 = [h for h in op2.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            self.assertEqual(len(ph2), 1)
+            self.assertEqual(ph2[0].proxies.get("https"), "http://127.0.0.1:7890")
 
     def test_probe_endpoints_runs_concurrently(self):
         def fake_single(url, timeout=1.5):
@@ -273,6 +301,39 @@ class TestRegionCacheAndProxyInvalidation(unittest.TestCase):
         env_os = dict(os.environ, OPEN_COUNTRY_CODE="Other")
         out_os = subprocess.check_output([sys.executable, script], env=env_os, text=True).strip()
         self.assertEqual(out_os, "2")
+
+    def test_auto_exported_country_code_does_not_bypass_cache_or_reprobe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Simulate export.sh warm start exporting OPEN_COUNTRY_CODE + _TUYA_EXPORTED_COUNTRY_CODE.
+            env = {
+                "OPEN_COUNTRY_CODE": "China",
+                "_TUYA_EXPORTED_COUNTRY_CODE": "China",
+                "HTTPS_PROXY": "http://127.0.0.1:7890",
+            }
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(util_region, "probe_endpoints", return_value=(80.0, 200.0)) as probe:
+                res = util_region.detect_region(cache_dir=tmp, allow_network=True)
+                self.assertEqual(res.region, "Other")
+                self.assertEqual(res.source, "probe")
+                self.assertEqual(probe.call_count, 1)
+
+            # User explicitly overrides OPEN_COUNTRY_CODE to a different value -> Layer 1 wins.
+            env_user = {
+                "OPEN_COUNTRY_CODE": "Other",
+                "_TUYA_EXPORTED_COUNTRY_CODE": "China",
+            }
+            with patch.dict(os.environ, env_user, clear=True), \
+                    patch.object(util_region, "probe_endpoints") as probe_unused:
+                res2 = util_region.detect_region(cache_dir=tmp, allow_network=True)
+                self.assertEqual(res2.region, "Other")
+                self.assertEqual(res2.source, "env")
+                probe_unused.assert_not_called()
+
+    def test_resolve_cache_file_honors_custom_env_sdk_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {}, clear=True):
+                path = util_region._resolve_cache_file(None, env={"OPEN_SDK_ROOT": tmp})
+                self.assertEqual(path, os.path.join(tmp, ".cache", util_region.CACHE_FILENAME))
 
 
 if __name__ == "__main__":

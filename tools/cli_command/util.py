@@ -291,11 +291,16 @@ def export_country_code(allow_network: bool = True) -> str:
     network. "" is indistinguishable from unset, so export a definite
     value; a child treats any non-empty value as authoritative.
     '''
+    prev_cc = os.environ.get("OPEN_COUNTRY_CODE", "")
+    prev_exported = os.environ.get("_TUYA_EXPORTED_COUNTRY_CODE", "")
+    user_explicit = bool(prev_cc and prev_cc != prev_exported)
     if allow_network:
         code = get_country_code() or util_region.REGION_OTHER
     else:
         code = get_country_code(allow_network=False) or util_region.REGION_OTHER
     os.environ["OPEN_COUNTRY_CODE"] = code
+    if not user_explicit:
+        os.environ["_TUYA_EXPORTED_COUNTRY_CODE"] = code
     return code
 
 
