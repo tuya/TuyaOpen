@@ -1651,6 +1651,22 @@ tuya_iot_client_t *tuya_iot_client_get(void)
  * @return true if the device is connected to the Tuya IoT cloud, false
  * otherwise.
  */
+int tuya_iot_reset_upgrade_detect_timer(int time_ms)
+{
+    tuya_iot_client_t *client = s_iot_client_solo;
+
+    if (time_ms < 0 || client == NULL || client->check_upgrade_timer == NULL) {
+        return OPRT_INVALID_PARM;
+    }
+    if (!tuya_mqtt_connected(&client->mqctx)) {
+        return OPRT_COM_ERROR;
+    }
+
+    /* Reuse the SDK timer task so MATOP/MQTT access remains serialized. */
+    uint32_t delay_ms = time_ms == 0 ? 1U : (uint32_t)time_ms;
+    return tal_sw_timer_start(client->check_upgrade_timer, delay_ms, TAL_TIMER_ONCE);
+}
+
 bool tuya_iot_is_connected(void)
 {
     return tuya_mqtt_connected(&s_iot_client_solo->mqctx);

@@ -45,6 +45,11 @@ event name max length is 16, EVENT_NAME_MAX_LEN is defined in tal_event.h
 #define EVENT_AI_CLIENT_RUN   "ai.client.run"   // ai client run
 #define EVENT_AI_CLIENT_CLOSE "ai.client.close" // ai client close
 
+#define EVENT_OTA_START_NOTIFY    "ota.start"
+#define EVENT_OTA_PROCESS_NOTIFY  "ota.process"
+#define EVENT_OTA_FAILED_NOTIFY   "ota.failed"
+#define EVENT_OTA_FINISHED_NOTIFY "ota.finished"
+
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/

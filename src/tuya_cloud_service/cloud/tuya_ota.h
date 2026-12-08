@@ -81,6 +81,11 @@ typedef struct {
 typedef void (*tuya_ota_event_cb_t)(tuya_ota_msg_t *msg, tuya_ota_event_t *event);
 
 typedef struct {
+    tuya_ota_msg_t *msg;
+    uint8_t progress;
+} tuya_ota_event_data_t;
+
+typedef struct {
     void *client;
     tuya_ota_event_cb_t event_cb;
     size_t range_size;

@@ -441,6 +441,20 @@ tuya_iot_client_t *tuya_iot_client_get(void);
 bool tuya_iot_is_connected(void);
 
 /**
+ * @brief Resets the next silent firmware upgrade detection time.
+ *
+ * This matches the TuyaOS AI application-facing upgrade detection API. The
+ * detection worker queries the silent upgrade task and, when a firmware task
+ * exists, follows the normal automatic download flow. Ordinary upgrade tasks
+ * remain MQTT-notification driven.
+ *
+ * @param time_ms Delay before the next detection. Zero is treated as soon as
+ *                possible (1 ms).
+ * @return OPRT_OK if the detection was scheduled, otherwise an error code.
+ */
+int tuya_iot_reset_upgrade_detect_timer(int time_ms);
+
+/**
  * @brief Dispatches an event for the Tuya IoT client.
  *
  * This function is responsible for dispatching an event for the Tuya IoT

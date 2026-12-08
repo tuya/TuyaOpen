@@ -28,6 +28,7 @@ typedef struct {
     tuya_ota_event_t event;
     uint8_t channel;
     uint8_t progress_percent;
+    uint8_t event_progress;
     uint8_t start_notified;
     THREAD_HANDLE upgrade_thrd;
     TKL_HASH_HANDLE sha256;
@@ -38,10 +39,18 @@ int tuya_ota_upgrade_progress_report(tuya_ota_t *handle, int percent);
 
 static tuya_ota_t *s_ota_ctx;
 
+static void publish_ota_event(const char *name, tuya_ota_t *ota, uint8_t progress)
+{
+    tuya_ota_event_data_t data = {
+        .msg = &ota->msg,
+        .progress = progress,
+    };
+    tal_event_publish(name, &data);
+}
+
 static void file_download_event_cb(http_download_event_id_t id, http_download_event_t *event)
 {
     tuya_ota_t *ota = (tuya_ota_t *)event->user_data;
-    tuya_ota_event_cb_t event_cb = ota->config.event_cb;
     tuya_iot_client_t *client = ota->config.client;
     uint8_t file_hmac[32];
     uint8_t self_hmac[32];
@@ -54,6 +63,8 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
         tuya_ota_upgrade_status_report(ota, TUS_UPGRDING);
         ota->start_notified = 0U;
         ota->progress_percent = 0U;
+        ota->event_progress = 0U;
+        publish_ota_event(EVENT_OTA_START_NOTIFY, ota, 0U);
         tal_sha256_create_init(&ota->sha256);
         tal_sha256_starts_ret(ota->sha256, 0);
         break;
@@ -70,11 +81,11 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
                     PR_ERR("ota start_notify failed:%d", rt);
                 }
             }
-        } else if (event_cb) {
+        } else if (ota->config.event_cb) {
             ota->event.id = TUYA_OTA_EVENT_START;
             ota->event.file_size = event->file_size;
             ota->event.user_data = ota->config.user_data;
-            event_cb(&ota->msg, &ota->event);
+            ota->config.event_cb(&ota->msg, &ota->event);
         }
         break;
 
@@ -95,14 +106,20 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
             } else {
                 tal_sha256_update_ret(ota->sha256, event->data, event->data_len);
             }
-        } else if (event_cb) {
+        } else if (ota->config.event_cb) {
             ota->event.id = TUYA_OTA_EVENT_ON_DATA;
             ota->event.data = event->data;
             ota->event.data_len = event->data_len;
             ota->event.offset = event->offset;
-            event_cb(&ota->msg, &ota->event);
+            ota->config.event_cb(&ota->msg, &ota->event);
         }
-        uint8_t percent = event->offset * 100 / event->file_size;
+        uint8_t percent = event->file_size == 0U ? 0U :
+                          (uint8_t)(event->offset * 100U / event->file_size);
+        if (percent > 100U) percent = 100U;
+        if (percent != ota->event_progress) {
+            ota->event_progress = percent;
+            publish_ota_event(EVENT_OTA_PROCESS_NOTIFY, ota, percent);
+        }
         if (percent - ota->progress_percent > 5) {
             PR_DEBUG("File Download Percent: %d%%", percent);
             tuya_ota_upgrade_progress_report(ota, percent);
@@ -125,11 +142,21 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
             PR_DEBUG("file hmac check success");
             tuya_ota_upgrade_progress_report(ota, 100);
             tuya_ota_upgrade_status_report(ota, TUS_UPGRD_FINI);
+            publish_ota_event(EVENT_OTA_FINISHED_NOTIFY, ota, 100U);
             if (0 == ota->channel) {
                 tal_ota_end_notify(TRUE);
-            } else if (event_cb) {
+            } else if (ota->config.event_cb) {
                 ota->event.id = TUYA_OTA_EVENT_FINISH;
-                event_cb(&ota->msg, &ota->event);
+                ota->config.event_cb(&ota->msg, &ota->event);
+            }
+        } else {
+            PR_ERR("file hmac check failed");
+            tuya_ota_upgrade_status_report(ota, TUS_UPGRD_EXEC);
+            publish_ota_event(EVENT_OTA_FAILED_NOTIFY, ota, ota->event_progress);
+            if (ota->channel != 0U && ota->config.event_cb) {
+                ota->event.id = TUYA_OTA_EVENT_FAULT;
+                ota->event.file_size = ota->msg.file_size;
+                ota->config.event_cb(&ota->msg, &ota->event);
             }
         }
         break;
@@ -138,9 +165,10 @@ static void file_download_event_cb(http_download_event_id_t id, http_download_ev
         PR_DEBUG("DL_EVENT_FAULT");
         tuya_dev_evt_notify(DEV_EVT_OTA, ACTION_AFTER, NULL);
         tuya_ota_upgrade_status_report(ota, TUS_UPGRD_EXEC);
-        if (event_cb) {
+        publish_ota_event(EVENT_OTA_FAILED_NOTIFY, ota, ota->event_progress);
+        if (ota->config.event_cb) {
             ota->event.id = TUYA_OTA_EVENT_FAULT;
-            event_cb(&ota->msg, &ota->event);
+            ota->config.event_cb(&ota->msg, &ota->event);
         }
         break;
 
@@ -217,6 +245,13 @@ int tuya_ota_start(cJSON *upgrade)
     tuya_ota_t *ota = s_ota_ctx;
 
     ota->channel = cJSON_GetObjectItem(upgrade, "type")->valueint;
+    ota->msg.channel = ota->channel;
+    cJSON *version = cJSON_GetObjectItem(upgrade, "version");
+    ota->msg.sw_ver[0] = '\0';
+    if (cJSON_IsString(version)) {
+        strncpy(ota->msg.sw_ver, version->valuestring, sizeof(ota->msg.sw_ver) - 1U);
+        ota->msg.sw_ver[sizeof(ota->msg.sw_ver) - 1U] = '\0';
+    }
     ota->msg.file_size = atol(cJSON_GetObjectItem(upgrade, "size")->valuestring);
     strncpy(ota->msg.fw_url, cJSON_GetObjectItem(upgrade, "httpsUrl")->valuestring, sizeof(ota->msg.fw_url) - 1);
     ota->msg.fw_url[sizeof(ota->msg.fw_url) - 1] = '\0';
