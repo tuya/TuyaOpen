@@ -32,6 +32,9 @@
 #define BOARD_LCD_DCX_PIN               TUYA_GPIO_NUM_117 /* PH5, held high */
 #define BOARD_LCD_TE_PIN                TUYA_GPIO_NUM_79  /* PE15, input only */
 #define BOARD_FLASH_LED_PIN             TUYA_GPIO_NUM_71 /* PE7, WS2812 data */
+#define BOARD_LCD_BL_PWM_ID             TUYA_PWM_NUM_0
+#define BOARD_LCD_BL_PWM_FREQ_HZ        20000U
+#define BOARD_LCD_BL_PWM_CYCLE          10000U
 
 /* Voice module UART2 is cross-connected to GD32 UART3:
  * voice TX -> PD0/UART3_RX, voice RX <- PD1/UART3_TX. */
@@ -177,10 +180,16 @@ static OPERATE_RET __board_register_display(void)
         .te_pin = TUYA_GPIO_NUM_MAX,
         .te_active_level = TUYA_GPIO_LEVEL_HIGH,
         .bl = {
-            .type = TUYA_DISP_BL_TP_GPIO,
-            .gpio = {
-                .pin = BOARD_LCD_BL_PIN,
-                .active_level = TUYA_GPIO_LEVEL_HIGH,
+            .type = TUYA_DISP_BL_TP_PWM,
+            .pwm = {
+                .id = BOARD_LCD_BL_PWM_ID,
+                .cfg = {
+                    .frequency = BOARD_LCD_BL_PWM_FREQ_HZ,
+                    .duty = 0U,
+                    .cycle = BOARD_LCD_BL_PWM_CYCLE,
+                    .polarity = TUYA_PWM_POSITIVE,
+                    .count_mode = TUYA_PWM_CNT_UP,
+                },
             },
         },
         .power = {
@@ -198,7 +207,9 @@ static OPERATE_RET __board_register_display(void)
         {BOARD_LCD_IO1_PIN, TUYA_QSPI0_IO1},
         {BOARD_LCD_IO2_PIN, TUYA_QSPI0_IO2},
         {BOARD_LCD_IO3_PIN, TUYA_QSPI0_IO3},
+        {BOARD_LCD_BL_PIN,  TUYA_PWM0},
     };
+
     /* Keep PH6 low until the startup screen is ready. */
     rt = tkl_gpio_init(BOARD_LCD_BL_PIN, &bl_off_cfg);
     if (rt != OPRT_OK) {
@@ -208,6 +219,7 @@ static OPERATE_RET __board_register_display(void)
     if (rt != OPRT_OK) {
         return rt;
     }
+
     /* TKL updates its routing table before the display opens the bus. */
     for (uint32_t i = 0U; i < sizeof(lcd_pins) / sizeof(lcd_pins[0]); ++i) {
         rt = tkl_io_pinmux_config(lcd_pins[i].pin, lcd_pins[i].pin_func);
@@ -215,7 +227,7 @@ static OPERATE_RET __board_register_display(void)
             return rt;
         }
     }
-    PR_DEBUG("LCD R48: ST77916 360x360 rotation=90 Mode0 1-1-4; CS=PC4 RST=PF14 BL=PH6");
+    PR_DEBUG("LCD R48: ST77916 360x360 rotation=90 Mode0 1-1-4; CS=PC4 RST=PF14 BL=PH6/PWM0");
     rt = tdd_disp_qspi_st77916_register(DISPLAY_NAME, &display_cfg);
 #endif
 

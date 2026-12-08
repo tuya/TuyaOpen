@@ -16,7 +16,7 @@ config BOARD_CONFIG
     select ENABLE_CAMERA_2
     select ENABLE_BUTTON
     select ENABLE_LED
-    select ENABLE_GD32H779I_LED_WS2812_GPIO
+    select ENABLE_LED_2
     select ENABLE_POWER
     select ENABLE_TP
     select ENABLE_ENCODER
@@ -24,10 +24,6 @@ config BOARD_CONFIG
     select ENABLE_MOTION_SC7A20
     select ENABLE_LVGL_PARTIAL_FLUSH if (ENABLE_LIBLVGL)
     select ENABLE_LVGL_OS_FREERTOS if (LVGL_VERSION_9)
-
-config ENABLE_GD32H779I_LED_WS2812_GPIO
-    bool
-    default n
 
 choice DESK_BUDDY_AUDIO_PLAYBACK_FORMAT
     prompt "Desk Buddy UART playback format"

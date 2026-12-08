@@ -51,7 +51,7 @@ config ENABLE_FILE_SYSTEM
 
 config ENABLE_PWM
     bool "Enable PWM adapter"
-    default n
+    default y
 
 config ENABLE_DMA2D
     bool "Enable DMA2D (IPA) adapter"

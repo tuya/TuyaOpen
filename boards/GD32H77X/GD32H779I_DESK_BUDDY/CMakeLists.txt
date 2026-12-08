@@ -9,10 +9,8 @@ get_filename_component(MODULE_NAME ${CMAKE_CURRENT_SOURCE_DIR} NAME)
 set(LIB_SRCS
     "${MODULE_PATH}/board_com_api.c"
     "${MODULE_PATH}/tdd_power_deskbuddy.c"
+    "${MODULE_PATH}/tdd_led_ws2812_gpio.c"
 )
-if(CONFIG_ENABLE_GD32H779I_LED_WS2812_GPIO STREQUAL "y")
-    list(APPEND LIB_SRCS "${MODULE_PATH}/tdd_led_ws2812_gpio.c")
-endif()
 set(LIB_PUBLIC_INC ${MODULE_PATH})
 
 add_library(${MODULE_NAME})
