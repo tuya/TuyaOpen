@@ -72,4 +72,4 @@ platforms:
 - name: GD32H77X
   repo: https://github.com/tuya/TuyaOpen-GD32H77x.git
   branch: master
-  commit: 7bd7570d3ee893bbab9ed0b46aca611b05a75b20
+  commit: c13484dfdcbf89d28055310019768eb08158c605
