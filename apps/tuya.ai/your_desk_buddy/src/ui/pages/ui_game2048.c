@@ -122,9 +122,6 @@ static void gesture(lv_event_t *event)
         lv_dir_t direction;
         if (LV_ABS(dx) > LV_ABS(dy)) direction = dx > 0 ? LV_DIR_RIGHT : LV_DIR_LEFT;
         else direction = dy > 0 ? LV_DIR_BOTTOM : LV_DIR_TOP;
-        PR_NOTICE("[GAME2048] swipe %s", direction == LV_DIR_LEFT ? "left" :
-                  direction == LV_DIR_RIGHT ? "right" :
-                  direction == LV_DIR_TOP ? "up" : "down");
         move(direction);
     }
 }
