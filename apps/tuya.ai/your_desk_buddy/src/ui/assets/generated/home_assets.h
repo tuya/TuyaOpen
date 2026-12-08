@@ -43,6 +43,7 @@ extern const UI_ICON_GLYPH_T ui_icon_glyphs[UI_ICON_COUNT];
 LV_FONT_DECLARE(ui_font_clock_bold_64);
 LV_FONT_DECLARE(ui_font_value_bold_48);
 LV_FONT_DECLARE(ui_font_zh_32);
+LV_FONT_DECLARE(ui_font_ota_status_32);
 LV_FONT_DECLARE(ui_font_zh_26);
 LV_FONT_DECLARE(ui_font_zh_20);
 LV_FONT_DECLARE(ui_font_zh_16);

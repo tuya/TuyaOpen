@@ -56,6 +56,7 @@ static bool flash_active;
 enum { VOICE_NONE, VOICE_START, VOICE_RELEASE, VOICE_CANCEL };
 enum { NAV_HOLD_MS = 3000, TALK_HOLD_MS = 400 };
 #define DESK_BUDDY_DISPLAY_BRIGHTNESS 100U
+#define DESK_BUDDY_DISPLAY_MIN_BRIGHTNESS 5U
 static THREAD_HANDLE worker;
 #ifdef ENABLE_MOTION_SC7A20
 static SEM_HANDLE motion_event;
@@ -132,12 +133,52 @@ static void encoder_event_cb(TDL_ENCODER_HANDLE handle,
     }
 }
 
+static int ota_start_event_cb(void *data)
+{
+    tuya_ota_event_data_t *event = (tuya_ota_event_data_t *)data;
+    if (event == NULL || event->msg == NULL) return OPRT_INVALID_PARM;
+    desk_buddy_ui_ota_started(event->msg->sw_ver[0] != '\0' ? event->msg->sw_ver : NULL);
+    return OPRT_OK;
+}
+
+static int ota_process_event_cb(void *data)
+{
+    tuya_ota_event_data_t *event = (tuya_ota_event_data_t *)data;
+    if (event == NULL) return OPRT_INVALID_PARM;
+    desk_buddy_ui_ota_progress(event->progress);
+    return OPRT_OK;
+}
+
+static int ota_finished_event_cb(void *data)
+{
+    (void)data;
+    desk_buddy_ui_ota_finished();
+    return OPRT_OK;
+}
+
+static int ota_failed_event_cb(void *data)
+{
+    (void)data;
+    desk_buddy_ui_ota_failed();
+    return OPRT_OK;
+}
+
+static void request_ota_check(void)
+{
+    OPERATE_RET rt = tuya_iot_reset_upgrade_detect_timer(1000);
+    if (rt != OPRT_OK) {
+        PR_WARN("[OTA] silent upgrade detection unavailable: %d", rt);
+    }
+}
+
 static void level_changed(UI_LEVEL_KIND_T kind, uint8_t value)
 {
     if (kind == UI_LEVEL_VOLUME) {
         atomic_store(&requested_volume, value);
     } else if (kind == UI_LEVEL_BRIGHTNESS) {
-        disp_set_backlight(lv_display_get_default(), value);
+        uint8_t output = value < DESK_BUDDY_DISPLAY_MIN_BRIGHTNESS ?
+                         DESK_BUDDY_DISPLAY_MIN_BRIGHTNESS : value;
+        disp_set_backlight(lv_display_get_default(), output);
     }
 }
 
@@ -431,6 +472,15 @@ OPERATE_RET desk_buddy_ui_init(const char *product_id, const char *uuid)
     ui_level_page_set_changed_cb(level_changed);
     ui_conversation_set_hold_cb(touch_record);
     ui_network_set_unbind_cb(request_unbind);
+    ui_ota_page_set_check_cb(request_ota_check);
+    TUYA_CALL_ERR_RETURN(tal_event_subscribe(EVENT_OTA_START_NOTIFY, "desk_buddy_ota",
+                                             ota_start_event_cb, SUBSCRIBE_TYPE_NORMAL));
+    TUYA_CALL_ERR_RETURN(tal_event_subscribe(EVENT_OTA_PROCESS_NOTIFY, "desk_buddy_ota",
+                                             ota_process_event_cb, SUBSCRIBE_TYPE_NORMAL));
+    TUYA_CALL_ERR_RETURN(tal_event_subscribe(EVENT_OTA_FINISHED_NOTIFY, "desk_buddy_ota",
+                                             ota_finished_event_cb, SUBSCRIBE_TYPE_NORMAL));
+    TUYA_CALL_ERR_RETURN(tal_event_subscribe(EVENT_OTA_FAILED_NOTIFY, "desk_buddy_ota",
+                                             ota_failed_event_cb, SUBSCRIBE_TYPE_NORMAL));
     char url[192];
     int length = snprintf(url, sizeof(url), "https://smartapp.tuya.com/s/p?p=%s&uuid=%s&v=2.0",
                           product_id, uuid);
@@ -501,11 +551,37 @@ void desk_buddy_ui_set_camera_connector(unsigned connector)
 #endif
 }
 
-void desk_buddy_ui_ota_available(const char *version)
+void desk_buddy_ui_ota_started(const char *version)
 {
-    if (version == NULL || !atomic_load(&display_ready)) return;
+    if (!atomic_load(&display_ready)) return;
+    ui_app_show_ota();
     lv_vendor_disp_lock();
-    ui_ota_set_versions(NULL, version);
+    if (version != NULL) ui_ota_set_versions(NULL, version);
+    ui_ota_set_progress(0U);
+    lv_vendor_disp_unlock();
+}
+
+void desk_buddy_ui_ota_progress(uint8_t progress)
+{
+    if (!atomic_load(&display_ready)) return;
+    lv_vendor_disp_lock();
+    ui_ota_set_progress(progress);
+    lv_vendor_disp_unlock();
+}
+
+void desk_buddy_ui_ota_finished(void)
+{
+    if (!atomic_load(&display_ready)) return;
+    lv_vendor_disp_lock();
+    ui_ota_set_progress(100U);
+    lv_vendor_disp_unlock();
+}
+
+void desk_buddy_ui_ota_failed(void)
+{
+    if (!atomic_load(&display_ready)) return;
+    lv_vendor_disp_lock();
+    ui_ota_set_state(UI_OTA_FAILED);
     lv_vendor_disp_unlock();
 }
 

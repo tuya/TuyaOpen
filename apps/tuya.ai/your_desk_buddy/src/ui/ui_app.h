@@ -24,6 +24,8 @@ UI_APP_PAGE_T ui_app_get_page(void);
 bool ui_app_is_ready(void);
 void ui_app_show_home(void);
 void ui_app_show_settings(void);
+/* Selects OTA immediately, or after the boot animation when it is still active. */
+void ui_app_show_ota(void);
 UI_APP_PAGE_T ui_app_photo_return_page(void);
 void ui_app_swipe(lv_dir_t direction);
 uint32_t ui_app_get_heartbeat(void);

@@ -13,8 +13,11 @@ typedef enum {
     UI_OTA_CHECKING,
 } UI_OTA_STATE_T;
 
+typedef void (*UI_OTA_CHECK_CB)(void);
+
 void ui_ota_page_show(void);
 void ui_ota_page_hide(void);
+void ui_ota_page_set_check_cb(UI_OTA_CHECK_CB callback);
 void ui_ota_set_state(UI_OTA_STATE_T state);
 /* Numeric dotted versions such as 1.0.0 or v1.0.0. NULL keeps that value. */
 bool ui_ota_set_versions(const char *current, const char *available);

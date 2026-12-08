@@ -27,6 +27,7 @@ static lv_dir_t requested_slide;
 static atomic_int current_page = UI_APP_HOME;
 static UI_APP_PAGE_T photo_return_page = UI_APP_HOME;
 static atomic_bool ui_ready;
+static atomic_bool ota_after_boot;
 
 static void slide_x(void *root, int32_t x)
 {
@@ -121,6 +122,15 @@ static void request_page(UI_APP_PAGE_T page, lv_dir_t slide)
 void ui_app_show_page(UI_APP_PAGE_T page) { request_page(page, LV_DIR_NONE); }
 void ui_app_show_home(void) { ui_app_show_page(UI_APP_HOME); }
 void ui_app_show_settings(void) { ui_app_show_page(UI_APP_SETTINGS); }
+void ui_app_show_ota(void)
+{
+    if (atomic_load(&ui_ready)) {
+        atomic_store(&ota_after_boot, false);
+        ui_app_show_page(UI_APP_OTA);
+    } else {
+        atomic_store(&ota_after_boot, true);
+    }
+}
 UI_APP_PAGE_T ui_app_photo_return_page(void) { return photo_return_page; }
 void ui_app_swipe(lv_dir_t direction)
 {
@@ -167,7 +177,11 @@ uint32_t ui_app_get_stack_min(void)
 
 static void ui_show_main(void)
 {
-    ui_home_show();
+    if (atomic_exchange(&ota_after_boot, false)) {
+        ui_app_show_page(UI_APP_OTA);
+    } else {
+        ui_home_show();
+    }
     atomic_store(&ui_ready, true);
 }
 

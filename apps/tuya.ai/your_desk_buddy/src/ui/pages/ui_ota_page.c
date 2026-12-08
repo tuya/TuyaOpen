@@ -27,6 +27,7 @@ static uint8_t progress;
 static char current_version[VERSION_CAPACITY] = "V1.0.0";
 static char available_version[VERSION_CAPACITY] = "V1.0.0";
 static bool update_available;
+static UI_OTA_CHECK_CB check_cb;
 
 static void finish_version_check(lv_timer_t *timer)
 {
@@ -53,6 +54,7 @@ static void render_state(void)
 {
     if (page.root == NULL) return;
     bool updating = state == UI_OTA_UPDATING;
+    bool preparing = updating && progress == 0U;
     bool failed = state == UI_OTA_FAILED;
     bool checking = state == UI_OTA_CHECKING;
     const UI_ICON_GLYPH_T *icon = &ui_icon_glyphs[failed ? UI_ICON_OTA_ERROR : UI_ICON_OTA];
@@ -60,12 +62,14 @@ static void render_state(void)
     lv_obj_set_style_text_color(page.icon, lv_color_hex(icon->rgb), 0);
     lv_label_set_text_static(page.icon, icon->text);
     lv_obj_align(page.icon, LV_ALIGN_TOP_MID, 0, failed ? 101 : 111);
-    set_visible(page.version_row, !updating);
+    lv_obj_align(page.version_row, LV_ALIGN_TOP_MID, 0, preparing ? 200 : 180);
+    set_visible(page.version_row, !updating || preparing);
     set_visible(page.version, state == UI_OTA_IDLE || state == UI_OTA_AVAILABLE);
-    set_visible(page.bar, updating);
-    set_visible(page.percent, updating);
+    set_visible(page.bar, updating && !preparing);
+    set_visible(page.percent, updating && !preparing);
     set_visible(page.later_button, failed);
     set_visible(page.hint, !checking);
+    lv_obj_set_style_text_font(page.heading, preparing ? &ui_font_ota_status_32 : &ui_font_zh_32, 0);
     lv_obj_set_style_text_color(page.hint, lv_color_hex(updating ? 0xFBBF24 : 0x5C6C83), 0);
     lv_obj_set_style_text_color(page.heading, lv_color_hex(failed ? 0xF87171 : 0xFFFFFF), 0);
 
@@ -84,7 +88,8 @@ static void render_state(void)
             lv_label_set_text_static(page.hint, "请在涂鸦APP上进行更新");
             break;
         case UI_OTA_UPDATING:
-            lv_label_set_text_static(page.hint, "升级中,请勿关机!");
+            lv_label_set_text_static(page.heading, preparing ? "正在准备升级" : "升级中");
+            lv_label_set_text_static(page.hint, preparing ? "请勿关机!" : "升级中,请勿关机!");
             render_progress();
             break;
         case UI_OTA_FAILED:
@@ -174,6 +179,11 @@ static void create_page(void)
     render_state();
 }
 
+void ui_ota_page_set_check_cb(UI_OTA_CHECK_CB callback)
+{
+    check_cb = callback;
+}
+
 void ui_ota_page_show(void)
 {
     if (page.root == NULL) {
@@ -186,6 +196,7 @@ void ui_ota_page_show(void)
     ui_status_bar_show();
     if (state != UI_OTA_UPDATING && state != UI_OTA_FAILED) {
         ui_ota_set_state(UI_OTA_CHECKING);
+        if (check_cb != NULL) check_cb();
         lv_timer_reset(page.version_timer);
         lv_timer_resume(page.version_timer);
     }
@@ -244,8 +255,10 @@ void ui_ota_set_progress(uint8_t value)
     uint8_t next = value > 100U ? 100U : value;
     if (state == UI_OTA_UPDATING) {
         if (progress == next) return;
+        bool was_preparing = progress == 0U;
         progress = next;
-        render_progress();
+        if (was_preparing != (next == 0U)) render_state();
+        else render_progress();
     } else {
         progress = next;
         state = UI_OTA_UPDATING;

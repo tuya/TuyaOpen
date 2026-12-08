@@ -224,9 +224,15 @@ void user_event_handler_on(tuya_iot_client_t *client, tuya_event_msg_t *event)
         break;
 
     /* RECV upgrade request */
-    case TUYA_EVENT_UPGRADE_NOTIFY:
-        user_upgrade_notify_on(client, event->value.asJSON);
+    case TUYA_EVENT_UPGRADE_NOTIFY: {
+        cJSON *upgrade = event->value.asJSON;
+        user_upgrade_notify_on(client, upgrade);
+        cJSON *version = cJSON_GetObjectItem(upgrade, "version");
+        if (cJSON_IsString(version)) {
+            desk_buddy_ui_ota_started(version->valuestring);
+        }
         break;
+    }
 
     /* Sync time with tuya Cloud */
     case TUYA_EVENT_TIMESTAMP_SYNC:

@@ -19,6 +19,7 @@ target_sources(${EXAMPLE_LIB} PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/assets/generated/ui_font_value_bold_48.c
     ${CMAKE_CURRENT_LIST_DIR}/assets/generated/ui_font_icons.c
     ${CMAKE_CURRENT_LIST_DIR}/assets/generated/ui_font_zh_32.c
+    ${CMAKE_CURRENT_LIST_DIR}/assets/generated/ui_font_ota_status_32.c
     ${CMAKE_CURRENT_LIST_DIR}/assets/generated/ui_font_zh_26.c
     ${CMAKE_CURRENT_LIST_DIR}/assets/generated/ui_font_zh_20.c
     ${CMAKE_CURRENT_LIST_DIR}/assets/generated/ui_font_zh_16.c
