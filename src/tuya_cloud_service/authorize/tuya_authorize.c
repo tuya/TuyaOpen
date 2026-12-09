@@ -56,36 +56,163 @@ static void cli_authorize_reset(int argc, char *argv[]);
 static void cli_read_mac(int argc, char *argv[]);
 
 /*============================ LOCAL VARIABLES ===============================*/
-static char UUID_BUF[UUID_LENGTH + 1] = {0};
+static char UUID_BUF[UUID_LENGTH + 1]       = {0};
 static char AUTHKEY_BUF[AUTHKEY_LENGTH + 1] = {0};
 
-static const cli_cmd_t s_cli_cmd[] = {
-    {
-        .name = "auth",
-        .help = "auth $uuid $authkey",
-        .func = cli_authorize,
-    },
-    {
-        .name = "auth-read",
-        .help = "Read authorization information",
-        .func = cli_authorize_read,
-    },
-    {
-        .name = "auth-reset",
-        .help = "Reset authorization information",
-        .func = cli_authorize_reset,
-    },{
-        .name = "read_mac",
-        .help = "Read device MAC address",
-        .func = cli_read_mac,
-    }
-};
+static const cli_cmd_t s_cli_cmd[] = {{
+                                          .name = "auth",
+                                          .help = "auth $uuid $authkey",
+                                          .func = cli_authorize,
+                                      },
+                                      {
+                                          .name = "auth-read",
+                                          .help = "Read authorization information",
+                                          .func = cli_authorize_read,
+                                      },
+                                      {
+                                          .name = "auth-reset",
+                                          .help = "Reset authorization information",
+                                          .func = cli_authorize_reset,
+                                      },
+                                      {
+                                          .name = "read_mac",
+                                          .help = "Read device MAC address",
+                                          .func = cli_read_mac,
+                                      }};
 
 /*============================ IMPLEMENTATION ================================*/
+static inline bool __license_len_valid(size_t uuid_len, size_t authkey_len)
+{
+    return (uuid_len == UUID_LENGTH || uuid_len == UUID_LENGTH_16) && (authkey_len == AUTHKEY_LENGTH);
+}
+
+static size_t __bounded_len(const char *str, size_t max_len)
+{
+    const char *end = (const char *)memchr(str, '\0', max_len);
+    return (NULL != end) ? (size_t)(end - str) : max_len;
+}
+
+static OPERATE_RET __license_check_str(const char *uuid, const char *authkey, size_t *out_uuid_len)
+{
+    if (NULL == uuid || NULL == authkey) {
+        PR_ERR("Invalid authorization parameters.");
+        return OPRT_INVALID_PARM;
+    }
+
+    size_t ulen = strlen(uuid);
+    size_t klen = strlen(authkey);
+    if (!__license_len_valid(ulen, klen)) {
+        PR_ERR("Invalid authorization length: uuid=%u, authkey=%u", (unsigned int)ulen, (unsigned int)klen);
+        return OPRT_INVALID_PARM;
+    }
+
+    if (NULL != out_uuid_len) {
+        *out_uuid_len = ulen;
+    }
+    return OPRT_OK;
+}
+
+static void __license_commit(tuya_iot_license_t *license, const char *source, const char *uuid, size_t uuid_len,
+                             const char *authkey)
+{
+    memset(UUID_BUF, 0, sizeof(UUID_BUF));
+    memcpy(UUID_BUF, uuid, uuid_len);
+    memset(AUTHKEY_BUF, 0, sizeof(AUTHKEY_BUF));
+    memcpy(AUTHKEY_BUF, authkey, AUTHKEY_LENGTH);
+
+    license->uuid    = UUID_BUF;
+    license->authkey = AUTHKEY_BUF;
+    PR_INFO("Authorization %s read succeeds (uuid=%.3s***%.3s, len=%u).", source, UUID_BUF, UUID_BUF + uuid_len - 3,
+            (unsigned int)uuid_len);
+}
+
+static OPERATE_RET __read_from_kv(tuya_iot_license_t *license)
+{
+    OPERATE_RET rt      = OPRT_COM_ERROR;
+    uint8_t    *uuid    = NULL;
+    uint8_t    *authkey = NULL;
+    size_t      ulen    = 0;
+    size_t      klen    = 0;
+
+    if (OPRT_OK != tal_kv_get(KVKEY_TYOPEN_UUID, &uuid, &ulen) ||
+        OPRT_OK != tal_kv_get(KVKEY_TYOPEN_AUTHKEY, &authkey, &klen)) {
+        goto cleanup;
+    }
+
+    if (NULL == uuid || NULL == authkey) {
+        goto cleanup;
+    }
+
+    /* Compatible with legacy 20-byte NUL-padded 16-char UUIDs written by older firmware. */
+    ulen = (ulen <= UUID_LENGTH) ? __bounded_len((const char *)uuid, ulen) : ulen;
+    klen = (klen <= AUTHKEY_LENGTH) ? __bounded_len((const char *)authkey, klen) : klen;
+    if (!__license_len_valid(ulen, klen)) {
+        PR_WARN("Invalid authorization KV: uuid=%u, authkey=%u", (unsigned int)ulen, (unsigned int)klen);
+        goto cleanup;
+    }
+
+    __license_commit(license, "KV", (const char *)uuid, ulen, (const char *)authkey);
+    rt = OPRT_OK;
+
+cleanup:
+    if (NULL != uuid) {
+        tal_kv_free(uuid);
+    }
+    if (NULL != authkey) {
+        tal_kv_free(authkey);
+    }
+    return rt;
+}
+
+static OPERATE_RET __read_from_otp(tuya_iot_license_t *license)
+{
+    OPERATE_RET rt       = OPRT_COM_ERROR;
+    char       *data     = NULL;
+    uint32_t    data_len = 0;
+    cJSON      *root     = NULL;
+
+    if (OPRT_OK != tuyaopen_license_read(&data, &data_len) || NULL == data || 0 == data_len) {
+        goto cleanup;
+    }
+
+    // Parse license JSON, e.g.
+    // {"auzkey":"keyxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","uuid":"uuidxxxxxxxxxxxxxxxx",
+    //  "prod_test":false,"ap_ssid":"SmartLife","mac":"001122334455"}
+    root = cJSON_ParseWithLength(data, data_len);
+    if (NULL == root) {
+        PR_ERR("Authorization OTP JSON parse failure.");
+        goto cleanup;
+    }
+
+    cJSON *j_uuid    = cJSON_GetObjectItemCaseSensitive(root, "uuid");
+    cJSON *j_authkey = cJSON_GetObjectItemCaseSensitive(root, "auzkey");
+    if (!cJSON_IsString(j_uuid) || !cJSON_IsString(j_authkey)) {
+        PR_ERR("Authorization OTP JSON missing uuid/auzkey.");
+        goto cleanup;
+    }
+
+    size_t ulen = 0;
+    if (OPRT_OK != __license_check_str(j_uuid->valuestring, j_authkey->valuestring, &ulen)) {
+        goto cleanup;
+    }
+
+    __license_commit(license, "OTP", j_uuid->valuestring, ulen, j_authkey->valuestring);
+    rt = OPRT_OK;
+
+cleanup:
+    if (NULL != root) {
+        cJSON_Delete(root);
+    }
+    if (NULL != data) {
+        tal_free(data);
+    }
+    return rt;
+}
+
 /**
  * @brief Save authorization information to KV
  *
- * @param[in] uuid: need length 20
+ * @param[in] uuid: need length 16 or 20
  * @param[in] authkey: need length 32
  *
  * @return OPRT_OK on success. Others on error, please refer to
@@ -93,14 +220,20 @@ static const cli_cmd_t s_cli_cmd[] = {
  */
 OPERATE_RET tuya_authorize_write(const char *uuid, const char *authkey)
 {
-    if ((OPRT_OK == tal_kv_set(KVKEY_TYOPEN_UUID, (const uint8_t *)uuid, UUID_LENGTH)) &&
-        (OPRT_OK == tal_kv_set(KVKEY_TYOPEN_AUTHKEY, (const uint8_t *)authkey, AUTHKEY_LENGTH))) {
-        PR_INFO("Authorization write succeeds.");
-        return OPRT_OK;
-    } else {
-        PR_ERR("Authorization write failure.");
-        return OPRT_KVS_WR_FAIL;
+    size_t      ulen = 0;
+    OPERATE_RET rt   = __license_check_str(uuid, authkey, &ulen);
+    if (OPRT_OK != rt) {
+        return rt;
     }
+
+    if ((OPRT_OK == tal_kv_set(KVKEY_TYOPEN_UUID, (const uint8_t *)uuid, ulen)) &&
+        (OPRT_OK == tal_kv_set(KVKEY_TYOPEN_AUTHKEY, (const uint8_t *)authkey, AUTHKEY_LENGTH))) {
+        PR_INFO("Authorization KV write succeeds (len=%u).", (unsigned int)ulen);
+        return OPRT_OK;
+    }
+
+    PR_ERR("Authorization KV write failure.");
+    return OPRT_KVS_WR_FAIL;
 }
 
 /**
@@ -119,26 +252,28 @@ OPERATE_RET tuya_authorize_write_with_storage(tuya_iot_license_t *license, char 
 {
     OPERATE_RET rt = OPRT_OK;
 
-    if (license == NULL) {
+    if (NULL == license) {
         return OPRT_INVALID_PARM;
     }
 
     if (storage == 0) {
-        // KV storage
         return tuya_authorize_write(license->uuid, license->authkey);
     } else if (storage == 1) {
-        // Chip efuse/flash/otp storage
-        char mac_buf[13] = {0};
-        char *mac_to_use = mac;
+        rt = __license_check_str(license->uuid, license->authkey, NULL);
+        if (OPRT_OK != rt) {
+            return rt;
+        }
+
+        char  mac_buf[13] = {0};
+        char *mac_to_use  = mac;
 
 #if defined(ENABLE_WIFI) && (ENABLE_WIFI == 1)
         if (mac_to_use == NULL) {
             NW_MAC_S mac_struct = {0};
-            rt = tal_wifi_get_mac(WF_STATION, &mac_struct);
+            rt                  = tal_wifi_get_mac(WF_STATION, &mac_struct);
             if (rt == OPRT_OK) {
-                snprintf(mac_buf, sizeof(mac_buf), "%02X%02X%02X%02X%02X%02X",
-                         mac_struct.mac[0], mac_struct.mac[1], mac_struct.mac[2],
-                         mac_struct.mac[3], mac_struct.mac[4], mac_struct.mac[5]);
+                snprintf(mac_buf, sizeof(mac_buf), "%02X%02X%02X%02X%02X%02X", mac_struct.mac[0], mac_struct.mac[1],
+                         mac_struct.mac[2], mac_struct.mac[3], mac_struct.mac[4], mac_struct.mac[5]);
                 mac_to_use = mac_buf;
                 PR_DEBUG("tal get wifi mac:%s", mac_to_use);
             }
@@ -163,7 +298,7 @@ OPERATE_RET tuya_authorize_write_with_storage(tuya_iot_license_t *license, char 
             return OPRT_COM_ERROR;
         }
 
-        PR_DEBUG("json_str:%s", json_str);
+        // PR_DEBUG("json_str:%s", json_str);
 
         rt = tuyaopen_license_write(json_str, strlen(json_str));
 
@@ -187,79 +322,24 @@ OPERATE_RET tuya_authorize_write_with_storage(tuya_iot_license_t *license, char 
  */
 OPERATE_RET tuya_authorize_read(tuya_iot_license_t *license)
 {
-    OPERATE_RET rt = OPRT_OK;
+    if (NULL == license) {
+        return OPRT_INVALID_PARM;
+    }
 
-    char *uuid = NULL;
-    char *authkey = NULL;
-    size_t readlen = 0;
-
-    if ((OPRT_OK == tal_kv_get(KVKEY_TYOPEN_UUID, (uint8_t **)&uuid, &readlen)) &&
-        (OPRT_OK == tal_kv_get(KVKEY_TYOPEN_AUTHKEY, (uint8_t **)&authkey, &readlen))) {
-        // KV read
-        memcpy(UUID_BUF, uuid, UUID_LENGTH);
-        UUID_BUF[UUID_LENGTH] = '\0';
-        memcpy(AUTHKEY_BUF, authkey, AUTHKEY_LENGTH);
-        AUTHKEY_BUF[AUTHKEY_LENGTH] = '\0';
-        license->uuid = UUID_BUF;
-        license->authkey = AUTHKEY_BUF;
-        tal_kv_free((uint8_t *)uuid);
-        tal_kv_free((uint8_t *)authkey);
-        PR_INFO("Authorization read succeeds.");
-        return OPRT_OK;
-    } else {
-        // KV read failed, try other read
-        char *data = NULL;
-        uint32_t data_len = 0;
-        rt = tuyaopen_license_read(&data, &data_len);
-        if (OPRT_OK != rt) {
-            PR_ERR("tuyaopen_license_read read failure.");
-            return OPRT_COM_ERROR;
-        }
-
-        // Parse license JSON, e.g.
-        // {"auzkey":"keyxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","uuid":"uuidxxxxxxxxxxxxxxxx",
-        //  "prod_test":false,"ap_ssid":"SmartLife","mac":"001122334455"}
-        cJSON *root = cJSON_ParseWithLength((const char *)data, data_len);
-        if (root == NULL) {
-            PR_ERR("Authorization license JSON parse failure.");
-            tal_free(data);
-            return OPRT_COM_ERROR;
-        }
-
-        cJSON *j_uuid    = cJSON_GetObjectItemCaseSensitive(root, "uuid");
-        cJSON *j_authkey = cJSON_GetObjectItemCaseSensitive(root, "auzkey");
-        if (!cJSON_IsString(j_uuid) || !cJSON_IsString(j_authkey)) {
-            PR_ERR("Authorization license JSON missing uuid/auzkey.");
-            cJSON_Delete(root);
-            tal_free(data);
-            return OPRT_COM_ERROR;
-        }
-
-        char *uuid_str    = j_uuid->valuestring;
-        char *authkey_str = j_authkey->valuestring;
-        size_t uuid_len    = strlen(uuid_str);
-        size_t authkey_len = strlen(authkey_str);
-
-        memset(UUID_BUF, 0, sizeof(UUID_BUF));
-        memcpy(UUID_BUF, uuid_str, (uuid_len < UUID_LENGTH) ? uuid_len : UUID_LENGTH);
-        memset(AUTHKEY_BUF, 0, sizeof(AUTHKEY_BUF));
-        memcpy(AUTHKEY_BUF, authkey_str, (authkey_len < AUTHKEY_LENGTH) ? authkey_len : AUTHKEY_LENGTH);
-
-        cJSON_Delete(root);
-        tal_free(data);
-
-        // Write back to KV so subsequent reads can be served from KV directly.
-        // Failure here does not invalidate the license read result.
-        if (OPRT_OK != tuya_authorize_write(UUID_BUF, AUTHKEY_BUF)) {
-            PR_WARN("Authorization license->KV writeback failed, will retry on next read.");
-        }
-
-        license->uuid    = UUID_BUF;
-        license->authkey = AUTHKEY_BUF;
-
-        PR_INFO("Authorization license read succeeds.");
+    if (OPRT_OK == __read_from_kv(license)) {
         return OPRT_OK;
     }
+
+    if (OPRT_OK != __read_from_otp(license)) {
+        PR_ERR("Authorization read failure (KV and OTP unavailable).");
+        return OPRT_COM_ERROR;
+    }
+
+    /* Write back to KV so subsequent reads hit KV directly; failure is non-fatal. */
+    if (OPRT_OK != tuya_authorize_write(UUID_BUF, AUTHKEY_BUF)) {
+        PR_WARN("Authorization OTP->KV writeback failed, will retry on next read.");
+    }
+    return OPRT_OK;
 }
 
 /**
@@ -273,84 +353,27 @@ OPERATE_RET tuya_authorize_read(tuya_iot_license_t *license)
  */
 OPERATE_RET tuya_authorize_read_with_storage(tuya_iot_license_t *license, int storage)
 {
-    OPERATE_RET rt = OPRT_OK;
-
-    if (storage == 0) {
-        // KV read
-        char *uuid = NULL;
-        char *authkey = NULL;
-        size_t readlen = 0;
-
-        if ((OPRT_OK == tal_kv_get(KVKEY_TYOPEN_UUID, (uint8_t **)&uuid, &readlen)) &&
-            (OPRT_OK == tal_kv_get(KVKEY_TYOPEN_AUTHKEY, (uint8_t **)&authkey, &readlen))) {
-            memset(UUID_BUF, 0, sizeof(UUID_BUF));
-            memcpy(UUID_BUF, uuid, (strlen(uuid) < UUID_LENGTH) ? strlen(uuid) : UUID_LENGTH);
-            memset(AUTHKEY_BUF, 0, sizeof(AUTHKEY_BUF));
-            memcpy(AUTHKEY_BUF, authkey, AUTHKEY_LENGTH);
-            license->uuid = UUID_BUF;
-            license->authkey = AUTHKEY_BUF;
-            tal_kv_free((uint8_t *)uuid);
-            tal_kv_free((uint8_t *)authkey);
-            PR_INFO("Authorization KV read succeeds.");
-            return OPRT_OK;
-        } else {
-            PR_ERR("Authorization KV read failure.");
-            return OPRT_COM_ERROR;
-        }
-    } else if (storage == 1) {
-        // Chip efuse/flash/otp read
-
-        char *data = NULL;
-        uint32_t data_len = 0;
-        rt = tuyaopen_license_read(&data, &data_len);
-        if (OPRT_OK != rt) {
-            PR_ERR("Authorization OTP read failure.");
-            return OPRT_COM_ERROR;
-        }
-
-        // Parse license JSON, e.g.
-        // {"auzkey":"keyxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","uuid":"uuidxxxxxxxxxxxxxxxx",
-        //  "prod_test":false,"ap_ssid":"SmartLife","mac":"001122334455"}
-        cJSON *root = cJSON_ParseWithLength((const char *)data, data_len);
-        if (root == NULL) {
-            PR_ERR("Authorization OTP JSON parse failure.");
-            tal_free(data);
-            return OPRT_COM_ERROR;
-        }
-
-        cJSON *j_uuid    = cJSON_GetObjectItemCaseSensitive(root, "uuid");
-        cJSON *j_authkey = cJSON_GetObjectItemCaseSensitive(root, "auzkey");
-        if (!cJSON_IsString(j_uuid) || !cJSON_IsString(j_authkey)) {
-            PR_ERR("Authorization OTP JSON missing uuid/auzkey.");
-            cJSON_Delete(root);
-            tal_free(data);
-            return OPRT_COM_ERROR;
-        }
-
-        char *uuid_str    = j_uuid->valuestring;
-        char *authkey_str = j_authkey->valuestring;
-        size_t uuid_len    = strlen(uuid_str);
-        size_t authkey_len = strlen(authkey_str);
-
-        memset(UUID_BUF, 0, sizeof(UUID_BUF));
-        memcpy(UUID_BUF, uuid_str, (uuid_len < UUID_LENGTH) ? uuid_len : UUID_LENGTH);
-        memset(AUTHKEY_BUF, 0, sizeof(AUTHKEY_BUF));
-        memcpy(AUTHKEY_BUF, authkey_str, (authkey_len < AUTHKEY_LENGTH) ? authkey_len : AUTHKEY_LENGTH);
-
-        license->uuid    = UUID_BUF;
-        license->authkey = AUTHKEY_BUF;
-
-        cJSON_Delete(root);
-        tal_free(data);
-
-        PR_INFO("tuyaopen_license_read read succeeds.");
-        return OPRT_OK;
-    } else {
-        PR_ERR("Invalid storage type: %d", storage);
+    if (NULL == license) {
         return OPRT_INVALID_PARM;
     }
 
-    return rt;
+    if (storage == 0) {
+        OPERATE_RET rt = __read_from_kv(license);
+        if (OPRT_OK != rt) {
+            PR_ERR("Authorization KV read failure.");
+        }
+        return rt;
+    }
+    if (storage == 1) {
+        OPERATE_RET rt = __read_from_otp(license);
+        if (OPRT_OK != rt) {
+            PR_ERR("Authorization OTP read failure.");
+        }
+        return rt;
+    }
+
+    PR_ERR("Invalid storage type: %d", storage);
+    return OPRT_INVALID_PARM;
 }
 
 /**
@@ -394,10 +417,10 @@ static void cli_authorize(int argc, char *argv[])
 
     int storage = 0; // 0:kv, 1:otp
 
-    char *uuid = argv[1];
-    char *authkey = argv[2];
-    int uuid_len = strlen(uuid);
-    int authkey_len = strlen(authkey);
+    char *uuid        = argv[1];
+    char *authkey     = argv[2];
+    int   uuid_len    = strlen(uuid);
+    int   authkey_len = strlen(authkey);
     PR_DEBUG("uuid:%s(%d)", uuid, uuid_len);
     PR_DEBUG("authkey:%s(%d)", authkey, authkey_len);
 
@@ -431,13 +454,14 @@ static void cli_authorize(int argc, char *argv[])
     }
 
     tuya_iot_license_t license = {0};
-    license.uuid = uuid;
-    license.authkey = authkey;
+    license.uuid               = uuid;
+    license.authkey            = authkey;
 
     OPERATE_RET rt = tuya_authorize_write_with_storage(&license, mac, storage);
     if (OPRT_OK == rt) {
         if (storage == 0) {
-            tal_cli_echo("Authorization write succeeds.\r\nPlease reset the system to ensure the new credentials are used.");
+            tal_cli_echo(
+                "Authorization write succeeds.\r\nPlease reset the system to ensure the new credentials are used.");
         } else {
             tal_cli_echo("Authorization write to OTP Succeeds.");
         }
@@ -452,7 +476,7 @@ static void cli_authorize(int argc, char *argv[])
 
 static void cli_authorize_read(int argc, char *argv[])
 {
-    OPERATE_RET ret = OPRT_OK;
+    OPERATE_RET        ret = OPRT_OK;
     tuya_iot_license_t license;
 
     int storage = 0; // 0:kv, 1:otp
@@ -502,7 +526,8 @@ static void cli_read_mac(int argc, char *argv[])
         tal_cli_echo("Failed to get MAC address.");
         return;
     }
-    sprintf(mac_buf, "mac: %02x:%02x:%02x:%02x:%02x:%02x", mac_s.mac[0], mac_s.mac[1], mac_s.mac[2], mac_s.mac[3], mac_s.mac[4], mac_s.mac[5]);
+    sprintf(mac_buf, "mac: %02x:%02x:%02x:%02x:%02x:%02x", mac_s.mac[0], mac_s.mac[1], mac_s.mac[2], mac_s.mac[3],
+            mac_s.mac[4], mac_s.mac[5]);
 
     tal_cli_echo(mac_buf);
 #else

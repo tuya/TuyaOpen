@@ -44,7 +44,7 @@ OPERATE_RET tuya_authorize_init(void);
 /**
  * @brief Save authorization information to KV
  *
- * @param[in] uuid: need length 20
+ * @param[in] uuid: need length 16 or 20
  * @param[in] authkey: need length 32
  *
  * @return OPRT_OK on success. Others on error, please refer to
