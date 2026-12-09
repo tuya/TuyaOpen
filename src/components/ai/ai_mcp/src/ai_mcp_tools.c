@@ -1,7 +1,8 @@
 /**
  * @file ai_mcp_tools.c
+ * @brief Register and implement MCP tools for the device.
  * @version 0.1
- * @copyright Copyright (c) 2021-2025 Tuya Inc. All Rights Reserved.
+ * @copyright Copyright (c) 2021-2026 Tuya Inc. All Rights Reserved.
  *
  */
 
@@ -34,21 +35,19 @@
 ************************macro define************************
 ***********************************************************/
 
-
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
-
 
 /***********************************************************
 ***********************variable define**********************
 ***********************************************************/
 
-
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
-static OPERATE_RET __get_device_info(const MCP_PROPERTY_LIST_T *properties, MCP_RETURN_VALUE_T *ret_val, void *user_data)
+static OPERATE_RET __get_device_info(const MCP_PROPERTY_LIST_T *properties, MCP_RETURN_VALUE_T *ret_val,
+                                     void *user_data)
 {
     cJSON *json = NULL;
 
@@ -70,20 +69,42 @@ static OPERATE_RET __get_device_info(const MCP_PROPERTY_LIST_T *properties, MCP_
     return OPRT_OK;
 }
 #if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
+static AI_MCP_PHOTO_BEGIN_CB sg_photo_begin;
+static AI_MCP_PHOTO_END_CB   sg_photo_end;
+
+void ai_mcp_set_photo_hooks(AI_MCP_PHOTO_BEGIN_CB begin, AI_MCP_PHOTO_END_CB end)
+{
+    sg_photo_begin = begin;
+    sg_photo_end   = end;
+}
+
+/**
+ * @brief Capture a JPEG and return it as the MCP tool result.
+ *
+ * @param properties The tool properties, unused by this handler.
+ * @param ret_val The tool result that receives the JPEG.
+ * @param user_data The tool context, unused by this handler.
+ * @return OPRT_OK on success, or the status of the failed capture or result operation.
+ */
 static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETURN_VALUE_T *ret_val, void *user_data)
 {
-    OPERATE_RET rt = OPRT_OK;
-    uint8_t *image_data = NULL;
-    uint32_t image_size = 0;
+    uint8_t   *image_data = NULL;
+    uint32_t   image_size = 0;
+    const bool use_hooks  = sg_photo_begin && sg_photo_end;
 
-    TUYA_CALL_ERR_LOG(ai_video_start());
+    OPERATE_RET rt = use_hooks ? sg_photo_begin() : ai_video_start();
+    if (OPRT_OK != rt) {
+        return rt;
+    }
 
-    tal_system_sleep(3000);
+    if (!use_hooks) {
+        tal_system_sleep(3000);
+    }
 
     rt = ai_video_get_jpeg_frame(&image_data, &image_size);
     if (OPRT_OK != rt) {
         PR_ERR("get jpeg frame err, rt:%d", rt);
-        return rt;
+        goto cleanup;
     }
 
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
@@ -91,7 +112,7 @@ static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETUR
     ai_picture_save_to_album(image_data, image_size, NULL, name);
 
 #if defined(ENABLE_COMP_AI_DISPLAY) && (ENABLE_COMP_AI_DISPLAY == 1)
-    ai_ui_disp_msg(AI_UI_DISP_USER_IMAGE_LINK, (uint8_t *)name, strlen(name)+1);
+    ai_ui_disp_msg(AI_UI_DISP_USER_IMAGE_LINK, (uint8_t *)name, strlen(name) + 1);
 #endif
 
 #endif
@@ -99,15 +120,22 @@ static OPERATE_RET __take_photo(const MCP_PROPERTY_LIST_T *properties, MCP_RETUR
     rt = ai_mcp_return_value_set_image(ret_val, MCP_IMAGE_MIME_TYPE_JPEG, image_data, image_size);
     if (OPRT_OK != rt) {
         PR_ERR("set return image err, rt:%d", rt);
-        ai_video_jpeg_image_free(&image_data);
-        return rt;
     }
 
-    ai_video_jpeg_image_free(&image_data);
+cleanup:
+    if (image_data) {
+        ai_video_jpeg_image_free(&image_data);
+    }
+    if (use_hooks) {
+        sg_photo_end();
+    } else {
+        const OPERATE_RET stop_rt = ai_video_stop();
+        if (OPRT_OK != stop_rt) {
+            PR_WARN("stop video err, rt:%d", stop_rt);
+        }
+    }
 
-    TUYA_CALL_ERR_LOG(ai_video_stop());
-
-    return OPRT_OK;
+    return rt;
 }
 #endif
 
@@ -142,7 +170,7 @@ static OPERATE_RET __set_volume(const MCP_PROPERTY_LIST_T *properties, MCP_RETUR
 static OPERATE_RET __set_mode(const MCP_PROPERTY_LIST_T *properties, MCP_RETURN_VALUE_T *ret_val, void *user_data)
 {
     AI_CHAT_MODE_E mode = 0;
-    
+
     ai_mode_get_curr_mode(&mode);
 
     // Parse properties to get volume
@@ -170,56 +198,50 @@ static OPERATE_RET __ai_mcp_tools_register(void)
     OPERATE_RET rt = OPRT_OK;
 
     // device info get tool
-    TUYA_CALL_ERR_GOTO(AI_MCP_TOOL_ADD(
-        "device_info_get",
-        "Get device information such as model, serial number, and firmware version.",
-        __get_device_info,
-        NULL
-    ), err);
+    TUYA_CALL_ERR_GOTO(AI_MCP_TOOL_ADD("device_info_get",
+                                       "Get device information such as model, serial number, and firmware version.",
+                                       __get_device_info, NULL),
+                       err);
 
 #if defined(ENABLE_COMP_AI_VIDEO) && (ENABLE_COMP_AI_VIDEO == 1)
     // device camera take photo tool
-    TUYA_CALL_ERR_GOTO(AI_MCP_TOOL_ADD(
-        "device_camera_take_photo",
-        "Captures one or more photos using the device camera. \n"
-        "Do NOT call this function when the user mentions printing, print, or printer.\n"
-        "Only use when picture or scene change is detected, for visitor detection, or when the user asks for a photo.\n"
-        "Parameters:\n"
-        "- count (int): Number of photos to capture (1-10).\n"
-        "Returns: Captured image(s) in Base64 format.",
-        __take_photo,
-        NULL,
-        MCP_PROP_STR("question", "The question prompting the photo capture."),
-        MCP_PROP_INT_DEF_RANGE("count", "Number of photos to capture (1-10).", 1, 1, 10)
-    ), err);
+    TUYA_CALL_ERR_GOTO(
+        AI_MCP_TOOL_ADD("device_camera_take_photo",
+                        "Captures one or more photos using the device camera. \n"
+                        "Do NOT call this function when the user mentions printing, print, or printer.\n"
+                        "Only use when picture or scene change is detected, for visitor detection, or when the user "
+                        "asks for a photo.\n"
+                        "Parameters:\n"
+                        "- count (int): Number of photos to capture (1-10).\n"
+                        "Returns: Captured image(s) in Base64 format.",
+                        __take_photo, NULL, MCP_PROP_STR("question", "The question prompting the photo capture."),
+                        MCP_PROP_INT_DEF_RANGE("count", "Number of photos to capture (1-10).", 1, 1, 10)),
+        err);
 #endif
 
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
     // set volume tool
-    TUYA_CALL_ERR_GOTO(AI_MCP_TOOL_ADD(
-        "device_audio_volume_set",
-        "Sets the device's volume level.\n"
-        "Parameters:\n"
-        "- volume (int): The volume level to set (0-100).\n"
-        "Response:\n"
-        "- Returns true if the volume was set successfully.",
-        __set_volume,
-        NULL,
-        MCP_PROP_INT_RANGE("volume", "The volume level to set (0-100).", 0, 100)
-    ), err);
+    TUYA_CALL_ERR_GOTO(AI_MCP_TOOL_ADD("device_audio_volume_set",
+                                       "Sets the device's volume level.\n"
+                                       "Parameters:\n"
+                                       "- volume (int): The volume level to set (0-100).\n"
+                                       "Response:\n"
+                                       "- Returns true if the volume was set successfully.",
+                                       __set_volume, NULL,
+                                       MCP_PROP_INT_RANGE("volume", "The volume level to set (0-100).", 0, 100)),
+                       err);
 #endif
 
-    TUYA_CALL_ERR_GOTO(AI_MCP_TOOL_ADD(
-        "device_audio_mode_set",
-        "Sets the device's chat mode.\n"
-        "Parameters:\n"
-        "- mode (integer): The chat mode (0=hold, 1=key_press, 2=wakeup, 3=free).\n"
-        "Response:\n"
-        "- Returns true if the mode was set successfully.",
-        __set_mode,
-        NULL,
-        MCP_PROP_INT_RANGE("mode", "The chat mode (0=hold, 1=key_press, 2=wakeup, 3=free)", 0, 3)
-    ), err);
+    TUYA_CALL_ERR_GOTO(
+        AI_MCP_TOOL_ADD("device_audio_mode_set",
+                        "Sets the device's chat mode.\n"
+                        "Parameters:\n"
+                        "- mode (integer): The chat mode (0=hold, 1=key_press, 2=wakeup, 3=free).\n"
+                        "Response:\n"
+                        "- Returns true if the mode was set successfully.",
+                        __set_mode, NULL,
+                        MCP_PROP_INT_RANGE("mode", "The chat mode (0=hold, 1=key_press, 2=wakeup, 3=free)", 0, 3)),
+        err);
 
     return OPRT_OK;
 

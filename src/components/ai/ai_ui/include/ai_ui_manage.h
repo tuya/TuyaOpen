@@ -6,7 +6,7 @@
  * AI user interface, including display interfaces for messages, emotions, status,
  * camera, and pictures.
  *
- * @copyright Copyright (c) 2021-2025 Tuya Inc. All Rights Reserved.
+ * @copyright Copyright (c) 2021-2026 Tuya Inc. All Rights Reserved.
  *
  */
 
@@ -76,7 +76,7 @@ typedef enum {
     AI_UI_DISP_PRINT_RESULT,
 
     AI_UI_DISP_SYS_MAX,
-}AI_UI_DISP_TYPE_E;
+} AI_UI_DISP_TYPE_E;
 
 typedef enum {
     AI_UI_ACT_OPEN_CAMERA,
@@ -95,14 +95,14 @@ typedef enum {
     AI_UI_ACT_OPEN_IMG_ATTACH_LIST,
     AI_UI_ACT_ADD_IMG_ATTACH,
     AI_UI_ACT_DEL_IMG_ATTACH,
-    
+
     AI_UI_ACT_PRINT_IMG,
 
     AI_UI_ACT_MAX
 } AI_UI_ACTION_E;
 
-#define AI_UI_BATCH_DELETE_NAME_LEN  64   /* matches ALBUM_FILENAME_MAX_LEN */
-#define AI_UI_BATCH_DELETE_MAX       8
+#define AI_UI_BATCH_DELETE_NAME_LEN 64 /* matches ALBUM_FILENAME_MAX_LEN */
+#define AI_UI_BATCH_DELETE_MAX      8
 
 typedef struct {
     uint32_t count;
@@ -122,6 +122,7 @@ typedef struct {
     uint16_t height;
     uint8_t *yuv422;
     uint32_t len;
+    uint8_t  countdown_s; /* Zero hides the capture countdown. */
 } AI_UI_VIDEO_T;
 
 typedef struct {
@@ -170,7 +171,7 @@ typedef struct {
     void (*disp_wifi_state)(AI_UI_WIFI_STATUS_E wifi_status);
     void (*disp_ai_chat_mode)(char *string);
     void (*disp_other_msg)(uint32_t type, uint8_t *data, int len);
-}AI_UI_INTFS_T;
+} AI_UI_INTFS_T;
 
 typedef void (*AI_UI_ACTION_CB)(AI_UI_ACTION_E action, uint8_t *data, uint32_t len);
 
@@ -224,20 +225,19 @@ OPERATE_RET ai_ui_disp_msg(AI_UI_DISP_TYPE_E tp, uint8_t *data, int len);
  */
 OPERATE_RET ai_ui_disp_msg_sync(AI_UI_DISP_TYPE_E tp, uint8_t *data, int len);
 
- /**
+/**
  * @brief Notify that an action menu item was touched (for internal use by UI implementation).
  *
  * @param action Action id: AI_UI_ACTION_TAKE_PHOTO, AI_UI_ACTION_IMAGE_RECOG, etc.
  */
- void ai_ui_notify_action(AI_UI_ACTION_E action, uint8_t *data, uint32_t len);
+void ai_ui_notify_action(AI_UI_ACTION_E action, uint8_t *data, uint32_t len);
 
 /**
  * @brief Notify that an action menu item was touched (for internal use by UI implementation).
  *
  * @param action Action id: AI_UI_ACTION_TAKE_PHOTO, AI_UI_ACTION_IMAGE_RECOG, etc.
  */
- void ai_ui_action_cb_register(AI_UI_ACTION_CB action_cb);
-
+void ai_ui_action_cb_register(AI_UI_ACTION_CB action_cb);
 
 #ifdef __cplusplus
 }
