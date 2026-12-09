@@ -298,7 +298,7 @@ OPERATE_RET tuya_authorize_write_with_storage(tuya_iot_license_t *license, char 
             return OPRT_COM_ERROR;
         }
 
-        PR_DEBUG("json_str:%s", json_str);
+        // PR_DEBUG("json_str:%s", json_str);
 
         rt = tuyaopen_license_write(json_str, strlen(json_str));
 
