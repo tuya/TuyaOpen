@@ -99,6 +99,22 @@ config ENABLE_DVP
         compile-time switch: it does not claim that the selected board has a
         camera connector or a sensor fitted.
 
+config ENABLE_MIPI_CSI
+    bool "Compile Jieli TKL MIPI-CSI camera adapter"
+    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && ENABLE_CAMERA
+    default n
+    help
+        Compile tuyaos_adapter/src/driver/tkl_mipi_csi.c, the standard MIPI-CSI2
+        bridge between the camera TDD and the WL83 video pipeline.
+
+config ENABLE_DMA2D
+    bool "Compile Jieli TKL DMA2D hardware acceleration adapter"
+    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && ENABLE_DISPLAY
+    default n
+    help
+        Compile tuyaos_adapter/src/driver/tkl_dma2d.c using WL83 hardware JLDMA2D
+        to accelerate YUV422->RGB565 color conversion and 2D transfers.
+
 config ENABLE_MCU8080
     bool "Compile Jieli TKL MCU8080 adapter"
     default y if BOARD_CHOICE_AC79_DEVKITBOARD
