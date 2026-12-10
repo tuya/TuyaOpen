@@ -155,12 +155,20 @@ uint8_t tdl_disp_get_fmt_bpp(TUYA_DISPLAY_PIXEL_FMT_E pixel_fmt)
 
     switch (pixel_fmt) {
         case TUYA_PIXEL_FMT_RGB565:
+#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+        case TUYA_PIXEL_FMT_RGB565_LE:
+#endif
             bpp = 16;
             break;
         case TUYA_PIXEL_FMT_RGB666:
         case TUYA_PIXEL_FMT_RGB888:
             bpp = 24;
             break;
+#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+        case TUYA_PIXEL_FMT_ARGB8888:
+            bpp = 32;
+            break;
+#endif
         case TUYA_PIXEL_FMT_MONOCHROME:
             bpp = 1;
             break;

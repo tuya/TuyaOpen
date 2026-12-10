@@ -700,6 +700,11 @@ typedef struct {
     TUYA_GPIO_LEVEL_E level;
 } TUYA_GPIO_BASE_CFG_T;
 
+typedef struct {
+    TUYA_GPIO_NUM_E   pin;
+    TUYA_GPIO_LEVEL_E active_level;
+} TUYA_GPIO_CTRL_T;
+
 typedef void (*TUYA_GPIO_IRQ_CB)(void *args);
 
 /**
@@ -1408,10 +1413,12 @@ typedef struct {
 
 typedef enum {
 	TUYA_PIXEL_FMT_RGB565,  
+	TUYA_PIXEL_FMT_RGB565_LE, /* 16-bit RGB565 stored little-endian */
     TUYA_PIXEL_FMT_RGB666,  
 	TUYA_PIXEL_FMT_RGB888,
     TUYA_PIXEL_FMT_MONOCHROME, /* binary pixel format, 1bit per pixel, 0 is black, 1 is white */ 
     TUYA_PIXEL_FMT_I2,
+    TUYA_PIXEL_FMT_ARGB8888,  /* 32-bit ARGB8888 */
 } TUYA_DISPLAY_PIXEL_FMT_E;
 
 typedef enum {
@@ -1432,6 +1439,20 @@ typedef struct {
 	uint8_t hsync_pulse_width;            /**< rang 0~0x3F (0~7), should refer rgbdevice spec*/
 	uint8_t vsync_pulse_width;            /**< rang 0~0x3F (0~7), should refer rgb device spec*/
 } TUYA_RGB_BASE_CFG_T;
+
+typedef struct {
+    uint32_t                 clk;       /**< Pixel clock (PCLK) in Hz */
+    uint8_t                  n_lanes;   /**< Active DSI data lanes (1..4) */
+    uint16_t                 width;
+    uint16_t                 height;
+    TUYA_DISPLAY_PIXEL_FMT_E pixel_fmt; /**< Memory framebuffer format */
+    uint16_t                 hsync_back_porch;
+    uint16_t                 hsync_front_porch;
+    uint16_t                 vsync_back_porch;
+    uint16_t                 vsync_front_porch;
+    uint8_t                  hsync_pulse_width;
+    uint8_t                  vsync_pulse_width;
+} TUYA_MIPI_BASE_CFG_T;
 
 typedef struct {
     uint32_t clk;

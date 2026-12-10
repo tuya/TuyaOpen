@@ -89,6 +89,16 @@ if JIELI_BOARD_HAS_DISPLAY
     config JIELI_BOARD_DISPLAY_BACKLIGHT_IO
         string
         default "IO_PORTB_01"
+
+    config JIELI_MIPI_DSI_PLL4_MHZ_OVERRIDE
+        int "MIPI-DSI PLL4 override (MHz, 0 = derive from PCLK)"
+        range 0 600
+        default 0
+        help
+            Explicit WL83 PLL4/DSI link frequency in MHz. 0 derives it from
+            TUYA_MIPI_BASE_CFG_T.clk (PCLK in Hz), the bus width and the lane
+            count. A non-zero value must stay inside the WL83 PLL4 window
+            (100..600 MHz).
 endif
 
 # TKL SPI pins, one block per controller. The board states them once here; the
