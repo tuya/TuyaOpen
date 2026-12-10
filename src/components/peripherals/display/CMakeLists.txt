@@ -53,11 +53,19 @@ list(APPEND LIB_PRIVATE_INC
     )
 
 # tkl_mipi_dsi.h is optional: it ships only with the platform that implements
-# the contract, so a platform without MIPI-DSI has no mipi_dsi directory.
-if(EXISTS ${PLATFORM_TKL_ROOT}/mipi_dsi)
-    list(APPEND LIB_PRIVATE_INC
-        ${PLATFORM_TKL_ROOT}/mipi_dsi
-        )
+# the contract, so a platform without MIPI-DSI has no mipi directory. Only the
+# DSI sources need it, so it follows the same gate as tdd_display/src/mipi.
+if (CONFIG_ENABLE_MIPI_DSI STREQUAL "y")
+    if(EXISTS ${PLATFORM_TKL_ROOT}/mipi)
+        list(APPEND LIB_PRIVATE_INC
+            ${PLATFORM_TKL_ROOT}/mipi
+            )
+    endif()
+    if(EXISTS ${PLATFORM_TKL_ROOT}/mipi_dsi)
+        list(APPEND LIB_PRIVATE_INC
+            ${PLATFORM_TKL_ROOT}/mipi_dsi
+            )
+    endif()
 endif()
 
 ########################################

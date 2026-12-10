@@ -29,6 +29,11 @@ extern "C" {
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
+/* The MIPI-DSI bus types (TDD_DISP_MIPI_PANEL_T, TDD_DISP_MIPI_BOARD_IO_T and
+ * TDD_DISP_MIPI_CFG_T) live in tdd_display_mipi.h and are only visible when
+ * ENABLE_MIPI_DSI is on, so they are intentionally not mirrored here: this
+ * header stays free of any DSI-specific dependency and every other bus type
+ * below keeps its existing layout. */
 typedef struct {
     TDD_DISP_SW_SPI_CFG_T sw_spi_cfg; // Software SPI configuration
     uint16_t width;

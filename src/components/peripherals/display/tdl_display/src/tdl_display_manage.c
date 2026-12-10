@@ -129,11 +129,35 @@ static void __tdl_power_ctrl_io_init(TUYA_DISPLAY_IO_CTRL_T *power)
 
 static void __tdl_power_ctrl_io_deinit(TUYA_DISPLAY_IO_CTRL_T *power)
 {
-    if (NULL == power) {
+    TUYA_GPIO_LEVEL_E inactive_level;
+
+    if (NULL == power || power->pin >= TUYA_GPIO_NUM_MAX) {
         return;
     }
 
+    inactive_level = (power->active_level == TUYA_GPIO_LEVEL_HIGH) ? TUYA_GPIO_LEVEL_LOW : TUYA_GPIO_LEVEL_HIGH;
+    tkl_gpio_write(power->pin, inactive_level);
+
     tkl_gpio_deinit(power->pin);
+}
+
+static void __tdl_blacklight_off(TUYA_DISPLAY_BL_CTRL_T *bl_cfg)
+{
+    TUYA_GPIO_LEVEL_E inactive_level;
+
+    if (NULL == bl_cfg) {
+        return;
+    }
+
+    if (bl_cfg->type == TUYA_DISP_BL_TP_GPIO) {
+        inactive_level =
+            (bl_cfg->gpio.active_level == TUYA_GPIO_LEVEL_HIGH) ? TUYA_GPIO_LEVEL_LOW : TUYA_GPIO_LEVEL_HIGH;
+        tkl_gpio_write(bl_cfg->gpio.pin, inactive_level);
+    } else if (bl_cfg->type == TUYA_DISP_BL_TP_PWM) {
+#if defined(ENABLE_PWM) && (ENABLE_PWM == 1)
+        tkl_pwm_stop(bl_cfg->pwm.id);
+#endif
+    }
 }
 
 static void __tdl_blacklight_deinit(TUYA_DISPLAY_BL_CTRL_T *bl_cfg)
@@ -185,8 +209,11 @@ TDL_DISP_HANDLE_T tdl_disp_find_dev(char *name)
  */
 OPERATE_RET tdl_disp_dev_open(TDL_DISP_HANDLE_T disp_hdl)
 {
-    OPERATE_RET rt = OPRT_OK;
+    OPERATE_RET       rt = OPRT_OK;
+    OPERATE_RET       crt;
     DISPLAY_DEVICE_T *display_dev = NULL;
+    bool              bl_ready    = false;
+    bool              tdd_opened  = false;
 
     if (NULL == disp_hdl) {
         return OPRT_INVALID_PARM;
@@ -194,28 +221,57 @@ OPERATE_RET tdl_disp_dev_open(TDL_DISP_HANDLE_T disp_hdl)
 
     display_dev = (DISPLAY_DEVICE_T *)disp_hdl;
 
-    if (display_dev->is_open) {
-        return OPRT_OK;
-    }
+    tal_mutex_lock(display_dev->mutex);
 
-    if (NULL == display_dev->mutex) {
-        TUYA_CALL_ERR_RETURN(tal_mutex_create_init(&display_dev->mutex));
+    if (display_dev->is_open) {
+        tal_mutex_unlock(display_dev->mutex);
+        return OPRT_OK;
     }
 
     __tdl_power_ctrl_io_init(&display_dev->power);
 
     if (display_dev->intfs.open) {
-        TUYA_CALL_ERR_RETURN(display_dev->intfs.open(display_dev->tdd_hdl));
+        rt = display_dev->intfs.open(display_dev->tdd_hdl);
+        if (rt != OPRT_OK) {
+            PR_ERR("tdd display open failed: %d", rt);
+            __tdl_power_ctrl_io_deinit(&display_dev->power);
+            tal_mutex_unlock(display_dev->mutex);
+            return rt;
+        }
+        tdd_opened = true;
     }
 
     __tdl_blacklight_init(&display_dev->bl);
+    bl_ready = true;
 
-    tdl_disp_set_brightness(disp_hdl, display_dev->brightness);
-
+    rt = tdl_disp_set_brightness(disp_hdl, display_dev->brightness);
+    if (rt != OPRT_OK) {
+        PR_ERR("display brightness init failed: %d", rt);
+        goto __ERR;
+    }
 
     display_dev->is_open = true;
+    tal_mutex_unlock(display_dev->mutex);
 
     return OPRT_OK;
+
+__ERR:
+    if (bl_ready) {
+        __tdl_blacklight_off(&display_dev->bl);
+        __tdl_blacklight_deinit(&display_dev->bl);
+    }
+
+    if (tdd_opened && display_dev->intfs.close) {
+        crt = display_dev->intfs.close(display_dev->tdd_hdl);
+        if (crt != OPRT_OK) {
+            PR_ERR("tdd display close failed during rollback: %d", crt);
+        }
+    }
+
+    __tdl_power_ctrl_io_deinit(&display_dev->power);
+    tal_mutex_unlock(display_dev->mutex);
+
+    return rt;
 }
 
 /**
@@ -361,12 +417,19 @@ OPERATE_RET tdl_disp_dev_close(TDL_DISP_HANDLE_T disp_hdl)
 
     display_dev = (DISPLAY_DEVICE_T *)disp_hdl;
 
+    tal_mutex_lock(display_dev->mutex);
+
     if (false == display_dev->is_open) {
+        tal_mutex_unlock(display_dev->mutex);
         return OPRT_OK;
     }
 
     if (display_dev->intfs.close) {
-        TUYA_CALL_ERR_RETURN(display_dev->intfs.close(display_dev->tdd_hdl));
+        rt = display_dev->intfs.close(display_dev->tdd_hdl);
+        if (rt != OPRT_OK) {
+            tal_mutex_unlock(display_dev->mutex);
+            return rt;
+        }
     }
 
     __tdl_blacklight_deinit(&display_dev->bl);
@@ -374,6 +437,7 @@ OPERATE_RET tdl_disp_dev_close(TDL_DISP_HANDLE_T disp_hdl)
     __tdl_power_ctrl_io_deinit(&display_dev->power);
 
     display_dev->is_open = false;
+    tal_mutex_unlock(display_dev->mutex);
 
     return OPRT_OK;
 }
@@ -500,6 +564,11 @@ OPERATE_RET tdl_disp_device_register(char *name, TDD_DISP_DEV_HANDLE_T tdd_hdl, 
     memcpy(&display_dev->intfs, intfs, sizeof(TDD_DISP_INTFS_T));
 
     display_dev->brightness = (uint8_t)DISPLAY_DEFAULT_BRIGHTNESS;
+
+    if (tal_mutex_create_init(&display_dev->mutex) != OPRT_OK) {
+        tal_free(display_dev);
+        return OPRT_COM_ERROR;
+    }
 
     tuya_list_add(&display_dev->node, &sg_display_list);
 
