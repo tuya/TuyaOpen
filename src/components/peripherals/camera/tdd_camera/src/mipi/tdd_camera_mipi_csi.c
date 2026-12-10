@@ -2,9 +2,9 @@
  * @file tdd_camera_mipi_csi.c
  * @brief TDD MIPI-CSI camera driver bridging tkl_mipi_csi into the TDL camera pool.
  *
- * ch1 is pulled and converted to YUYV, ch3 is pushed as H.264 with a
- * random-access recovery gate. The driver keeps one physical owner and a
- * staged, retryable stop sequence.
+ * ch1 is pulled and converted to YUYV, ch3 is pushed as H.264 (with a
+ * random-access recovery gate) or hardware JPEG. The driver keeps one physical
+ * owner and a staged, retryable stop sequence.
  *
  * @copyright Copyright (c) 2021-2026 Tuya Inc. All Rights Reserved.
  */
@@ -61,6 +61,7 @@ typedef struct {
 
     bool raw_enabled;
     bool enc_enabled;
+    TUYA_FRAME_FMT_E enc_fmt;
 
     uint16_t frame_id;
     uint32_t enc_frame_id;
@@ -955,6 +956,58 @@ static void __tdd_mipi_csi_h264_cb(const TUYA_MEDIA_BUF_T *buf)
     __atomic_sub_fetch(&dev->in_flight_push_cbs, 1U, __ATOMIC_ACQ_REL);
 }
 
+static void __tdd_mipi_csi_jpeg_handle(TDD_MIPI_CSI_DEV_T *dev, const TUYA_MEDIA_BUF_T *buf)
+{
+    TDD_CAMERA_FRAME_T *tdd_frame = NULL;
+    OPERATE_RET         rt;
+
+    if (buf == NULL || buf->buffer == NULL || buf->length == 0U || buf->width == 0U || buf->height == 0U ||
+        buf->format != TUYA_FRAME_FMT_JPEG) {
+        __mipi_csi_defer_free(dev, (TUYA_MEDIA_BUF_T *)buf);
+        return;
+    }
+
+    tdd_frame = tdl_camera_create_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)dev, TUYA_FRAME_FMT_JPEG);
+    if (tdd_frame == NULL || tdd_frame->frame.data == NULL || buf->length > tdd_frame->frame.data_len) {
+        if (tdd_frame != NULL) {
+            tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)dev, tdd_frame);
+        }
+        __mipi_csi_defer_free(dev, (TUYA_MEDIA_BUF_T *)buf);
+        return;
+    }
+
+    memcpy(tdd_frame->frame.data, buf->buffer, buf->length);
+
+    tdd_frame->frame.fmt             = TUYA_FRAME_FMT_JPEG;
+    tdd_frame->frame.width           = buf->width;
+    tdd_frame->frame.height          = buf->height;
+    tdd_frame->frame.data_len        = buf->length;
+    tdd_frame->frame.total_frame_len = buf->length;
+    tdd_frame->frame.is_i_frame      = 1;
+    tdd_frame->frame.is_complete     = 1;
+    tdd_frame->frame.id              = (uint16_t)__atomic_add_fetch(&dev->enc_frame_id, 1U, __ATOMIC_RELAXED);
+
+    rt = tdl_camera_try_post_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)dev, tdd_frame);
+    if (rt != OPRT_OK) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)dev, tdd_frame);
+    }
+
+    __mipi_csi_defer_free(dev, (TUYA_MEDIA_BUF_T *)buf);
+}
+
+static void __tdd_mipi_csi_jpeg_cb(const TUYA_MEDIA_BUF_T *buf)
+{
+    TDD_MIPI_CSI_DEV_T *dev = sg_active_owner;
+
+    if (dev == NULL) {
+        return;
+    }
+
+    __atomic_add_fetch(&dev->in_flight_push_cbs, 1U, __ATOMIC_ACQ_REL);
+    __tdd_mipi_csi_jpeg_handle(dev, buf);
+    __atomic_sub_fetch(&dev->in_flight_push_cbs, 1U, __ATOMIC_ACQ_REL);
+}
+
 static void __tdd_mipi_csi_deliver_raw(TDD_MIPI_CSI_DEV_T *dev, TUYA_MEDIA_BUF_T *buf)
 {
     TDD_CAMERA_FRAME_T *tdd_frame = NULL;
@@ -1209,7 +1262,8 @@ static OPERATE_RET __mipi_csi_validate_open_cfg(TDD_MIPI_CSI_DEV_T *dev, TDD_CAM
     }
 
     if (enc_bits != 0U) {
-        if (enc_bits != (uint32_t)TDL_CAMERA_FMT_H264 || (enc_bits & (uint32_t)dev->cfg.supported_enc_fmts) == 0U) {
+        if ((enc_bits != (uint32_t)TDL_CAMERA_FMT_H264 && enc_bits != (uint32_t)TDL_CAMERA_FMT_JPEG) ||
+            (enc_bits & (uint32_t)dev->cfg.supported_enc_fmts) == 0U) {
             return OPRT_NOT_SUPPORTED;
         }
     }
@@ -1278,10 +1332,13 @@ static OPERATE_RET __mipi_csi_start(TDD_MIPI_CSI_DEV_T *dev, TDD_CAMERA_OPEN_CFG
         outputs[output_num].channel = TUYA_CAMERA_FRAME_CHANNEL_3;
         outputs[output_num].width   = cfg->width;
         outputs[output_num].height  = cfg->height;
-        outputs[output_num].format  = TUYA_FRAME_FMT_H264;
-        outputs[output_num].gop     = dev->cfg.h264_gop;
-        outputs[output_num].level   = dev->cfg.h264_level;
-        outputs[output_num].cb      = __tdd_mipi_csi_h264_cb;
+        outputs[output_num].format  = dev->enc_fmt;
+        outputs[output_num].gop     = (dev->enc_fmt == TUYA_FRAME_FMT_H264) ? dev->cfg.h264_gop : 0U;
+        outputs[output_num].level   = (dev->enc_fmt == TUYA_FRAME_FMT_H264)
+                                          ? dev->cfg.h264_level
+                                          : (TUYA_ENCODE_BITRATE_LEVEL_E)0;
+        outputs[output_num].cb      = (dev->enc_fmt == TUYA_FRAME_FMT_H264) ? __tdd_mipi_csi_h264_cb
+                                                                           : __tdd_mipi_csi_jpeg_cb;
         outputs[output_num].arg     = dev;
         output_num++;
     }
@@ -1383,6 +1440,7 @@ static OPERATE_RET __tdd_mipi_csi_open(TDD_CAMERA_DEV_HANDLE_T device, TDD_CAMER
 
     dev->raw_enabled        = (raw_bits != 0U);
     dev->enc_enabled        = (enc_bits != 0U);
+    dev->enc_fmt            = (enc_bits == (uint32_t)TDL_CAMERA_FMT_JPEG) ? TUYA_FRAME_FMT_JPEG : TUYA_FRAME_FMT_H264;
     dev->frame_id           = 0;
     dev->enc_frame_id       = 0;
     dev->pull_stop          = false;
@@ -1390,8 +1448,8 @@ static OPERATE_RET __tdd_mipi_csi_open(TDD_CAMERA_DEV_HANDLE_T device, TDD_CAMER
     dev->in_flight_push_cbs = 0;
     dev->push_drop_seq      = 0;
     dev->last_idr_ms        = 0;
-    dev->need_idr           = dev->enc_enabled;
-    dev->wait_random_access = dev->enc_enabled;
+    dev->need_idr           = dev->enc_enabled && dev->enc_fmt == TUYA_FRAME_FMT_H264;
+    dev->wait_random_access = dev->need_idr;
     dev->sps_pps_len        = 0U;
 
     rt = __mipi_csi_start(dev, cfg);

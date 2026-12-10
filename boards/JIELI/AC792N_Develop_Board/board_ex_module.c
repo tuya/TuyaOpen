@@ -127,13 +127,14 @@ static OPERATE_RET __board_register_camera(void)
                 .fps    = BOARD_CAM_FPS,
                 .format = TUYA_FRAME_FMT_UNKNOWN,
             },
-        .max_width          = BOARD_CAM_MAX_WIDTH,
-        .max_height         = BOARD_CAM_MAX_HEIGHT,
-        .max_fps            = BOARD_CAM_MAX_FPS,
-        .supported_raw_fmts = TDL_CAMERA_FMT_YUV422,
-        .supported_enc_fmts = 0,
-        .allow_dual_stream  = false,
-        .pull_fmt           = TUYA_FRAME_FMT_YUV420,
+        .max_width            = BOARD_CAM_MAX_WIDTH,
+        .max_height           = BOARD_CAM_MAX_HEIGHT,
+        .max_fps              = BOARD_CAM_MAX_FPS,
+        .supported_raw_fmts   = TDL_CAMERA_FMT_YUV422,
+        .supported_enc_fmts   = TDL_CAMERA_FMT_JPEG,
+        .allow_dual_stream    = true,
+        .encoded_max_au_bytes = 128U * 1024U,
+        .pull_fmt             = TUYA_FRAME_FMT_YUV420,
     };
 
     return tdd_camera_mipi_csi_register((char *)CAMERA_NAME, &cam_cfg);
