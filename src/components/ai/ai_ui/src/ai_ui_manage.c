@@ -689,3 +689,22 @@ OPERATE_RET ai_ui_chat_register(AI_UI_CHAT_INTFS_T *intfs)
  {
     sg_action_cb = action_cb;
  }
+
+#if defined(ENABLE_BT_A2DP_SOURCE) && (ENABLE_BT_A2DP_SOURCE == 1)
+static AI_UI_BT_SPEAKER_INTFS_T sg_bt_spk_intfs = {0};
+
+OPERATE_RET ai_ui_bt_speaker_register(const AI_UI_BT_SPEAKER_INTFS_T *intfs)
+{
+    if (intfs == NULL) {
+        memset(&sg_bt_spk_intfs, 0, sizeof(sg_bt_spk_intfs));
+    } else {
+        sg_bt_spk_intfs = *intfs;
+    }
+    return OPRT_OK;
+}
+
+const AI_UI_BT_SPEAKER_INTFS_T *ai_ui_bt_speaker_get_intfs(void)
+{
+    return &sg_bt_spk_intfs;
+}
+#endif

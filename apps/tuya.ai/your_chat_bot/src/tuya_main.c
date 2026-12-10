@@ -44,6 +44,9 @@
 #include "board_com_api.h"
 
 #include "app_chat_bot.h"
+#if defined(ENABLE_BT_A2DP_SOURCE) && (ENABLE_BT_A2DP_SOURCE == 1)
+#include "app_bt_speaker.h"
+#endif
 #include "reset_netcfg.h"
 #if defined(ENABLE_COMP_AI_DISPLAY) && (ENABLE_COMP_AI_DISPLAY == 1)
 #include "ai_ui_manage.h"
@@ -405,6 +408,13 @@ void user_main(void)
     ret = app_battery_init();
     if (ret != OPRT_OK) {
         PR_ERR("app_battery_init failed");
+    }
+#endif
+
+#if defined(ENABLE_BT_A2DP_SOURCE) && (ENABLE_BT_A2DP_SOURCE == 1)
+    ret = app_bt_speaker_init();
+    if (ret != OPRT_OK) {
+        PR_ERR("app_bt_speaker_init failed");
     }
 #endif
 

@@ -65,5 +65,9 @@ if (CONFIG_ENABLE_BATTERY STREQUAL "y")
     add_subdirectory(${APP_PATH}/src/battery ${CMAKE_BINARY_DIR}/app_battery)
 endif()
 
+if (CONFIG_ENABLE_BT_A2DP_SOURCE STREQUAL "y")
+    add_subdirectory(${APP_PATH}/src/bt_speaker ${CMAKE_BINARY_DIR}/app_bt_speaker)
+endif()
+
 
 endif()

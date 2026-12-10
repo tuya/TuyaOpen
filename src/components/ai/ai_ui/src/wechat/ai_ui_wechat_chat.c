@@ -1146,7 +1146,7 @@ void ai_ui_wechat_chat_init(lv_obj_t *parent)
 
     /* Popup menu — above "+" button, hidden by default */
     sg_chat.popup_menu = lv_obj_create(parent);
-    lv_obj_set_size(sg_chat.popup_menu, POPUP_WIDTH, POPUP_ITEM_H * 3 + 4);
+    lv_obj_set_size(sg_chat.popup_menu, POPUP_WIDTH, LV_SIZE_CONTENT);
     lv_obj_align_to(sg_chat.popup_menu, sg_chat.plus_btn, LV_ALIGN_OUT_TOP_RIGHT, 0, -4);
     lv_obj_set_style_bg_color(sg_chat.popup_menu, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(sg_chat.popup_menu, LV_OPA_COVER, 0);
@@ -1254,8 +1254,313 @@ void ai_ui_wechat_chat_init(lv_obj_t *parent)
     lv_label_set_text(add_img_label, ADD_IMAGE);
     lv_obj_add_event_cb(add_img_btn, __popup_add_img_cb, LV_EVENT_CLICKED, NULL);
 #endif /* ENABLE_IMAGE_ALBUM */
+
+#if defined(ENABLE_BT_A2DP_SOURCE) && (ENABLE_BT_A2DP_SOURCE == 1)
+    /* Bluetooth speaker (A2DP Source) option — appended without disturbing camera/album */
+    {
+        extern void __wechat_bt_spk_open_cb(lv_event_t *e);
+        lv_obj_t *bt_btn = lv_obj_create(sg_chat.popup_menu);
+        lv_obj_set_size(bt_btn, POPUP_WIDTH - 4, POPUP_ITEM_H);
+        lv_obj_set_style_bg_opa(bt_btn, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(bt_btn, 0, 0);
+        lv_obj_set_style_pad_all(bt_btn, 0, 0);
+        lv_obj_set_style_pad_left(bt_btn, 8, 0);
+        lv_obj_set_style_pad_column(bt_btn, 8, 0);
+        lv_obj_set_style_radius(bt_btn, 6, 0);
+        lv_obj_clear_flag(bt_btn, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(bt_btn, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_flex_flow(bt_btn, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(bt_btn, LV_FLEX_ALIGN_START,
+                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+        lv_obj_t *bt_icon = lv_label_create(bt_btn);
+        lv_obj_set_style_text_font(bt_icon, ai_ui_get_icon_font(), 0);
+        lv_obj_set_style_text_color(bt_icon, lv_color_hex(0x07C160), 0);
+        lv_label_set_text(bt_icon, FONT_AWESOME_BLUETOOTH);
+
+        lv_obj_t *bt_label = lv_label_create(bt_btn);
+        lv_obj_set_style_text_font(bt_label, ai_ui_get_text_font(), 0);
+        lv_obj_set_style_text_color(bt_label, lv_color_hex(0x333333), 0);
+        lv_label_set_text(bt_label, BT_SPEAKER);
+        lv_obj_add_event_cb(bt_btn, __wechat_bt_spk_open_cb, LV_EVENT_CLICKED, NULL);
+    }
+#endif /* ENABLE_BT_A2DP_SOURCE */
 #endif /* ENABLE_LVGL_TP */
 }
+
+#if defined(ENABLE_BT_A2DP_SOURCE) && (ENABLE_BT_A2DP_SOURCE == 1) && \
+    defined(ENABLE_LVGL_TP) && (ENABLE_LVGL_TP == 1)
+static lv_obj_t   *sg_bt_overlay = NULL;
+static lv_obj_t   *sg_bt_body = NULL;
+static lv_timer_t *sg_bt_timer = NULL;
+static uint8_t     sg_bt_bdas[12][6];
+static char        sg_bt_names[12][33];
+static uint8_t     sg_bt_flags[12];
+static int         sg_bt_count = 0;
+static uint32_t    sg_bt_sig = 0;
+
+static void __wechat_bt_spk_render(void);
+
+static uint32_t __wechat_bt_spk_sig(int st, int scanning, const char *peer, int n)
+{
+    uint32_t h = (uint32_t)(st * 31 + scanning * 7 + n * 131);
+    for (int i = 0; peer[i] != '\0'; i++) {
+        h = h * 33u + (uint8_t)peer[i];
+    }
+    for (int i = 0; i < n; i++) {
+        h = h * 33u + sg_bt_flags[i];
+        for (int j = 0; sg_bt_names[i][j] != '\0'; j++) {
+            h = h * 33u + (uint8_t)sg_bt_names[i][j];
+        }
+    }
+    return h;
+}
+
+static void __wechat_bt_spk_close_cb(lv_event_t *e)
+{
+    (void)e;
+    const AI_UI_BT_SPEAKER_INTFS_T *intfs = ai_ui_bt_speaker_get_intfs();
+    if (intfs && intfs->scan_stop != NULL) {
+        intfs->scan_stop();
+    }
+    if (sg_bt_timer != NULL) {
+        lv_timer_delete(sg_bt_timer);
+        sg_bt_timer = NULL;
+    }
+    if (sg_bt_overlay != NULL) {
+        lv_obj_delete(sg_bt_overlay);
+        sg_bt_overlay = NULL;
+        sg_bt_body = NULL;
+    }
+}
+
+static void __wechat_bt_spk_scan_cb(lv_event_t *e)
+{
+    (void)e;
+    const AI_UI_BT_SPEAKER_INTFS_T *intfs = ai_ui_bt_speaker_get_intfs();
+    if (intfs && intfs->scan_start != NULL) {
+        intfs->scan_start();
+    }
+    __wechat_bt_spk_render();
+}
+
+static void __wechat_bt_spk_disconn_cb(lv_event_t *e)
+{
+    (void)e;
+    const AI_UI_BT_SPEAKER_INTFS_T *intfs = ai_ui_bt_speaker_get_intfs();
+    if (intfs && intfs->disconnect != NULL) {
+        intfs->disconnect();
+    }
+    __wechat_bt_spk_render();
+}
+
+static void __wechat_bt_spk_dev_cb(lv_event_t *e)
+{
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= sg_bt_count) {
+        return;
+    }
+    const AI_UI_BT_SPEAKER_INTFS_T *intfs = ai_ui_bt_speaker_get_intfs();
+    if (sg_bt_flags[idx] & 1) {
+        if (intfs && intfs->disconnect != NULL) {
+            intfs->disconnect();
+        }
+    } else {
+        if (intfs && intfs->connect != NULL) {
+            intfs->connect(sg_bt_bdas[idx], sg_bt_names[idx]);
+        }
+    }
+    __wechat_bt_spk_render();
+}
+
+static void __wechat_bt_spk_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (sg_bt_overlay == NULL) {
+        return;
+    }
+    const AI_UI_BT_SPEAKER_INTFS_T *intfs = ai_ui_bt_speaker_get_intfs();
+    char peer[40] = {0};
+    int scanning = 0;
+    int st = (intfs && intfs->get_status != NULL)
+                 ? intfs->get_status(peer, sizeof(peer), &scanning)
+                 : 0;
+    int n = (intfs && intfs->get_devices != NULL)
+                ? intfs->get_devices(sg_bt_bdas, sg_bt_names, sg_bt_flags, 12)
+                : 0;
+    uint32_t sig = __wechat_bt_spk_sig(st, scanning, peer, n);
+    if (sig != sg_bt_sig) {
+        __wechat_bt_spk_render();
+    }
+}
+
+static lv_obj_t *__wechat_bt_make_btn(lv_obj_t *parent, const char *text, uint32_t bg_hex,
+                                      uint32_t fg_hex, lv_event_cb_t cb, void *ud)
+{
+    lv_obj_t *btn = lv_btn_create(parent);
+    lv_obj_set_width(btn, lv_pct(100));
+    lv_obj_set_height(btn, 42);
+    lv_obj_set_style_radius(btn, 10, 0);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(bg_hex), 0);
+    lv_obj_set_style_border_width(btn, 1, 0);
+    lv_obj_set_style_border_color(btn, lv_color_hex(0xDCDFE4), 0);
+    lv_obj_set_style_shadow_width(btn, 0, 0);
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(fg_hex), 0);
+    lv_label_set_text(lbl, text);
+    lv_obj_center(lbl);
+    if (cb != NULL) {
+        lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, ud);
+    }
+    return btn;
+}
+
+static void __wechat_bt_spk_render(void)
+{
+    if (sg_bt_body == NULL) {
+        return;
+    }
+    lv_obj_clean(sg_bt_body);
+
+    const AI_UI_BT_SPEAKER_INTFS_T *intfs = ai_ui_bt_speaker_get_intfs();
+    char peer[40] = {0};
+    int scanning = 0;
+    int st = (intfs && intfs->get_status != NULL)
+                 ? intfs->get_status(peer, sizeof(peer), &scanning)
+                 : 0;
+    sg_bt_count = (intfs && intfs->get_devices != NULL)
+                      ? intfs->get_devices(sg_bt_bdas, sg_bt_names, sg_bt_flags, 12)
+                      : 0;
+    sg_bt_sig = __wechat_bt_spk_sig(st, scanning, peer, sg_bt_count);
+
+    char status_buf[80];
+    lv_obj_t *st_lbl = lv_label_create(sg_bt_body);
+    lv_obj_set_width(st_lbl, lv_pct(100));
+    lv_label_set_long_mode(st_lbl, LV_LABEL_LONG_WRAP);
+
+    if (st == 2) {
+        snprintf(status_buf, sizeof(status_buf), BT_STATUS_CONNECTED,
+                 peer[0] ? peer : BT_SPEAKER);
+        lv_obj_set_style_text_color(st_lbl, lv_color_hex(0x07C160), 0);
+        lv_label_set_text(st_lbl, status_buf);
+        __wechat_bt_make_btn(sg_bt_body, BT_DISCONNECT,
+                             0xD94248, 0xFFFFFF, __wechat_bt_spk_disconn_cb, NULL);
+    } else if (st == 1) {
+        snprintf(status_buf, sizeof(status_buf), BT_STATUS_CONNECTING,
+                 peer[0] ? peer : BT_SPEAKER);
+        lv_obj_set_style_text_color(st_lbl, lv_color_hex(0xE67E22), 0);
+        lv_label_set_text(st_lbl, status_buf);
+        __wechat_bt_make_btn(sg_bt_body, BT_CANCEL_CONN,
+                             0xFFFFFF, 0x333333, __wechat_bt_spk_disconn_cb, NULL);
+    } else if (st == 3) {
+        lv_obj_set_style_text_color(st_lbl, lv_color_hex(0xD94248), 0);
+        lv_label_set_text(st_lbl, BT_STATUS_FAILED);
+        __wechat_bt_make_btn(sg_bt_body, BT_SCAN,
+                             0x07C160, 0xFFFFFF, __wechat_bt_spk_scan_cb, NULL);
+    } else {
+        lv_obj_set_style_text_color(st_lbl, lv_color_hex(0x333333), 0);
+        lv_label_set_text(st_lbl, scanning ? BT_STATUS_LOCAL_SCAN : BT_STATUS_LOCAL);
+        __wechat_bt_make_btn(sg_bt_body, BT_SCAN,
+                             0x07C160, 0xFFFFFF, __wechat_bt_spk_scan_cb, NULL);
+    }
+
+    lv_obj_t *hint = lv_label_create(sg_bt_body);
+    lv_obj_set_width(hint, lv_pct(100));
+    lv_obj_set_style_text_color(hint, lv_color_hex(0x777777), 0);
+    lv_label_set_text(hint, BT_SELECT_HINT);
+
+    if (sg_bt_count == 0) {
+        lv_obj_t *empty = lv_label_create(sg_bt_body);
+        lv_obj_set_width(empty, lv_pct(100));
+        lv_obj_set_style_text_color(empty, lv_color_hex(0x888888), 0);
+        lv_label_set_text(empty, BT_SEARCHING_HINT);
+    } else {
+        for (int i = 0; i < sg_bt_count; i++) {
+            char label[64];
+            bool is_conn = (sg_bt_flags[i] & 1) != 0;
+            bool is_bond = (sg_bt_flags[i] & 2) != 0;
+            snprintf(label, sizeof(label), "%s  %s", sg_bt_names[i],
+                     is_conn ? BT_TAG_CONNECTED : (is_bond ? BT_TAG_PAIRED : ""));
+            __wechat_bt_make_btn(sg_bt_body, label,
+                                 is_conn ? 0x07C160 : 0xFFFFFF,
+                                 is_conn ? 0xFFFFFF : 0x222222,
+                                 __wechat_bt_spk_dev_cb, (void *)(intptr_t)i);
+        }
+    }
+}
+
+void __wechat_bt_spk_open_cb(lv_event_t *e)
+{
+    (void)e;
+    if (sg_chat.popup_menu != NULL) {
+        lv_obj_add_flag(sg_chat.popup_menu, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (sg_bt_overlay != NULL) {
+        lv_obj_move_foreground(sg_bt_overlay);
+        return;
+    }
+
+    sg_bt_overlay = lv_obj_create(lv_scr_act());
+    lv_obj_set_size(sg_bt_overlay, LV_HOR_RES, LV_VER_RES);
+    lv_obj_align(sg_bt_overlay, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_text_font(sg_bt_overlay, ai_ui_get_text_font(), 0);
+    lv_obj_set_style_bg_color(sg_bt_overlay, lv_color_hex(0xF4F5F7), 0);
+    lv_obj_set_style_bg_opa(sg_bt_overlay, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(sg_bt_overlay, 0, 0);
+    lv_obj_set_style_radius(sg_bt_overlay, 0, 0);
+    lv_obj_set_style_pad_all(sg_bt_overlay, 0, 0);
+    lv_obj_clear_flag(sg_bt_overlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(sg_bt_overlay, LV_FLEX_FLOW_COLUMN);
+
+    lv_obj_t *hdr = lv_obj_create(sg_bt_overlay);
+    lv_obj_set_size(hdr, lv_pct(100), 46);
+    lv_obj_set_style_bg_color(hdr, lv_color_white(), 0);
+    lv_obj_set_style_border_width(hdr, 0, 0);
+    lv_obj_set_style_radius(hdr, 0, 0);
+    lv_obj_set_style_pad_hor(hdr, 12, 0);
+    lv_obj_set_style_pad_ver(hdr, 4, 0);
+    lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hdr, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *back_btn = lv_btn_create(hdr);
+    lv_obj_set_size(back_btn, 64, 34);
+    lv_obj_set_style_bg_color(back_btn, lv_color_hex(0xEFEFEF), 0);
+    lv_obj_set_style_shadow_width(back_btn, 0, 0);
+    lv_obj_set_style_radius(back_btn, 8, 0);
+    lv_obj_t *back_lbl = lv_label_create(back_btn);
+    lv_obj_set_style_text_color(back_lbl, lv_color_hex(0x222222), 0);
+    lv_label_set_text(back_lbl, BT_BACK);
+    lv_obj_center(back_lbl);
+    lv_obj_add_event_cb(back_btn, __wechat_bt_spk_close_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *title = lv_label_create(hdr);
+    lv_obj_set_style_text_color(title, lv_color_hex(0x222222), 0);
+    lv_label_set_text(title, BT_SPEAKER);
+
+    lv_obj_t *spacer = lv_obj_create(hdr);
+    lv_obj_remove_style_all(spacer);
+    lv_obj_set_size(spacer, 64, 1);
+
+    sg_bt_body = lv_obj_create(sg_bt_overlay);
+    lv_obj_set_width(sg_bt_body, lv_pct(100));
+    lv_obj_set_flex_grow(sg_bt_body, 1);
+    lv_obj_set_style_bg_opa(sg_bt_body, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(sg_bt_body, 0, 0);
+    lv_obj_set_style_pad_all(sg_bt_body, 12, 0);
+    lv_obj_set_style_pad_row(sg_bt_body, 10, 0);
+    lv_obj_set_flex_flow(sg_bt_body, LV_FLEX_FLOW_COLUMN);
+
+    const AI_UI_BT_SPEAKER_INTFS_T *intfs = ai_ui_bt_speaker_get_intfs();
+    if (intfs && intfs->scan_start != NULL) {
+        intfs->scan_start();
+    }
+    __wechat_bt_spk_render();
+
+    sg_bt_timer = lv_timer_create(__wechat_bt_spk_timer_cb, 1000, NULL);
+}
+#endif /* ENABLE_BT_A2DP_SOURCE && ENABLE_LVGL_TP */
 
 /**
  * @brief Register chat-specific callbacks with the chat management layer.

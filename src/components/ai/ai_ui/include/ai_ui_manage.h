@@ -195,6 +195,26 @@ OPERATE_RET ai_ui_image_album_register(AI_UI_ALBUM_INTFS_T *intfs);
 OPERATE_RET ai_ui_camera_register(AI_UI_CAMERA_INTFS_T *intfs);
 #endif
 
+#if defined(ENABLE_BT_A2DP_SOURCE) && (ENABLE_BT_A2DP_SOURCE == 1)
+typedef struct {
+    void (*scan_start)(void);
+    void (*scan_stop)(void);
+    int  (*get_status)(char *peer_name, size_t name_len, int *is_scanning);
+    int  (*get_devices)(uint8_t bdas[][6], char names[][33], uint8_t flags[], int max_count);
+    void (*connect)(const uint8_t bda[6], const char *name);
+    void (*disconnect)(void);
+} AI_UI_BT_SPEAKER_INTFS_T;
+
+/**
+ * @brief Register Classic Bluetooth speaker callbacks for the WeChat UI overlay.
+ *
+ * @param[in] intfs Callback table, or NULL to unregister.
+ * @return OPRT_OK on success.
+ */
+OPERATE_RET ai_ui_bt_speaker_register(const AI_UI_BT_SPEAKER_INTFS_T *intfs);
+const AI_UI_BT_SPEAKER_INTFS_T *ai_ui_bt_speaker_get_intfs(void);
+#endif
+
 /**
  * @brief Initialize AI UI module.
  *

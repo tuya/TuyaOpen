@@ -9,4 +9,26 @@ config ENABLE_NIMBLE
       TKL provides only the HCI transport and rely on this host stack for
       BLE GAP/GATT. Other platforms keep their own BLE stack.
 
+config ENABLE_BT_CLASSIC
+    bool
+    default n
+
+config ENABLE_BT_SPP
+    bool "enable Classic Bluetooth SPP client"
+    depends on ENABLE_BT_CLASSIC
+    default n
+    help
+      Enable Classic Bluetooth (BR/EDR) Serial Port Profile (SPP) client
+      support via tkl_bluetooth_classic.
+
+config ENABLE_BT_A2DP_SOURCE
+    bool "enable Bluetooth speaker (Classic BT A2DP Source)"
+    depends on ENABLE_BT_CLASSIC
+    default n
+    help
+      Enable Classic Bluetooth A2DP Source audio routing so TTS / audio
+      playback can be routed to an external Bluetooth speaker, and add
+      the Bluetooth Speaker menu entry in WeChat UI without affecting
+      existing camera or album options.
+
 endmenu

@@ -56,6 +56,20 @@ extern "C" {
 #define DELETE_TEXT "删除"
 #define CONFIRM_TEXT "确认"
 #define RECOGNIZE_IMAGE_PROMPT "请解释上传图片的内容，不要触发MCP技能，不要调用MCP工具"
+#define BT_SPEAKER "蓝牙音箱"
+#define BT_BACK "返回"
+#define BT_SCAN "重新扫描蓝牙音箱"
+#define BT_DISCONNECT "断开蓝牙音箱（切回本机喇叭）"
+#define BT_CANCEL_CONN "取消连接"
+#define BT_STATUS_CONNECTED "已连接：%s（音频走蓝牙）"
+#define BT_STATUS_CONNECTING "正在连接 %s ..."
+#define BT_STATUS_FAILED "连接失败，请确认音箱已开机并重试"
+#define BT_STATUS_LOCAL_SCAN "当前输出：本机喇叭（正在扫描...）"
+#define BT_STATUS_LOCAL "当前输出：本机喇叭"
+#define BT_SELECT_HINT "点击下方蓝牙音箱连接："
+#define BT_SEARCHING_HINT "正在搜索经典蓝牙设备，请稍候..."
+#define BT_TAG_CONNECTED "[已连]"
+#define BT_TAG_PAIRED "[已配]"
 
 #ifdef __cplusplus
 }

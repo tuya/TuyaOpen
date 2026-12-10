@@ -165,11 +165,27 @@ OPERATE_RET tdl_audio_open(TDL_AUDIO_HANDLE_T handle, TDL_AUDIO_MIC_CB mic_cb)
     return node->tdd_intfs.open(node->tdd_hdl, mic_cb);
 }
 
+static TDL_AUDIO_EXT_OUTPUT_T sg_ext_output = {0};
+
+OPERATE_RET tdl_audio_register_ext_output(const TDL_AUDIO_EXT_OUTPUT_T *ext_out)
+{
+    if (ext_out == NULL) {
+        memset(&sg_ext_output, 0, sizeof(sg_ext_output));
+    } else {
+        sg_ext_output = *ext_out;
+    }
+    return OPRT_OK;
+}
+
 OPERATE_RET tdl_audio_play(TDL_AUDIO_HANDLE_T handle, uint8_t *data, uint32_t len)
 {
     TDL_AUDIO_NODE_T *node = (TDL_AUDIO_NODE_T *)handle;
 
     TUYA_CHECK_NULL_RETURN(node, OPRT_INVALID_PARM);
+
+    if (sg_ext_output.play != NULL && sg_ext_output.play(data, len)) {
+        return OPRT_OK;
+    }
 
     if (NULL == node->tdd_hdl) {
         PR_ERR("audio driver %s not register", node->name);
@@ -190,6 +206,10 @@ OPERATE_RET tdl_audio_play_stop(TDL_AUDIO_HANDLE_T handle)
 
     TUYA_CHECK_NULL_RETURN(node, OPRT_INVALID_PARM);
 
+    if (sg_ext_output.stop != NULL) {
+        sg_ext_output.stop();
+    }
+
     if (NULL == node->tdd_hdl) {
         PR_ERR("audio driver %s not register", node->name);
         return OPRT_INVALID_PARM;
@@ -208,6 +228,10 @@ OPERATE_RET tdl_audio_volume_set(TDL_AUDIO_HANDLE_T handle, uint8_t volume)
     TDL_AUDIO_NODE_T *node = (TDL_AUDIO_NODE_T *)handle;
 
     TUYA_CHECK_NULL_RETURN(node, OPRT_INVALID_PARM);
+
+    if (sg_ext_output.volume_set != NULL) {
+        sg_ext_output.volume_set(volume);
+    }
 
     if (NULL == node->tdd_hdl) {
         PR_ERR("audio driver %s not register", node->name);

@@ -52,6 +52,20 @@
         "SELECT_TEXT":"选择",
         "DELETE_TEXT":"删除",
         "CONFIRM_TEXT":"确认",
-        "RECOGNIZE_IMAGE_PROMPT":"请解释上传图片的内容，不要触发MCP技能，不要调用MCP工具"
+        "RECOGNIZE_IMAGE_PROMPT":"请解释上传图片的内容，不要触发MCP技能，不要调用MCP工具",
+        "BT_SPEAKER":"蓝牙音箱",
+        "BT_BACK":"返回",
+        "BT_SCAN":"重新扫描蓝牙音箱",
+        "BT_DISCONNECT":"断开蓝牙音箱（切回本机喇叭）",
+        "BT_CANCEL_CONN":"取消连接",
+        "BT_STATUS_CONNECTED":"已连接：%s（音频走蓝牙）",
+        "BT_STATUS_CONNECTING":"正在连接 %s ...",
+        "BT_STATUS_FAILED":"连接失败，请确认音箱已开机并重试",
+        "BT_STATUS_LOCAL_SCAN":"当前输出：本机喇叭（正在扫描...）",
+        "BT_STATUS_LOCAL":"当前输出：本机喇叭",
+        "BT_SELECT_HINT":"点击下方蓝牙音箱连接：",
+        "BT_SEARCHING_HINT":"正在搜索经典蓝牙设备，请稍候...",
+        "BT_TAG_CONNECTED":"[已连]",
+        "BT_TAG_PAIRED":"[已配]"
     }
 }

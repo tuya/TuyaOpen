@@ -25,6 +25,10 @@ config ENABLE_BLUETOOTH
     bool
     default y
 
+config ENABLE_BT_CLASSIC
+    bool
+    default y
+
 config ENABLE_HCI
     bool
     default y

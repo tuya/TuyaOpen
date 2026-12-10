@@ -52,6 +52,20 @@
         "SELECT_TEXT":"Select",
         "DELETE_TEXT":"Delete",
         "CONFIRM_TEXT":"Confirm",
-        "RECOGNIZE_IMAGE_PROMPT":"explain the content of the uploaded image, do not trigger MCP skills, do not call MCP tools"
+        "RECOGNIZE_IMAGE_PROMPT":"explain the content of the uploaded image, do not trigger MCP skills, do not call MCP tools",
+        "BT_SPEAKER":"BT Speaker",
+        "BT_BACK":"Back",
+        "BT_SCAN":"Rescan Speakers",
+        "BT_DISCONNECT":"Disconnect (Local Speaker)",
+        "BT_CANCEL_CONN":"Cancel",
+        "BT_STATUS_CONNECTED":"Connected: %s (BT Audio)",
+        "BT_STATUS_CONNECTING":"Connecting %s ...",
+        "BT_STATUS_FAILED":"Connect failed, check speaker & retry",
+        "BT_STATUS_LOCAL_SCAN":"Output: Local Speaker (Scanning...)",
+        "BT_STATUS_LOCAL":"Output: Local Speaker",
+        "BT_SELECT_HINT":"Tap a Bluetooth speaker to connect:",
+        "BT_SEARCHING_HINT":"Scanning Classic BT devices...",
+        "BT_TAG_CONNECTED":"[Conn]",
+        "BT_TAG_PAIRED":"[Paired]"
     }
 }

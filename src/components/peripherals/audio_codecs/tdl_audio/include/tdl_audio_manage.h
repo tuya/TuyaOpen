@@ -68,6 +68,27 @@ OPERATE_RET tdl_audio_volume_set(TDL_AUDIO_HANDLE_T handle, uint8_t volume);
 
 OPERATE_RET tdl_audio_close(TDL_AUDIO_HANDLE_T handle);
 
+/**
+ * @brief Optional external audio output sink (e.g. Classic BT A2DP Source).
+ *
+ * When registered, tdl_audio_play() forwards PCM to ext_out->play(); if it
+ * returns TRUE the onboard speaker is bypassed, otherwise playback falls back
+ * to the onboard speaker.
+ */
+typedef struct {
+    BOOL_T (*play)(const uint8_t *data, uint32_t len);
+    void   (*stop)(void);
+    void   (*volume_set)(uint8_t volume);
+} TDL_AUDIO_EXT_OUTPUT_T;
+
+/**
+ * @brief Register or clear an external audio output router.
+ *
+ * @param[in] ext_out Callback table, or NULL to unregister.
+ * @return OPRT_OK on success.
+ */
+OPERATE_RET tdl_audio_register_ext_output(const TDL_AUDIO_EXT_OUTPUT_T *ext_out);
+
 #ifdef __cplusplus
 }
 #endif
