@@ -18,6 +18,10 @@
 #include "tdd_camera_mipi_csi.h"
 #endif
 
+#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(JIELI_AC792N_CAMERA_DVP0) && (JIELI_AC792N_CAMERA_DVP0 == 1)
+#include "tdd_camera_dvp.h"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -33,10 +37,13 @@ extern "C" {
 #define BOARD_LCD_BL_ACTIVE_LEVEL    TUYA_GPIO_LEVEL_HIGH
 #endif
 
-#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(ENABLE_MIPI_CSI) && (ENABLE_MIPI_CSI == 1)
+#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1)
 #ifndef CAMERA_NAME
 #define CAMERA_NAME "camera"
 #endif
+#endif
+
+#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(ENABLE_MIPI_CSI) && (ENABLE_MIPI_CSI == 1)
 #define BOARD_CAM_WIDTH      1280U
 #define BOARD_CAM_HEIGHT     720U
 #define BOARD_CAM_FPS        20U

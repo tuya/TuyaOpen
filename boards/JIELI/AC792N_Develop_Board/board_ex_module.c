@@ -140,6 +140,28 @@ static OPERATE_RET __board_register_camera(void)
 }
 #endif
 
+#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(JIELI_AC792N_CAMERA_DVP0) && (JIELI_AC792N_CAMERA_DVP0 == 1)
+static OPERATE_RET __board_register_dvp_camera(void)
+{
+    TDD_DVP_SR_CFG_T dvp_cfg = {
+        .usr_cfg =
+            {
+                .pwr = {.pin = TUYA_GPIO_NUM_MAX},
+                .rst = {.pin = TUYA_GPIO_NUM_MAX},
+                .i2c = {.port = TUYA_I2C_NUM_MAX, .clk = TUYA_GPIO_NUM_MAX, .sda = TUYA_GPIO_NUM_MAX},
+                .clk = 24000000,
+            },
+        .max_fps    = 30,
+        .max_width  = 1280,
+        .max_height = 800,
+        .fmt        = TUYA_FRAME_FMT_YUV422,
+    };
+    TDD_DVP_SR_INTFS_T dvp_intfs = {0};
+
+    return tdl_camera_dvp_device_register((char *)CAMERA_NAME, &dvp_cfg, &dvp_intfs);
+}
+#endif
+
 OPERATE_RET board_register_ex_module(void)
 {
     OPERATE_RET ret = OPRT_OK;
@@ -160,6 +182,13 @@ OPERATE_RET board_register_ex_module(void)
 
 #if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(ENABLE_MIPI_CSI) && (ENABLE_MIPI_CSI == 1)
     ret = __board_register_camera();
+    if (ret != OPRT_OK) {
+        return ret;
+    }
+#endif
+
+#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(JIELI_AC792N_CAMERA_DVP0) && (JIELI_AC792N_CAMERA_DVP0 == 1)
+    ret = __board_register_dvp_camera();
     if (ret != OPRT_OK) {
         return ret;
     }

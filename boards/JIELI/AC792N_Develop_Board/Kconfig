@@ -1,13 +1,10 @@
 config BOARD_CONFIG
     bool
     default y
-    # The board carries a fixed MIPI-DSI panel and defaults to the CAM1
-    # MIPI-CSI2 camera, so both stacks are part of the board definition
-    # rather than an application choice.
+    # The board carries a fixed MIPI-DSI panel, so the display stack is part of
+    # the board definition. The camera module is a separate choice below.
     select ENABLE_DISPLAY
     select ENABLE_MIPI_DSI
-    select ENABLE_CAMERA
-    select ENABLE_MIPI_CSI
 
 config CHIP_WL83
     bool
@@ -216,12 +213,12 @@ config JIELI_BOARD_IIC0_SDA_PIN
 config JIELI_BOARD_IIC1_SCL_PIN
     int "IIC1 SCL pin (flat GPIO number)"
     range 0 127
-    default 6
+    default 72
 
 config JIELI_BOARD_IIC1_SDA_PIN
     int "IIC1 SDA pin (flat GPIO number)"
     range 0 127
-    default 7
+    default 71
 
 config JIELI_BOARD_IIC2_SCL_PIN
     int "IIC2 (software IIC) SCL pin (flat GPIO number)"
@@ -288,3 +285,32 @@ config ENABLE_BOARD_CAMERA_CSI2
     bool "AC792N CAM1 MIPI-CSI2 connector (J47)"
     default y if ENABLE_MIPI_CSI
     default n
+
+config ENABLE_BOARD_CAMERA_DVP0
+    bool "AC792N CAM2 DVP0 connector (J49)"
+    default y if ENABLE_DVP
+    default n
+
+# Exactly one of the two camera connectors can be fitted and built: CAM1 is
+# the MIPI-CSI2 port and CAM2 the DVP0 port. A project with no camera clears
+# both so the camera stack is not pulled in.
+choice
+    prompt "Camera module"
+    default JIELI_AC792N_CAMERA_MIPI_CSI
+
+    config JIELI_AC792N_CAMERA_MIPI_CSI
+        bool "CAM1 MIPI-CSI2 (J47)"
+        select ENABLE_CAMERA
+        select ENABLE_MIPI_CSI
+        select ENABLE_BOARD_CAMERA_CSI2
+
+    config JIELI_AC792N_CAMERA_DVP0
+        bool "CAM2 DVP0 (J49)"
+        select ENABLE_CAMERA
+        select ENABLE_DVP
+        select ENABLE_BOARD_CAMERA_DVP0
+
+    config JIELI_AC792N_CAMERA_NONE
+        bool "None"
+
+endchoice
