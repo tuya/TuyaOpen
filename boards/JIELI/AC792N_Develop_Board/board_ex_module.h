@@ -10,7 +10,7 @@
 
 #include "tuya_cloud_types.h"
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
 #include "tdd_disp_mipi_st7701s.h"
 #endif
 
@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
 #ifndef DISPLAY_NAME
 #define DISPLAY_NAME "display"
 #endif

@@ -21,6 +21,8 @@
 #include "tuya_cloud_types.h"
 #include "tdl_display_driver.h"
 
+#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -146,5 +148,7 @@ OPERATE_RET tdd_disp_mipi_panel_register(char *name, const TDD_DISP_MIPI_PANEL_T
 #ifdef __cplusplus
 }
 #endif
+
+#endif /* ENABLE_MIPI_DSI */
 
 #endif /* __TDD_DISPLAY_MIPI_H__ */

@@ -155,11 +155,15 @@ uint8_t tdl_disp_get_fmt_bpp(TUYA_DISPLAY_PIXEL_FMT_E pixel_fmt)
 
     switch (pixel_fmt) {
         case TUYA_PIXEL_FMT_RGB565:
+        case TUYA_PIXEL_FMT_RGB565_LE:
             bpp = 16;
             break;
         case TUYA_PIXEL_FMT_RGB666:
         case TUYA_PIXEL_FMT_RGB888:
             bpp = 24;
+            break;
+        case TUYA_PIXEL_FMT_ARGB8888:
+            bpp = 32;
             break;
         case TUYA_PIXEL_FMT_MONOCHROME:
             bpp = 1;

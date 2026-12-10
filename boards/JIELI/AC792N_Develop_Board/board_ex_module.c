@@ -8,7 +8,7 @@
 #include "tal_api.h"
 #include "board_ex_module.h"
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
 static OPERATE_RET __board_register_display(void)
 {
     TDD_DISP_MIPI_BOARD_IO_T io;
@@ -34,7 +34,7 @@ OPERATE_RET board_register_ex_module(void)
 {
     OPERATE_RET ret = OPRT_OK;
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
     ret = __board_register_display();
     if (ret != OPRT_OK) {
         return ret;

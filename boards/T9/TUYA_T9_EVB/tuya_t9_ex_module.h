@@ -9,7 +9,7 @@
 
 #include "tuya_cloud_types.h"
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
 #include "tdd_disp_mipi_jd9165t.h"
 #endif
 
@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
 #define BOARD_LCD_RESET_PIN          TUYA_GPIO_NUM_7
 #define BOARD_LCD_RESET_ACTIVE_LEVEL TUYA_GPIO_LEVEL_LOW
 #define BOARD_LCD_POWER_PIN          TUYA_GPIO_NUM_MAX

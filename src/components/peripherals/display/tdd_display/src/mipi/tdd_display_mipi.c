@@ -86,6 +86,8 @@ typedef struct {
     volatile bool            rel_in_cb;
     volatile bool            rel_task_exit;
     bool                     workers_ready;
+    bool                     reset_gpio_ready;
+    bool                     power_gpio_ready;
 } TDD_MIPI_DEV_T;
 
 /***********************************************************
@@ -461,14 +463,22 @@ static void __tdd_mipi_slots_drain(TDD_MIPI_DEV_T *dev)
 static void __tdd_mipi_power_down(TDD_MIPI_DEV_T *dev)
 {
     if (dev->cfg.power_owned_by_tdd) {
-        __tdd_mipi_io_write(&dev->cfg.reset, true);
-        __tdd_mipi_io_write(&dev->cfg.power, false);
-        __tdd_mipi_io_deinit(&dev->cfg.power);
-    } else {
+        if (dev->reset_gpio_ready) {
+            __tdd_mipi_io_write(&dev->cfg.reset, true);
+        }
+        if (dev->power_gpio_ready) {
+            __tdd_mipi_io_write(&dev->cfg.power, false);
+            __tdd_mipi_io_deinit(&dev->cfg.power);
+            dev->power_gpio_ready = false;
+        }
+    } else if (dev->reset_gpio_ready) {
         __tdd_mipi_io_write(&dev->cfg.reset, false);
     }
 
-    __tdd_mipi_io_deinit(&dev->cfg.reset);
+    if (dev->reset_gpio_ready) {
+        __tdd_mipi_io_deinit(&dev->cfg.reset);
+        dev->reset_gpio_ready = false;
+    }
 }
 
 static OPERATE_RET __tdd_mipi_strict_power_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
@@ -480,13 +490,14 @@ static OPERATE_RET __tdd_mipi_strict_power_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
         PR_ERR("panel reset gpio init failed: %d", rt);
         return rt;
     }
+    dev->reset_gpio_ready = true;
 
     rt = __tdd_mipi_io_init(&dev->cfg.power, __tdd_mipi_idle_level(&dev->cfg.power));
     if (rt != OPRT_OK) {
         PR_ERR("panel power gpio init failed: %d", rt);
-        __tdd_mipi_io_deinit(&dev->cfg.reset);
         return rt;
     }
+    dev->power_gpio_ready = true;
 
     __tdd_mipi_io_write(&dev->cfg.power, true);
     tal_system_sleep(__tdd_mipi_delay(dev, 0));
@@ -494,13 +505,13 @@ static OPERATE_RET __tdd_mipi_strict_power_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
     rt = tkl_mipi_dsi_set_input_mode((BOOL_T)(dev->cfg.input_decompress ? TRUE : FALSE));
     if (rt != OPRT_OK && (rt != OPRT_NOT_SUPPORTED || dev->cfg.input_decompress)) {
         PR_ERR("tkl_mipi_dsi_set_input_mode failed: %d", rt);
-        goto __ERR;
+        return rt;
     }
 
     rt = tkl_mipi_dsi_init(&dev->cfg.cfg);
     if (rt != OPRT_OK) {
         PR_ERR("tkl_mipi_dsi_init failed: %d", rt);
-        goto __ERR;
+        return rt;
     }
     *dsi_up = true;
 
@@ -509,13 +520,6 @@ static OPERATE_RET __tdd_mipi_strict_power_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
     tal_system_sleep(__tdd_mipi_delay(dev, 2));
 
     return OPRT_OK;
-
-__ERR:
-    __tdd_mipi_io_write(&dev->cfg.reset, true);
-    __tdd_mipi_io_write(&dev->cfg.power, false);
-    __tdd_mipi_io_deinit(&dev->cfg.power);
-    __tdd_mipi_io_deinit(&dev->cfg.reset);
-    return rt;
 }
 
 static OPERATE_RET __tdd_mipi_bus_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
@@ -540,6 +544,7 @@ static OPERATE_RET __tdd_mipi_bus_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
         PR_ERR("panel reset gpio init failed: %d", rt);
         return rt;
     }
+    dev->reset_gpio_ready = true;
 
     __tdd_mipi_reset_pulse(dev);
 
@@ -718,12 +723,33 @@ static OPERATE_RET __tdd_mipi_slot_claim(TDD_MIPI_DEV_T *dev, TDL_DISP_FRAME_BUF
     return rt;
 }
 
+static OPERATE_RET __tdd_mipi_borrowed_check(TDD_MIPI_DEV_T *dev, const TDL_DISP_FRAME_BUFF_T *frame)
+{
+    uint32_t    irq_mask;
+    OPERATE_RET rt = OPRT_OK;
+
+    irq_mask = tkl_system_enter_critical();
+    for (uint8_t i = 0; i < dev->slot_num; i++) {
+        if (dev->slots[i].state == TDD_MIPI_SLOT_FREE) {
+            continue;
+        }
+        if (dev->slots[i].owner == frame || dev->slots[i].buffer == frame->frame) {
+            rt = OPRT_COM_ERROR;
+            break;
+        }
+    }
+    tkl_system_exit_critical(irq_mask);
+
+    return rt;
+}
+
 static OPERATE_RET __tdd_disp_mipi_flush(TDD_DISP_DEV_HANDLE_T device, TDL_DISP_FRAME_BUFF_T *frame_buff)
 {
     TDD_MIPI_DEV_T            *dev = (TDD_MIPI_DEV_T *)device;
     tkl_mipi_dsi_flush_frame_t tkl_frame;
     OPERATE_RET                rt;
-    uint8_t                    idx = 0;
+    uint8_t                    idx       = 0;
+    bool                       has_slot  = false;
     uint32_t                   irq_mask;
 
     if (dev == NULL || dev->dev_lock == NULL || frame_buff == NULL || frame_buff->frame == NULL) {
@@ -743,21 +769,32 @@ static OPERATE_RET __tdd_disp_mipi_flush(TDD_DISP_DEV_HANDLE_T device, TDL_DISP_
         return rt;
     }
 
-    rt = __tdd_mipi_slot_claim(dev, frame_buff, &idx);
-    if (rt != OPRT_OK) {
-        tal_mutex_unlock(dev->dev_lock);
-        return rt;
+    if (frame_buff->free_cb != NULL) {
+        rt = __tdd_mipi_slot_claim(dev, frame_buff, &idx);
+        if (rt != OPRT_OK) {
+            tal_mutex_unlock(dev->dev_lock);
+            return rt;
+        }
+        has_slot = true;
+    } else {
+        rt = __tdd_mipi_borrowed_check(dev, frame_buff);
+        if (rt != OPRT_OK) {
+            tal_mutex_unlock(dev->dev_lock);
+            return rt;
+        }
     }
 
     memset(&tkl_frame, 0, sizeof(tkl_frame));
     tkl_frame.buffer  = frame_buff->frame;
-    tkl_frame.free_cb = __tdd_mipi_tkl_done_cb;
+    tkl_frame.free_cb = has_slot ? __tdd_mipi_tkl_done_cb : NULL;
 
     rt = tkl_mipi_dsi_flush(&tkl_frame);
     if (rt == OPRT_INVALID_PARM || rt == OPRT_RESOURCE_NOT_READY) {
-        irq_mask = tkl_system_enter_critical();
-        __tdd_mipi_slot_clear(dev, idx);
-        tkl_system_exit_critical(irq_mask);
+        if (has_slot) {
+            irq_mask = tkl_system_enter_critical();
+            __tdd_mipi_slot_clear(dev, idx);
+            tkl_system_exit_critical(irq_mask);
+        }
     } else if (rt != OPRT_OK) {
         rt = OPRT_COM_ERROR;
     }

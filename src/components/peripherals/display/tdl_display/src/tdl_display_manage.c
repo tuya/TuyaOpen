@@ -150,9 +150,11 @@ static void __tdl_blacklight_off(TUYA_DISPLAY_BL_CTRL_T *bl_cfg)
     }
 
     if (bl_cfg->type == TUYA_DISP_BL_TP_GPIO) {
-        inactive_level =
-            (bl_cfg->gpio.active_level == TUYA_GPIO_LEVEL_HIGH) ? TUYA_GPIO_LEVEL_LOW : TUYA_GPIO_LEVEL_HIGH;
-        tkl_gpio_write(bl_cfg->gpio.pin, inactive_level);
+        if (bl_cfg->gpio.pin < TUYA_GPIO_NUM_MAX) {
+            inactive_level =
+                (bl_cfg->gpio.active_level == TUYA_GPIO_LEVEL_HIGH) ? TUYA_GPIO_LEVEL_LOW : TUYA_GPIO_LEVEL_HIGH;
+            tkl_gpio_write(bl_cfg->gpio.pin, inactive_level);
+        }
     } else if (bl_cfg->type == TUYA_DISP_BL_TP_PWM) {
 #if defined(ENABLE_PWM) && (ENABLE_PWM == 1)
         tkl_pwm_stop(bl_cfg->pwm.id);

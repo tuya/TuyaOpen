@@ -11,18 +11,11 @@
 #include "tuya_cloud_types.h"
 #include "tdd_display_mipi.h"
 
+#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief Override the built-in ST7701S init sequence.
- *
- * @param cmds Static command table.
- * @param num  Number of entries in @p cmds.
- * @return OPRT_OK on success, OPRT_INVALID_PARM on invalid arguments.
- */
-OPERATE_RET tdd_disp_mipi_st7701s_set_init_cmds(const TDD_DISP_MIPI_INIT_CMD_T *cmds, uint16_t num);
 
 /**
  * @brief Register an ST7701S 480x800 2-lane MIPI-DSI panel with the bus driver.
@@ -36,5 +29,7 @@ OPERATE_RET tdd_disp_mipi_st7701s_register(char *name, const TDD_DISP_MIPI_BOARD
 #ifdef __cplusplus
 }
 #endif
+
+#endif /* ENABLE_MIPI_DSI */
 
 #endif /* __TDD_DISP_MIPI_ST7701S_H__ */

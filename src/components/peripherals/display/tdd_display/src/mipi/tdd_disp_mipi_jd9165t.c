@@ -149,27 +149,12 @@ static const TDD_DISP_MIPI_PANEL_T c_jd9165t_panel = {
     .has_vram          = false,
 };
 
-static const TDD_DISP_MIPI_INIT_CMD_T *sg_override_cmds     = NULL;
-static uint16_t                        sg_override_cmds_num = 0;
-
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
-OPERATE_RET tdd_disp_mipi_jd9165t_set_init_cmds(const TDD_DISP_MIPI_INIT_CMD_T *cmds, uint16_t num)
-{
-    if (cmds == NULL || num == 0) {
-        return OPRT_INVALID_PARM;
-    }
-
-    sg_override_cmds     = cmds;
-    sg_override_cmds_num = num;
-
-    return OPRT_OK;
-}
-
 OPERATE_RET tdd_disp_mipi_jd9165t_register(char *name, const TDD_DISP_MIPI_BOARD_IO_T *io)
 {
-    return tdd_disp_mipi_panel_register(name, &c_jd9165t_panel, io, sg_override_cmds, sg_override_cmds_num);
+    return tdd_disp_mipi_panel_register(name, &c_jd9165t_panel, io, NULL, 0);
 }
 
 #endif /* ENABLE_MIPI_DSI */

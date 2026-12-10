@@ -7,7 +7,7 @@
 #include "tal_api.h"
 #include "tuya_t9_ex_module.h"
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
 static OPERATE_RET __board_register_display(void)
 {
     TDD_DISP_MIPI_BOARD_IO_T io;
@@ -36,7 +36,7 @@ OPERATE_RET board_register_ex_module(void)
 {
     OPERATE_RET rt = OPRT_OK;
 
-#if defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
+#if defined(ENABLE_DISPLAY) && (ENABLE_DISPLAY == 1) && defined(ENABLE_MIPI_DSI) && (ENABLE_MIPI_DSI == 1)
     TUYA_CALL_ERR_RETURN(__board_register_display());
 #endif
 
