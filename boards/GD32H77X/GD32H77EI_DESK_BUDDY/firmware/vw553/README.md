@@ -3,9 +3,9 @@
 当前文件：`vw553_desk_buddy_spi_v2.bin`，为 Desk Buddy 提供无线联网能力的
 TY1 / GD32VW553 完整固件，包含引导程序和应用。
 
-- 当前构建版本：`v1.0.3g-20261210-dma-handshake-fix`
-- 构建时间：`2026-12-10 15:44:31`
-- 镜像状态：已完成 ROM ISP 烧录、芯片端 SHA-256 校验、应用启动和 60 秒零坏帧实板验证。
+- 当前构建版本：`v1.0.3g-1fa0376-20261201-spi-tx-fix`
+- 构建时间：`2026-12-01 10:28:16`
+- 镜像状态：已从 `platform/GD32` 干净提交 `1fa0376` 重建并核对 SHA-256；当前精确文件尚未在新板完成 ROM ISP 烧录。
 
 H779 通过硬件 SPI 上的 AT 接口控制无线模块，实现 Wi-Fi 扫描、连接、AP 配网、
 DNS 解析及 TCP/UDP 数据通信；同时提供 BLE 配网支持。
@@ -14,7 +14,7 @@ DNS 解析及 TCP/UDP 数据通信；同时提供 BLE 配网支持。
 ## 镜像与接线
 
 - 类型：含引导程序的完整镜像，烧录基址 `0x08000000`。
-- 长度：1,052,564 字节；SHA-256 见同目录 `SHA256SUMS` 和 `manifest.json`。
+- 长度：1,052,308 字节；SHA-256 见同目录 `SHA256SUMS` 和 `manifest.json`。
 - 传输：硬件 SPI，Mode 0，256 字节 CS_ONLY v2 帧，CS 低有效，无 READY 引脚。
 - 日志：SDK UART2，PA6 TX / PA7 RX，115200 8N1。
 - 镜像已开启诊断功能。
@@ -141,16 +141,15 @@ H779 的 QIO 镜像通过 GD32H77X 平台的 `tos.py flash` 流程烧录。
 设备授权写入 H779 KV，在 H779 控制台直接执行 `auth <UUID> <KEY> 0`，
 用 `auth-read 0` 核对，执行 `sys_reboot` 后再次确认。授权不写入 553 固件。
 
-## 最新验证状态（2026-12-10）
+## 最新验证状态（2026-12-01）
 
-- 当前镜像 SHA-256：`51d54a5fc9f06ed78627c2cd903c2e60a1276fc5687bea112baecc307756bfd7`。
-- ESTABLISHED 数据阶段只更新刚完成传输的 DMA 槽；HELLO/HELLO_ACK/RESYNC
-  控制阶段同步两个槽，避免 H77 冷启动或重启时收到新旧握手帧混合。
-- 当前精确构建文件已完成编译；等待与线上 H77 基线进行 ROM ISP 和冷启动验证。
-- H77 `/16`、CS_ONLY、240 字节 payload，10 秒预热 + 60 秒正式统计：
-  `60026` 帧全部有效，`invalid=0`，magic/header CRC/payload CRC 全为 0，
-  `failed=0`。
-- H77 已恢复 `your_desk_buddy` 主应用，主页启动和 VW553 SPI 链路恢复正常。
+- 源码提交：`1fa0376c544b986fcaad96827becc3d31562fb55`。
+- 当前镜像 SHA-256：`da4734ef3529ae720707ac06309598d4989d2ca5460d6d662c6d4e1f59354a32`。
+- 包含 VW553 SPI RX DMA 无效帧重对齐，以及 lwIP TCP TX 单 pbuf 修复。
+- 同源码实板镜像 `ef5369fcb4deee8f2624ab6c6bef96713b8e374b222359eaa57dab78c3cf09cd`
+  已验证：H77 单核重启后 SPI 重连 435 ms，ASR 返回 224 ms，NLG 984 ms，TTS 1799 ms；
+  未再出现 `remaining length != 0` 丢包。
+- 新板目前未成功进入 ROM ISP，因此当前精确构建文件没有在新板执行擦除或烧录。
 
 ## 历史验证记录（2026-11-29）
 
