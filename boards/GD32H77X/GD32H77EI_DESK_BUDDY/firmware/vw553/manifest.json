@@ -1,9 +1,9 @@
 {
-  "id": "vw553-desk-buddy-spi-v2-4k-20261207",
+  "id": "vw553-desk-buddy-spi-v2-dma-handshake-fix-20261210",
   "board": "GD32H77EI_DESK_BUDDY",
   "file": "vw553_desk_buddy_spi_v2.bin",
-  "bytes": 1052308,
-  "sha256": "ac3834d7de5c877a974064147980955770fa1a9fa61185d696302fedc31cc515",
+  "bytes": 1052564,
+  "sha256": "51d54a5fc9f06ed78627c2cd903c2e60a1276fc5687bea112baecc307756bfd7",
   "image_type": "full_image_with_bootloader",
   "flash_address": "0x08000000",
   "source_project": "platform/GD32/gd32_os/MSDK/vw553_at_gateway",
@@ -102,6 +102,21 @@
       "application_started": true,
       "at_ondemand_rx_max_len": 4096,
       "host_fetch_size": 4096
+    },
+    "dma_tx_slot_validation": {
+      "date": "2026-12-10",
+      "host_transport": "H77 SPI1 DMA+IRQ /16 CS_ONLY",
+      "test": "10s warmup + 60s, 240-byte payload",
+      "dma_frames": 60026,
+      "valid_frames": 60026,
+      "invalid_frames": 0,
+      "invalid_magic": 0,
+      "invalid_header_crc": 0,
+      "invalid_payload_crc": 0,
+      "duplicate_frames": 15002,
+      "failed_cases": 0,
+      "flash_sha256_verified": true,
+      "application_started": true
     }
   },
   "notes": [
@@ -116,20 +131,21 @@
     "2026-11-29 固定 80 ms cadence 实测：纯上行 31.97 KB/s、call_max=48 ms、over50=0；全双工上行 31.87 KB/s、下行 7.98 KB/s、call_max=59 ms、over50=17、over100=0。",
     "2026-12-01 从 platform/GD32 1fa0376 干净源码重建；包含 VW553 RX DMA 无效帧重对齐和 lwIP TX 单 pbuf 修复。同源码镜像实板验证 ASR 224 ms、H77 单核重启 SPI 重连 435 ms、无 remaining length 丢包；当前精确构建文件因新板未成功进入 ROM ISP，尚未在新板烧录验证。",
     "2026-12-02 将 AT_ONDEMAND_RX_MAX_LEN 从 2048 提升到 4096，完整镜像已通过 VW553 ROM ISP 烧录、芯片端 SHA-256 校验及 AT 应用启动确认。",
-    "2026-12-07 将 CIPRECVDATA 的瞬时 EAGAIN/EWOULDBLOCK/ENOMEM/ENOBUFS/EINTR 改为单独 OK，ERROR 仅保留给真实接收失败或 EOF；完整镜像已通过 ROM ISP 烧录和芯片端 SHA-256 校验。"
+    "2026-12-07 将 CIPRECVDATA 的瞬时 EAGAIN/EWOULDBLOCK/ENOMEM/ENOBUFS/EINTR 改为单独 OK，ERROR 仅保留给真实接收失败或 EOF；完整镜像已通过 ROM ISP 烧录和芯片端 SHA-256 校验。",
+    "2026-12-10 修正 VW553 循环 DMA TX 槽并发改写：ESTABLISHED 运行期只更新刚完成传输的槽，CS 低时禁止写入；HELLO/HELLO_ACK/RESYNC 控制阶段同步两个槽，避免 H77 冷启动或重启时收到新旧握手帧混合。"
   ],
-  "fix": "Distinguish transient empty CIPRECVDATA (OK) from terminal receive failures (ERROR)",
-  "build_version": "v1.0.3g-20261207-on-demand-empty",
-  "build_date": "2026-12-07 11:20:00",
+  "fix": "Keep ESTABLISHED data traffic on per-slot DMA updates while synchronizing both slots across HELLO/ACK resynchronization",
+  "build_version": "v1.0.3g-20261210-dma-handshake-fix",
+  "build_date": "2026-12-10 15:44:31",
   "build_validation": {
-    "date": "2026-12-01",
-    "status": "clean_build_and_equivalent_source_hardware_validated",
-    "source_commit": "1fa0376c544b986fcaad96827becc3d31562fb55",
+    "date": "2026-12-10",
+    "status": "working_tree_build_ready_for_cold_boot_validation",
+    "source_commit": "working-tree-based-on-1fa0376c544b986fcaad96827becc3d31562fb55",
     "source_branch": "master",
-    "working_tree_changes": false,
+    "working_tree_changes": true,
     "sha256_verified": true,
-    "hardware_validation_image_sha256": "ef5369fcb4deee8f2624ab6c6bef96713b8e374b222359eaa57dab78c3cf09cd",
-    "current_file_flash_verified": true,
-    "current_file_flash_note": "2026-12-07 ROM ISP flash and chip-side SHA-256 verification passed; application startup validation pending."
+    "hardware_validation_image_sha256": "6df12f6a6da658e9491d6ce9818d690913b29ecb77b74c10fade2e2f68ca63d5",
+    "current_file_flash_verified": false,
+    "current_file_flash_note": "Build includes the HELLO/RESYNC dual-slot fix. Flash and cold-boot validation with the online H77 baseline are pending."
   }
 }
