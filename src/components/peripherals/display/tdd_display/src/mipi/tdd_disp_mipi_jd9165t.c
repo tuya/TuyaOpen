@@ -127,8 +127,8 @@ static const TDD_DISP_MIPI_INIT_CMD_T c_jd9165t_init_cmds[] = {
     {0x00, 1, NULL, 0},
     {0xDE, 0, c_cmd_de_00, sizeof(c_cmd_de_00)},
     {0x00, 1, NULL, 0},
-    {0x11, 120, NULL, 0},
-    {0x29, 0, NULL, 0},
+    {0x11, 120, c_cmd_de_00, sizeof(c_cmd_de_00)},
+    {0x29, 1, c_cmd_de_00, sizeof(c_cmd_de_00)},
 };
 
 static const TDD_DISP_MIPI_PANEL_T c_jd9165t_panel = {

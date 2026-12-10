@@ -526,6 +526,13 @@ static OPERATE_RET __tdd_mipi_bus_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
 {
     OPERATE_RET rt;
 
+    rt = __tdd_mipi_io_init(&dev->cfg.reset, __tdd_mipi_idle_level(&dev->cfg.reset));
+    if (rt != OPRT_OK) {
+        PR_ERR("panel reset gpio init failed: %d", rt);
+        return rt;
+    }
+    dev->reset_gpio_ready = true;
+
     rt = tkl_mipi_dsi_set_input_mode((BOOL_T)(dev->cfg.input_decompress ? TRUE : FALSE));
     if (rt != OPRT_OK && (rt != OPRT_NOT_SUPPORTED || dev->cfg.input_decompress)) {
         PR_ERR("tkl_mipi_dsi_set_input_mode failed: %d", rt);
@@ -538,13 +545,6 @@ static OPERATE_RET __tdd_mipi_bus_up(TDD_MIPI_DEV_T *dev, bool *dsi_up)
         return rt;
     }
     *dsi_up = true;
-
-    rt = __tdd_mipi_io_init(&dev->cfg.reset, __tdd_mipi_idle_level(&dev->cfg.reset));
-    if (rt != OPRT_OK) {
-        PR_ERR("panel reset gpio init failed: %d", rt);
-        return rt;
-    }
-    dev->reset_gpio_ready = true;
 
     __tdd_mipi_reset_pulse(dev);
 
