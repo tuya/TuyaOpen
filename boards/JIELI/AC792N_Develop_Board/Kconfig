@@ -2,7 +2,7 @@ config BOARD_CONFIG
     bool
     default y
     # The board carries a fixed MIPI-DSI panel, so the display stack is part of
-    # the board definition rather than an application choice.
+    # the board definition. The camera module is a separate choice below.
     select ENABLE_DISPLAY
     select ENABLE_MIPI_DSI
 
@@ -199,29 +199,116 @@ config JIELI_BOARD_PWM3_L_PIN
 config JIELI_BOARD_IIC0_SCL_PIN
     int "IIC0 SCL pin (flat GPIO number)"
     range 0 127
-    default 4
+    # The CST3240 touch panel is wired to the AC7926A reference's hardware
+    # IIC0 on PA1 (SCL) / PA2 (SDA). CAM1 (MIPI-CSI2) uses the vendor's IIC2
+    # pads PE14/PE13 and CAM2 (DVP0) the vendor's IIC1 pads PE8/PE7, so the
+    # touch bus is clear of both camera connectors.
+    default 1
 
 config JIELI_BOARD_IIC0_SDA_PIN
     int "IIC0 SDA pin (flat GPIO number)"
     range 0 127
-    default 5
+    default 2
 
 config JIELI_BOARD_IIC1_SCL_PIN
     int "IIC1 SCL pin (flat GPIO number)"
     range 0 127
-    default 6
+    default 72
 
 config JIELI_BOARD_IIC1_SDA_PIN
     int "IIC1 SDA pin (flat GPIO number)"
     range 0 127
-    default 7
+    default 71
 
 config JIELI_BOARD_IIC2_SCL_PIN
     int "IIC2 (software IIC) SCL pin (flat GPIO number)"
     range 0 127
-    default 2
+    default 78
 
 config JIELI_BOARD_IIC2_SDA_PIN
     int "IIC2 (software IIC) SDA pin (flat GPIO number)"
     range 0 127
+    default 77
+
+# Touch panel. The AC7926A reference panel answers on IIC0 at 0x5A and drives
+# its reset on PE6 and its interrupt on PA3.
+choice JIELI_BOARD_TP_CONTROLLER
+    prompt "AC792N_Develop_Board touch controller"
+    default JIELI_BOARD_TP_CST3240
+
+    config JIELI_BOARD_TP_CST3240
+        bool "CST3240 (I2C 0x5A)"
+
+    config JIELI_BOARD_TP_FT6236
+        bool "FT6236/FT6336 (I2C 0x38)"
+
+    config JIELI_BOARD_TP_GT911
+        bool "GT911 (I2C 0x14)"
+
+    config JIELI_BOARD_TP_CST816X
+        bool "CST816X (I2C 0x15)"
+endchoice
+
+config JIELI_BOARD_TP_INT_PIN
+    int "Touch INT pin (flat GPIO number)"
+    range 0 127
     default 3
+
+config JIELI_BOARD_TP_RST_PIN
+    int "Touch RESET pin (flat GPIO number)"
+    range 0 127
+    default 70
+
+config JIELI_BOARD_TP_X_MAX
+    int "Touch X resolution"
+    range 1 4096
+    default 480
+
+config JIELI_BOARD_TP_Y_MAX
+    int "Touch Y resolution"
+    range 1 4096
+    default 800
+
+config JIELI_BOARD_TP_SWAP_XY
+    bool "Swap touch X/Y"
+    default n
+
+config JIELI_BOARD_TP_MIRROR_X
+    bool "Mirror touch X"
+    default n
+
+config JIELI_BOARD_TP_MIRROR_Y
+    bool "Mirror touch Y"
+    default n
+
+config ENABLE_BOARD_CAMERA_CSI2
+    bool
+    default n
+
+config ENABLE_BOARD_CAMERA_DVP0
+    bool
+    default n
+
+# Exactly one of the two camera connectors can be fitted and built: CAM1 is
+# the MIPI-CSI2 port and CAM2 the DVP0 port. A project with no camera clears
+# both so the camera stack is not pulled in.
+choice
+    prompt "Camera module"
+    default JIELI_AC792N_CAMERA_MIPI_CSI
+
+    config JIELI_AC792N_CAMERA_MIPI_CSI
+        bool "CAM1 MIPI-CSI2 (J47)"
+        select ENABLE_CAMERA
+        select ENABLE_MIPI_CSI
+        select ENABLE_BOARD_CAMERA_CSI2
+
+    config JIELI_AC792N_CAMERA_DVP0
+        bool "CAM2 DVP0 (J49)"
+        select ENABLE_CAMERA
+        select ENABLE_DVP
+        select ENABLE_BOARD_CAMERA_DVP0
+
+    config JIELI_AC792N_CAMERA_NONE
+        bool "None"
+
+endchoice

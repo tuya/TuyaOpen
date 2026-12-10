@@ -80,6 +80,11 @@ typedef struct {
                                                 *  formats the driver's open() accepts,
                                                 *  e.g. TDL_CAMERA_FMT_YUV422 | TDL_CAMERA_FMT_JPEG.
                                                 *  0 = unspecified (consumer must probe via open). */
+    TDL_CAMERA_FMT_E          supported_raw_fmts;   /**< Raw formats a single stream may request */
+    TDL_CAMERA_FMT_E          supported_enc_fmts;   /**< Encoded formats a single stream may request */
+    bool                      allow_dual_stream;    /**< 1 raw + 1 encoded stream may run together */
+    uint32_t                  raw_max_frame_bytes;  /**< Raw pool per-frame capacity; 0 = derive from max geometry */
+    uint32_t                  encoded_max_au_bytes; /**< Encoded pool per-AU capacity in bytes */
     TUYA_YUV422_ORDER_E  yuv_order; /**< YUV422 byte order: 0=UYVY(default), 1=YUYV */
 } TDD_CAMERA_DEV_INFO_T;
 
@@ -89,6 +94,7 @@ typedef struct {
     uint16_t                  height;
     TDL_CAMERA_FMT_E          out_fmt;
     TUYA_DVP_ENCODED_QUALITY  encoded_quality;
+    uint32_t                  session_gen; /**< Session generation assigned by tdl_camera_dev_open() */
 } TDD_CAMERA_OPEN_CFG_T;
 
 typedef struct {
@@ -96,11 +102,16 @@ typedef struct {
     OPERATE_RET (*close)(TDD_CAMERA_DEV_HANDLE_T device);
     /* Optional: change the encoder target bitrate while the stream is running. */
     OPERATE_RET (*set_bitrate)(TDD_CAMERA_DEV_HANDLE_T device, uint32_t kbps);
+    /* Optional: force the next encoded frame to be an IDR. */
+    OPERATE_RET (*force_idr)(TDD_CAMERA_DEV_HANDLE_T device);
+    /* Optional: set the sensor mirror / flip state at runtime. */
+    OPERATE_RET (*set_mirror_flip)(TDD_CAMERA_DEV_HANDLE_T device, bool hmirror, bool vflip);
 } TDD_CAMERA_INTFS_T;
 
 typedef struct {
     void              *sys_param;            // System use, user should not care
     TDL_CAMERA_FRAME_T frame;
+    uint32_t           session_gen;          /**< Immutable session generation bound at node creation */
     uint8_t            rsv[128];
 } TDD_CAMERA_FRAME_T;
 
@@ -142,6 +153,16 @@ void tdl_camera_release_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMERA_FR
  *         OPRT_COM_ERROR if queue or device not found
  */
 OPERATE_RET tdl_camera_post_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMERA_FRAME_T *frame);   
+
+/**
+ * @brief Try to post a TDD frame without waiting
+ * @param tdd_hdl TDD camera device handle
+ * @param frame Pointer to TDD frame structure to post
+ * @return OPRT_OK when queued, OPRT_EXCEED_UPPER_LIMIT when the queue is full
+ *         (the caller keeps ownership and must release the node),
+ *         OPRT_INVALID_PARM / OPRT_RESOURCE_NOT_READY on bad input or state
+ */
+OPERATE_RET tdl_camera_try_post_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMERA_FRAME_T *frame);
 
 
 

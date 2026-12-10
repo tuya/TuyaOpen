@@ -33,14 +33,19 @@ extern "C" {
 typedef enum  {
     TDL_CAMERA_DVP= 0,
     TDL_CAMERA_UVC,
+    TDL_CAMERA_MIPI_CSI,
 }TDL_CAMERA_TYPE_E;
 
 typedef enum {
     TDL_CAMERA_FMT_YUV422 = 1,
+    TDL_CAMERA_FMT_YUV420           = (1U << 1),
+    TDL_CAMERA_FMT_NV12             = (1U << 2),
     TDL_CAMERA_FMT_JPEG   = ENCODED_SHIFT(1),
     TDL_CAMERA_FMT_H264   = ENCODED_SHIFT(2),
     TDL_CAMERA_FMT_JPEG_YUV422_BOTH =  (TDL_CAMERA_FMT_JPEG | TDL_CAMERA_FMT_YUV422),
     TDL_CAMERA_FMT_H264_YUV422_BOTH =  (TDL_CAMERA_FMT_H264 | TDL_CAMERA_FMT_YUV422),
+    TDL_CAMERA_FMT_H264_YUV420_BOTH = (TDL_CAMERA_FMT_H264 | TDL_CAMERA_FMT_YUV420),
+    TDL_CAMERA_FMT_H264_NV12_BOTH   = (TDL_CAMERA_FMT_H264 | TDL_CAMERA_FMT_NV12),
 } TDL_CAMERA_FMT_E;
 
 typedef void*  TDL_CAMERA_HANDLE_T;
@@ -58,11 +63,15 @@ typedef struct {
                                                 *  supports (see TDL_CAMERA_FMT_E). Query via
                                                 *  tdl_camera_dev_get_info() before open to
                                                 *  pick a format. 0 = unspecified. */
+    TDL_CAMERA_FMT_E    supported_raw_fmts;   /**< Raw formats a single stream may request */
+    TDL_CAMERA_FMT_E    supported_enc_fmts;   /**< Encoded formats a single stream may request */
+    bool                allow_dual_stream;    /**< 1 raw + 1 encoded stream may run together */
+    uint32_t            raw_max_frame_bytes;  /**< Raw pool per-frame capacity; 0 = derive from max geometry */
+    uint32_t            encoded_max_au_bytes; /**< Encoded pool per-AU capacity in bytes */
     TUYA_YUV422_ORDER_E       yuv_order; /**< YUV422 byte order: 0=UYVY(default), 1=YUYV */
 } TDL_CAMERA_DEV_INFO_T;
 
-typedef struct
-{
+typedef struct {
     uint16_t            id;
     uint8_t             is_i_frame;
     uint8_t             is_complete;
@@ -85,7 +94,6 @@ typedef struct {
     TDL_CAMERA_GET_FRAME_CB   get_frame_cb;
     TDL_CAMERA_GET_FRAME_CB   get_encoded_frame_cb;
 }TDL_CAMERA_CFG_T;
-
 
 /***********************************************************
 ********************function declaration********************
@@ -131,6 +139,24 @@ OPERATE_RET tdl_camera_dev_close(TDL_CAMERA_HANDLE_T camera_hdl);
  *         device has no such control, or another error code
  */
 OPERATE_RET tdl_camera_dev_set_bitrate(TDL_CAMERA_HANDLE_T camera_hdl, uint32_t kbps);
+
+/**
+ * @brief Request an IDR frame from the encoder
+ * @param camera_hdl Camera handle
+ * @return OPRT_OK when accepted, OPRT_RESOURCE_NOT_READY when the device is not
+ *         open, OPRT_NOT_SUPPORTED when the driver has no such control
+ */
+OPERATE_RET tdl_camera_dev_force_idr(TDL_CAMERA_HANDLE_T camera_hdl);
+
+/**
+ * @brief Set the sensor mirror / flip state
+ * @param camera_hdl Camera handle
+ * @param hmirror Mirror horizontally
+ * @param vflip Flip vertically
+ * @return OPRT_OK when accepted, OPRT_RESOURCE_NOT_READY when the device is not
+ *         open, OPRT_NOT_SUPPORTED when the driver has no such control
+ */
+OPERATE_RET tdl_camera_dev_set_mirror_flip(TDL_CAMERA_HANDLE_T camera_hdl, bool hmirror, bool vflip);
 
 #ifdef __cplusplus
 }
