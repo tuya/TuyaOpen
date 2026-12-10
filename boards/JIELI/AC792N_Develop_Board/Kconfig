@@ -282,13 +282,11 @@ config JIELI_BOARD_TP_MIRROR_Y
     default n
 
 config ENABLE_BOARD_CAMERA_CSI2
-    bool "AC792N CAM1 MIPI-CSI2 connector (J47)"
-    default y if ENABLE_MIPI_CSI
+    bool
     default n
 
 config ENABLE_BOARD_CAMERA_DVP0
-    bool "AC792N CAM2 DVP0 connector (J49)"
-    default y if ENABLE_DVP
+    bool
     default n
 
 # Exactly one of the two camera connectors can be fitted and built: CAM1 is
