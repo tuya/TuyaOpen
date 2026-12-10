@@ -1,6 +1,6 @@
 /**
  * @file board_ex_module.c
- * @brief Board-level extension modules (display) for AC792N_Develop_Board.
+ * @brief Board-level extension modules (display / camera) for AC792N_Develop_Board.
  *
  * @copyright Copyright (c) 2021-2026 Tuya Inc. All Rights Reserved.
  */
@@ -115,6 +115,31 @@ static OPERATE_RET __board_register_touch(void)
 }
 #endif /* ENABLE_TP */
 
+#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(ENABLE_MIPI_CSI) && (ENABLE_MIPI_CSI == 1)
+static OPERATE_RET __board_register_camera(void)
+{
+    TDD_CAMERA_MIPI_CSI_CFG_T cam_cfg = {
+        .board_cfg = TUYA_MIPI_CSI_BOARD_CFG_INIT_DEFAULT,
+        .sensor_cfg =
+            {
+                .width  = BOARD_CAM_WIDTH,
+                .height = BOARD_CAM_HEIGHT,
+                .fps    = BOARD_CAM_FPS,
+                .format = TUYA_FRAME_FMT_UNKNOWN,
+            },
+        .max_width          = BOARD_CAM_MAX_WIDTH,
+        .max_height         = BOARD_CAM_MAX_HEIGHT,
+        .max_fps            = BOARD_CAM_MAX_FPS,
+        .supported_raw_fmts = TDL_CAMERA_FMT_YUV422,
+        .supported_enc_fmts = 0,
+        .allow_dual_stream  = false,
+        .pull_fmt           = TUYA_FRAME_FMT_YUV420,
+    };
+
+    return tdd_camera_mipi_csi_register((char *)CAMERA_NAME, &cam_cfg);
+}
+#endif
+
 OPERATE_RET board_register_ex_module(void)
 {
     OPERATE_RET ret = OPRT_OK;
@@ -128,6 +153,13 @@ OPERATE_RET board_register_ex_module(void)
 
 #if defined(ENABLE_TP) && (ENABLE_TP == 1)
     ret = __board_register_touch();
+    if (ret != OPRT_OK) {
+        return ret;
+    }
+#endif
+
+#if defined(ENABLE_CAMERA) && (ENABLE_CAMERA == 1) && defined(ENABLE_MIPI_CSI) && (ENABLE_MIPI_CSI == 1)
+    ret = __board_register_camera();
     if (ret != OPRT_OK) {
         return ret;
     }

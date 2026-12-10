@@ -1,10 +1,13 @@
 config BOARD_CONFIG
     bool
     default y
-    # The board carries a fixed MIPI-DSI panel, so the display stack is part of
-    # the board definition rather than an application choice.
+    # The board carries a fixed MIPI-DSI panel and defaults to the CAM1
+    # MIPI-CSI2 camera, so both stacks are part of the board definition
+    # rather than an application choice.
     select ENABLE_DISPLAY
     select ENABLE_MIPI_DSI
+    select ENABLE_CAMERA
+    select ENABLE_MIPI_CSI
 
 config CHIP_WL83
     bool
@@ -223,12 +226,12 @@ config JIELI_BOARD_IIC1_SDA_PIN
 config JIELI_BOARD_IIC2_SCL_PIN
     int "IIC2 (software IIC) SCL pin (flat GPIO number)"
     range 0 127
-    default 2
+    default 78
 
 config JIELI_BOARD_IIC2_SDA_PIN
     int "IIC2 (software IIC) SDA pin (flat GPIO number)"
     range 0 127
-    default 3
+    default 77
 
 # Touch panel. The AC7926A reference panel answers on IIC0 at 0x5A and drives
 # its reset on PE6 and its interrupt on PA3.
@@ -279,4 +282,9 @@ config JIELI_BOARD_TP_MIRROR_X
 
 config JIELI_BOARD_TP_MIRROR_Y
     bool "Mirror touch Y"
+    default n
+
+config ENABLE_BOARD_CAMERA_CSI2
+    bool "AC792N CAM1 MIPI-CSI2 connector (J47)"
+    default y if ENABLE_MIPI_CSI
     default n

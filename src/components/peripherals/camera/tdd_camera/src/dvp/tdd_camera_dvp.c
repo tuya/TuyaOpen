@@ -21,6 +21,7 @@
 /***********************************************************
 ************************macro define************************
 ***********************************************************/
+#define TDD_DVP_ENCODED_AU_FALLBACK_BYTES (256U * 1024U)
 
 
 /***********************************************************
@@ -90,6 +91,7 @@ static TUYA_DVP_FRAME_MANAGE_T *__tdd_dvp_frame_manage_malloc(TUYA_FRAME_FMT_E f
     }
 
     if(sizeof(TUYA_DVP_FRAME_MANAGE_T) > sizeof(tdd_frame->rsv)) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
         dvp_frame = NULL;
         goto __EXIT;
     }
@@ -116,6 +118,7 @@ __EXIT:
 static OPERATE_RET __tdd_dvp_frame_post_handler(TUYA_DVP_FRAME_MANAGE_T *dvp_frame, void *args)
 {
     TDD_CAMERA_FRAME_T *tdd_frame = NULL;
+    OPERATE_RET         rt        = OPRT_OK;
 
     if(NULL == dvp_frame || NULL == dvp_frame->arg) {
         return OPRT_INVALID_PARM;
@@ -131,7 +134,12 @@ static OPERATE_RET __tdd_dvp_frame_post_handler(TUYA_DVP_FRAME_MANAGE_T *dvp_fra
     tdd_frame->frame.data_len        = dvp_frame->data_len;
     tdd_frame->frame.total_frame_len = dvp_frame->total_frame_len;
 
-    return tdl_camera_post_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, (TDD_CAMERA_FRAME_T *)dvp_frame->arg);
+    rt = tdl_camera_try_post_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
+    if(rt != OPRT_OK) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
+    }
+
+    return rt;
 }
 
 /**
@@ -286,6 +294,8 @@ OPERATE_RET tdl_camera_dvp_device_register(char *name, TDD_DVP_SR_CFG_T *sr_cfg,
 {
     CAMERA_DVP_DEV_T *dvp_dev = NULL;
     TDD_CAMERA_DEV_INFO_T dev_info = {0};
+    uint64_t raw_bytes = 0;
+    uint64_t encoded_bytes = 0;
 
     if(NULL == name || NULL == sr_cfg) {
         return OPRT_INVALID_PARM;
@@ -306,7 +316,22 @@ OPERATE_RET tdl_camera_dvp_device_register(char *name, TDD_DVP_SR_CFG_T *sr_cfg,
     dev_info.max_height = sr_cfg->max_height;
     /* Platform DVP encoder accepts raw YUV422, hardware JPEG and H264
      * (see __tdd_camera_dvp_open output_mode switch). */
-    dev_info.supported_fmts = TDL_CAMERA_FMT_YUV422 | TDL_CAMERA_FMT_JPEG | TDL_CAMERA_FMT_H264;
+    dev_info.supported_raw_fmts = TDL_CAMERA_FMT_YUV422;
+    dev_info.supported_enc_fmts = TDL_CAMERA_FMT_JPEG | TDL_CAMERA_FMT_H264;
+    dev_info.supported_fmts     = dev_info.supported_raw_fmts | dev_info.supported_enc_fmts;
+    dev_info.allow_dual_stream  = true;
+
+    raw_bytes = (uint64_t)sr_cfg->max_width * sr_cfg->max_height * 2U;
+    dev_info.raw_max_frame_bytes = (raw_bytes > UINT32_MAX) ? UINT32_MAX : (uint32_t)raw_bytes;
+
+    encoded_bytes = (uint64_t)sr_cfg->max_width * sr_cfg->max_height / 2U;
+    if (encoded_bytes == 0) {
+        encoded_bytes = TDD_DVP_ENCODED_AU_FALLBACK_BYTES;
+    }
+    if (encoded_bytes > UINT32_MAX) {
+        encoded_bytes = UINT32_MAX;
+    }
+    dev_info.encoded_max_au_bytes = (uint32_t)encoded_bytes;
 
     TDD_CAMERA_INTFS_T camera_intfs = {
         .open        = __tdd_camera_dvp_open,

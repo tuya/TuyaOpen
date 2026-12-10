@@ -14,3 +14,5 @@ config BOARD_CONFIG
     select ENABLE_BUTTON
     select ENABLE_DISPLAY
     select ENABLE_MIPI_DSI
+    select ENABLE_CAMERA
+    select ENABLE_MIPI_CSI

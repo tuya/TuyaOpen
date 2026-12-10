@@ -51,6 +51,7 @@ config ENABLE_MIPI_DSI
 
 config ENABLE_MIPI_CSI
     bool "Compile Jieli TKL MIPI-CSI camera adapter"
+    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && ENABLE_CAMERA && !ENABLE_DVP
     default n
 
 config ENABLE_DMA2D

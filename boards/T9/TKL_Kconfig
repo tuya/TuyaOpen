@@ -74,6 +74,11 @@ config ENABLE_MIPI_DSI
     default y if ENABLE_DISPLAY
     default n
 
+config ENABLE_MIPI_CSI
+    bool "Compile T9 MIPI-CSI camera adapter"
+    default y if ENABLE_CAMERA
+    default n
+
 config ENABLE_I2S
     bool
     default n

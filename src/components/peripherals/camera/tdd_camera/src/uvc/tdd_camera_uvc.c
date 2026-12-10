@@ -819,7 +819,13 @@ OPERATE_RET tdd_camera_uvc_register(char *name, TDD_CAMERA_UVC_CFG_T *cfg)
     dev_info.max_width      = UVC_MAX_WIDTH;
     dev_info.max_height     = UVC_MAX_HEIGHT;
     /* MJPEG passed through, or decoded to YUV422 (YUYV byte order) on the fly */
-    dev_info.supported_fmts = TDL_CAMERA_FMT_JPEG_YUV422_BOTH;
+    dev_info.supported_raw_fmts = TDL_CAMERA_FMT_YUV422;
+    dev_info.supported_enc_fmts = TDL_CAMERA_FMT_JPEG;
+    dev_info.supported_fmts     = dev_info.supported_raw_fmts | dev_info.supported_enc_fmts;
+    /* Open selects one mode: pass-through JPEG or decoded YUV422, never both. */
+    dev_info.allow_dual_stream    = false;
+    dev_info.raw_max_frame_bytes  = (uint32_t)UVC_MAX_WIDTH * UVC_MAX_HEIGHT * 2U;
+    dev_info.encoded_max_au_bytes = (uint32_t)UVC_MAX_WIDTH * UVC_MAX_HEIGHT / 2U;
     dev_info.yuv_order      = TUYA_YUV422_YUYV;
 
     rt = tdl_camera_device_register(name, (TDD_CAMERA_DEV_HANDLE_T)uvc_dev, &camera_intfs, &dev_info);
