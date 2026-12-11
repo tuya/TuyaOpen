@@ -2803,8 +2803,15 @@ HTTPStatus_t HTTPClient_Request( const TransportInterface_t * pTransport,
                 goto __exit;
             }
             if (0 == pResponse->contentLength && !(parsingContext.httpParser.flags & F_CHUNKED)) {
-                returnStatus = HTTPSecurityAlertInvalidContentLength;
-                goto __exit;
+                /* A successful response may carry no body (for example an
+                 * upload endpoint returning 200 with Content-Length: 0). The
+                 * parser has already validated the status and headers, so the
+                 * transaction is complete and ownership of pBuffer remains
+                 * with the caller. */
+                pResponse->bodyLen = 0U;
+                pResponse->pBody = NULL;
+                parsingContext.recvState = HTTP_RECV_DONE;
+                break;
             }
             if (sendFlags && HTTP_SEND_DISABLE_RECV_BODY_FLAG) {
                 if (0 == bodyLen) {
