@@ -359,6 +359,9 @@ static OPERATE_RET __wifi_link_activete_cb(void *data)
     PR_DEBUG("__wifi_link_activete_cb");
     // stop all netcfg
     rt = netcfg_stop(NETCFG_STOP_ALL_CFG_MODULE);
+#if defined(ENABLE_BLUETOOTH) && (ENABLE_BLUETOOTH == 1)
+    ble_netcfg_stop();
+#endif
 
     return rt;
 }
@@ -381,6 +384,9 @@ OPERATE_RET __netconn_wifi_netcfg_finish(int type, netcfg_info_t *info)
 
     // stop all netcfg
     netcfg_stop(NETCFG_STOP_ALL_CFG_MODULE);
+#if defined(ENABLE_BLUETOOTH) && (ENABLE_BLUETOOTH == 1)
+    ble_netcfg_stop();
+#endif
 
     tuya_binding_info_t binding;
     memset(&binding, 0, sizeof(tuya_binding_info_t));
@@ -481,6 +487,9 @@ static OPERATE_RET __wifi_reset_event_cb(void *data)
     } else {
         // stop all netcfg
         rt = netcfg_stop(NETCFG_STOP_ALL_CFG_MODULE);
+#if defined(ENABLE_BLUETOOTH) && (ENABLE_BLUETOOTH == 1)
+        ble_netcfg_stop();
+#endif
     }
 
     return rt;
