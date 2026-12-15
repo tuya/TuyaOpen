@@ -37,7 +37,7 @@ platforms:
 - name: GD32
   repo: https://github.com/tuya/TuyaOpen-GigaDevice
   branch: master
-  commit: 384d835ca9ac3a7bae7fdf4548c5488230b55c05
+  commit: e579f9e74284684a07e4a51054c70e9315dc1686
 
 - name: SIWX917
   repo: https://github.com/tuya/TuyaOpen-SiliconLabs
@@ -72,4 +72,4 @@ platforms:
 - name: GD32H77X
   repo: https://github.com/tuya/TuyaOpen-GD32H77x.git
   branch: master
-  commit: b53088b3631d7a50c6e1d93c5b5455e32837f58d
+  commit: 03d87777119241f741e23b931e1b9b502992acf5
