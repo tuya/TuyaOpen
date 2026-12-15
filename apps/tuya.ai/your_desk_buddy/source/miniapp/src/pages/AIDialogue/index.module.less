@@ -1,0 +1,599 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--gd-background, #f2f6fa);
+  color: var(--gd-text, #172b40);
+  --nav-bar-background-color: var(--gd-background, #f2f6fa);
+  --nav-bar-home-font-size: 16px;
+  --nav-bar-home-font-weight: 500;
+  --nav-bar-right-text-color: var(--gd-primary, #0068b7);
+  --button-primary-background-color: var(--gd-primary, #0068b7);
+  --button-primary-border-color: var(--gd-primary, #0068b7);
+  --button-default-border-color: var(--gd-border, #dce6ef);
+  --button-default-color: var(--gd-primary, #0068b7);
+  --button-border-radius: 999px;
+  --button-font-size: 14px;
+  --slider-min-track-background-color: var(--gd-primary, #0068b7);
+  --slider-thumb-background-color: var(--gd-primary, #0068b7);
+}
+
+.navigation {
+  flex-shrink: 0;
+}
+.scroll {
+  flex: 1;
+  height: 0;
+  min-height: 0;
+  width: 100%;
+}
+
+.content {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 24rpx calc(6px + env(safe-area-inset-bottom));
+}
+
+.statusRow {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 28px;
+  color: var(--gd-muted, #617488);
+  font-size: 11px;
+}
+.statusItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gd-muted, #617488);
+}
+.statusOnline {
+  background: var(--gd-primary, #0068b7);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  flex: 1;
+  min-height: 300px;
+  gap: 8px;
+}
+.companion {
+  flex: 1;
+  min-height: 64px;
+  max-height: calc(355rpx + 54px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.mascotStage {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.catScreen {
+  flex-shrink: 0;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  border-radius: 20rpx;
+  background: var(--gd-cat-screen, #000);
+}
+.catImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.heroCopy {
+  flex-shrink: 0;
+  margin-top: 4px;
+  text-align: center;
+}
+.heroTitle {
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--gd-primary, #0068b7);
+}
+.expressionControl {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 24px;
+}
+.catButton {
+  --button-small-height: 24px;
+  --button-small-font-size: 11px;
+  --button-small-min-width: 0;
+  --button-default-border-color: transparent;
+  --button-default-background-color: transparent;
+}
+.expressionDots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.expressionDot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--gd-border, #dce6ef);
+}
+.expressionActive {
+  background: var(--gd-primary, #0068b7);
+}
+.expressionLabel {
+  margin-left: 4px;
+  color: var(--gd-muted, #617488);
+  font-size: 10px;
+}
+.expressionDivider {
+  height: 10px;
+  width: 1px;
+  background: var(--gd-border, #dce6ef);
+}
+
+.controls {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.card {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 24rpx;
+  background: var(--gd-surface, #fff);
+}
+.cardHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  margin-bottom: 4px;
+}
+.sectionTitle {
+  color: var(--gd-text, #172b40);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.headingActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.textButton {
+  --button-small-height: 28px;
+  --button-small-font-size: 12px;
+  --button-small-min-width: 38px;
+  --button-default-border-color: transparent;
+  --button-default-background-color: transparent;
+}
+.roleSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+}
+.roleAvatar {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--gd-background, #f2f6fa);
+}
+.roleText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.roleName {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--gd-text, #172b40);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.secondary {
+  color: var(--gd-muted, #617488);
+  font-size: 12px;
+  line-height: 16px;
+}
+.roleCard .secondary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+}
+.roleText .secondary {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.emptyRole {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 40px;
+}
+.emptyRole .roleName {
+  max-width: 100%;
+}
+.loadingRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--gd-muted, #617488);
+  font-size: 12px;
+}
+.roleActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.primaryAction,
+.secondaryAction {
+  flex: 1;
+  min-width: 0;
+  --button-default-height: 36px;
+  --button-default-font-size: 14px;
+}
+.notice {
+  color: var(--gd-primary, #0068b7);
+  font-size: 11px;
+  line-height: 14px;
+  margin-top: 4px;
+}
+.roleCard .refreshError {
+  -webkit-line-clamp: 1;
+  margin-top: 4px;
+}
+.volumeCard .cardHeading {
+  margin-bottom: 0;
+}
+.volumeValue {
+  color: var(--gd-primary, #0068b7);
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: 500;
+}
+.sliderArea {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+.sliderTrack {
+  flex: 1;
+  min-width: 0;
+}
+.volumeSlider {
+  display: block;
+  width: 100%;
+}
+.volumeEndpoint {
+  flex-shrink: 0;
+  color: var(--gd-muted, #617488);
+  font-size: 10px;
+  line-height: 14px;
+}
+.volumeHint {
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bottomArea {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.guideEntry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 2px 12px;
+}
+.guideText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.guideText .secondary {
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chevron {
+  color: var(--gd-muted, #617488);
+  font-size: 20px;
+}
+.brandRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 32rpx;
+}
+.gigaLogo,
+.tuyaLogo {
+  display: block;
+  flex-shrink: 0;
+}
+.gigaLogo {
+  width: 184rpx;
+  height: 156rpx;
+  margin: 0 -26rpx;
+}
+.tuyaLogo {
+  width: 216rpx;
+  height: 54rpx;
+}
+.brandDivider {
+  color: var(--gd-muted, #617488);
+  font-size: 26rpx;
+}
+
+@media (max-height: 740px) {
+  .content {
+    gap: 4px;
+  }
+  .body {
+    gap: 6px;
+  }
+  .controls {
+    gap: 6px;
+  }
+  .card {
+    padding: 8px 12px;
+  }
+  .cardHeading {
+    min-height: 24px;
+  }
+  .roleActions {
+    margin-top: 6px;
+  }
+  .primaryAction,
+  .secondaryAction {
+    --button-default-height: 34px;
+  }
+  .gigaLogo {
+    width: 146rpx;
+    height: 124rpx;
+    margin: 0 -21rpx;
+  }
+  .tuyaLogo {
+    width: 176rpx;
+    height: 44rpx;
+  }
+}
+
+@media (max-height: 620px) {
+  .content {
+    gap: 3px;
+  }
+  .statusRow {
+    min-height: 26px;
+  }
+  .body {
+    min-height: 276px;
+  }
+  .card {
+    padding: 8px 10px;
+  }
+  .cardHeading {
+    min-height: 22px;
+    margin-bottom: 2px;
+  }
+  .roleSummary,
+  .emptyRole,
+  .loadingRow {
+    min-height: 36px;
+  }
+  .roleAvatar {
+    width: 36px;
+    height: 36px;
+  }
+  .roleName {
+    font-size: 14px;
+    line-height: 18px;
+  }
+  .roleCard .secondary {
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .primaryAction,
+  .secondaryAction {
+    --button-default-height: 32px;
+  }
+  .sliderArea {
+    min-height: 32px;
+  }
+  .guideEntry {
+    min-height: 32px;
+  }
+  .gigaLogo {
+    width: 128rpx;
+    height: 108rpx;
+    margin: 0 -18rpx;
+  }
+  .tuyaLogo {
+    width: 156rpx;
+    height: 38rpx;
+  }
+  .brandRow {
+    gap: 28rpx;
+  }
+  .brandDivider {
+    font-size: 22rpx;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 560px) {
+  .content {
+    padding: 0 16px calc(6px + env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+  .statusRow {
+    min-height: 24px;
+  }
+  .body {
+    flex-direction: row;
+    min-height: 180px;
+    gap: 20px;
+    align-items: stretch;
+  }
+  .companion {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    max-height: none;
+  }
+  .controls {
+    flex: 1.35;
+    min-width: 0;
+    gap: 6px;
+    justify-content: center;
+  }
+  .roleCard {
+    position: relative;
+    padding: 8px 10px;
+  }
+  .roleCard .cardHeading {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    min-height: 28px;
+    margin: 0;
+  }
+  .roleCard .cardHeading > .sectionTitle {
+    display: none;
+  }
+  .roleCard .roleSummary,
+  .roleCard .emptyRole,
+  .roleCard .loadingRow {
+    padding-right: 88px;
+    min-height: 36px;
+  }
+  .roleCard .emptyRole .secondary {
+    -webkit-line-clamp: 1;
+  }
+  .textButton {
+    --button-small-min-width: 32px;
+  }
+  .volumeCard {
+    padding: 6px 10px;
+  }
+  .volumeCard .cardHeading {
+    min-height: 22px;
+  }
+  .sliderArea {
+    min-height: 30px;
+  }
+  .bottomArea {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .guideEntry {
+    flex: 1;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0;
+  }
+  .brandRow {
+    gap: 14px;
+  }
+  .gigaLogo {
+    width: 78px;
+    height: 66px;
+    margin: 0 -11px;
+  }
+  .tuyaLogo {
+    width: 112px;
+    height: 28px;
+  }
+  .brandDivider {
+    font-size: 13px;
+  }
+}
+
+.roleSheet {
+  --bottom-sheet-max-height: 80vh;
+  --bottom-sheet-header-color: var(--gd-text, #172b40);
+  --bottom-sheet-font-color: var(--gd-text, #172b40);
+  --popup-background-color: var(--gd-surface, #fff);
+}
+
+.roleScroll {
+  height: 43vh;
+  padding-bottom: var(--app-space-xl, 32rpx);
+}
+
+.pickerRole {
+  padding: var(--app-space-lg, 24rpx) 0;
+  border-bottom: 1rpx solid var(--gd-border, #dce6ef);
+}
+
+.pickerActions {
+  flex-wrap: wrap;
+  display: flex;
+  gap: var(--app-space-sm, 12rpx);
+  margin-top: var(--app-space-md, 16rpx);
+}
+
+.roleTabs {
+  display: flex;
+  gap: 16rpx;
+  margin-bottom: 24rpx;
+}
+
+.roleTab {
+  flex: 1;
+}
+
+.createRole {
+  padding: 16rpx 0;
+  border-top: 1rpx solid var(--gd-border, #dce6ef);
+}
