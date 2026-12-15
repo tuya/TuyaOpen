@@ -32,6 +32,10 @@
 #include "tuya_cloud_com_defs.h"
 #include "tuya_error_code.h"
 #include "tuya_lan.h"
+#include "cJSON.h"
+#include "tuya_iot.h"
+#include "mqtt_service.h"
+#include "tuya_mqtt_dispatch.h"
 
 #ifdef ENABLE_WIFI
 #include "netconn_wifi.h"
@@ -72,6 +76,65 @@ typedef struct {
 static netmgr_t s_netmgr = {0};
 
 static TIMER_ID sg_lan_init_timer = NULL;
+
+#define NETMGR_MQTT_SIGQRY_REQ_TYPE "sigQry"
+#define NETMGR_RSSI_UNSUPPORTED     99
+
+static int __netmgr_sigqry_cb(cJSON *json, void *user_data)
+{
+    (void)user_data;
+
+    if (NULL == json) {
+        return OPRT_INVALID_PARM;
+    }
+
+    cJSON *req_type = cJSON_GetObjectItem(json, "reqType");
+    if (!cJSON_IsString(req_type) || 0 != strcmp(req_type->valuestring, NETMGR_MQTT_SIGQRY_REQ_TYPE)) {
+        return OPRT_OK;
+    }
+
+    int8_t      rssi = 0;
+    OPERATE_RET rt   = netmgr_conn_get(NETCONN_AUTO, NETCONN_CMD_RSSI, &rssi);
+    if (OPRT_NOT_SUPPORTED == rt) {
+        rssi = NETMGR_RSSI_UNSUPPORTED;
+    } else if (OPRT_OK != rt) {
+        PR_WARN("sigQry get rssi failed:%d", rt);
+        rssi = 0;
+    }
+
+    char resp[64] = {0};
+    int  len      = snprintf(resp, sizeof(resp), "{\"reqType\":\"sigQry\",\"data\":{\"signal\":%d}}", (int)rssi);
+    if (len <= 0 || len >= (int)sizeof(resp)) {
+        return OPRT_BUFFER_NOT_ENOUGH;
+    }
+
+    tuya_iot_client_t *client = tuya_iot_client_get();
+    if (NULL == client) {
+        return OPRT_INVALID_PARM;
+    }
+
+    PR_DEBUG("sigQry resp: %s", resp);
+    int pub_rt = tuya_mqtt_protocol_data_publish(&client->mqctx, PRO_IOT_DA_RESP, (const uint8_t *)resp, (uint16_t)len);
+    if (pub_rt < 0) {
+        PR_ERR("sigQry publish failed:%d", pub_rt);
+        return pub_rt;
+    }
+
+    return OPRT_OK;
+}
+
+static OPERATE_RET __netmgr_sigqry_register_cb(void *data)
+{
+    (void)data;
+
+    OPERATE_RET rt = tuya_mqtt_dispatch_register(PRO_IOT_DA_REQ, NETMGR_MQTT_SIGQRY_REQ_TYPE, "signal query",
+                                                 __netmgr_sigqry_cb, NULL);
+    if (OPRT_OK != rt) {
+        PR_ERR("register sigQry dispatch failed:%d", rt);
+    }
+
+    return rt;
+}
 
 /**
  * @brief get active connection status and
@@ -383,6 +446,9 @@ OPERATE_RET netmgr_init(netmgr_type_e type)
 
     // A link already up when we get here publishes no event, so seed the address.
     __netmgr_sync_active_ip(s_netmgr.active, s_netmgr.status);
+
+    // Register MQTT "sigQry" handler once MQTT connects (ensures tuya_mqtt_dispatch_init has run).
+    tal_event_subscribe(EVENT_MQTT_CONNECTED, "netmgr_sigqry", __netmgr_sigqry_register_cb, SUBSCRIBE_TYPE_ONETIME);
 
     // Cellular not support LAN
 #if !defined(ENABLE_CELLULAR) || (ENABLE_CELLULAR == 0)

@@ -80,6 +80,7 @@ typedef enum {
     NETCONN_CMD_CLOSE,         // close network connection
     NETCONN_CMD_RESET,         // close network connection
     NETCONN_CMD_RECONN_TABLE,  // netmgr_reconn_table_t: reconnect back-off table (seconds)
+    NETCONN_CMD_RSSI,          // int8_t: signal strength in dBm (99 when unsupported, e.g. wired)
 } netmgr_conn_config_type_e;
 
 /**

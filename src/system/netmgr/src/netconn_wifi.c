@@ -672,6 +672,9 @@ OPERATE_RET netconn_wifi_get(netmgr_conn_config_type_e cmd, void *param)
     case NETCONN_CMD_STATUS:
         *(netmgr_status_e *)param = netmgr_wifi->base.status;
         break;
+    case NETCONN_CMD_RSSI:
+        TUYA_CALL_ERR_RETURN(tal_wifi_station_get_conn_ap_rssi((int8_t *)param));
+        break;
     default:
         return OPRT_NOT_SUPPORTED;
     }

@@ -143,6 +143,11 @@ OPERATE_RET netconn_wired_get(netmgr_conn_config_type_e cmd, void *param)
     case NETCONN_CMD_STATUS:
         *(netmgr_status_e *)param = netmgr_wired->base.status;
         break;
+    case NETCONN_CMD_RSSI:
+        TUYA_CHECK_NULL_RETURN(param, OPRT_INVALID_PARM);
+        /* 99 is the Tuya cloud convention for "RSSI unavailable / wired link". */
+        *(int8_t *)param = 99;
+        break;
     case NETCONN_CMD_CLOSE:
         break;
     default:
