@@ -33,6 +33,7 @@ extern "C" {
 typedef enum  {
     TDL_CAMERA_DVP= 0,
     TDL_CAMERA_UVC,
+    TDL_CAMERA_MIPI_CSI,
 }TDL_CAMERA_TYPE_E;
 
 typedef enum {
