@@ -34,6 +34,9 @@
 #define BENCH_MODE_FULL         2U
 #define BENCH_RX_POLL_MS        200U
 #define BENCH_BACKPRESSURE_MS   5U
+#define BENCH_FRAME_TIMEOUT_MS  22000U
+#define BENCH_RECV_TIMEOUT_MS   5000U
+#define BENCH_CONNECT_RETRY_MS  10000U
 #define BENCH_FWDGT_CTL         (*(volatile uint32_t *)0x58004800U)
 #define BENCH_FWDGT_RELOAD      0xAAAAU
 
@@ -57,6 +60,7 @@ typedef struct {
     volatile uint32_t checksum;
     volatile int32_t error;
     volatile bool done;
+    volatile bool cancel;
 } rx_ctx_t;
 
 static THREAD_HANDLE s_rx_thread;
@@ -104,16 +108,31 @@ static int send_frame(int fd, const uint8_t *data, uint32_t length, tx_stats_t *
     uint32_t sent = 0U;
     uint32_t start = bench_now_ms();
     while (sent < length) {
+        uint32_t elapsed = bench_now_ms() - start;
+        if (elapsed >= BENCH_FRAME_TIMEOUT_MS) {
+            PR_ERR("CLIENT_BENCH send timeout sent=%u/%u elapsed=%ums", sent, length, elapsed);
+            return UNW_EAGAIN;
+        }
+        if (tal_net_set_timeout(fd, BENCH_FRAME_TIMEOUT_MS - elapsed, TRANS_SEND) != OPRT_OK) {
+            PR_ERR("CLIENT_BENCH cannot set send timeout");
+            return -1;
+        }
         int result = tal_net_send(fd, data + sent, length - sent);
+        if (result > 0) sent += (uint32_t)result;
+        elapsed = bench_now_ms() - start;
+        if (elapsed >= BENCH_FRAME_TIMEOUT_MS) {
+            PR_ERR("CLIENT_BENCH send timeout sent=%u/%u elapsed=%ums ret=%d", sent, length, elapsed, result);
+            return UNW_EAGAIN;
+        }
         if (result == UNW_EAGAIN || result == UNW_EWOULDBLOCK) {
             if (stats) ++stats->backpressure;
-            tal_system_sleep(BENCH_BACKPRESSURE_MS);
+            uint32_t left = BENCH_FRAME_TIMEOUT_MS - elapsed;
+            tal_system_sleep(left < BENCH_BACKPRESSURE_MS ? left : BENCH_BACKPRESSURE_MS);
             continue;
         }
         if (result <= 0) {
             return result;
         }
-        sent += (uint32_t)result;
     }
     if (stats) {
         uint32_t elapsed = bench_now_ms() - start;
@@ -129,7 +148,13 @@ static int send_frame(int fd, const uint8_t *data, uint32_t length, tx_stats_t *
 static void rx_task(void *arg)
 {
     rx_ctx_t *ctx = arg;
-    while (ctx->received < ctx->expected) {
+    while (!ctx->cancel && ctx->received < ctx->expected) {
+        uint32_t last = ctx->last_data_ms ? ctx->last_data_ms : ctx->started_ms;
+        if (bench_now_ms() - last >= BENCH_RECV_TIMEOUT_MS) {
+            PR_ERR("CLIENT_BENCH rx idle timeout received=%u/%u", ctx->received, ctx->expected);
+            ctx->error = UNW_EAGAIN;
+            break;
+        }
         TUYA_FD_SET_T readfds;
         (void)tal_net_fd_zero(&readfds);
         (void)tal_net_fd_set(ctx->fd, &readfds);
@@ -187,7 +212,7 @@ static bool run_case(const char *name, uint32_t mode, uint32_t upload_chunk,
     TUYA_IP_ADDR_T server = tal_net_str2addr(TCP_CLIENT_BENCH_SERVER_IP);
     int fd = -1;
     int result = -1;
-    uint32_t connect_deadline = bench_now_ms() + 60000U;
+    uint32_t connect_deadline = bench_now_ms() + BENCH_CONNECT_RETRY_MS;
     do {
         if (fd >= 0) tal_net_close(fd);
         fd = tal_net_socket_create(PROTOCOL_TCP);
@@ -203,8 +228,10 @@ static bool run_case(const char *name, uint32_t mode, uint32_t upload_chunk,
         if (fd >= 0) tal_net_close(fd);
         return false;
     }
-    (void)tal_net_set_timeout(fd, 60000, TRANS_SEND);
-    (void)tal_net_set_timeout(fd, 60000, TRANS_RECV);
+    if (tal_net_set_timeout(fd, BENCH_RECV_TIMEOUT_MS, TRANS_RECV) != OPRT_OK) {
+        tal_net_close(fd);
+        return false;
+    }
 
     uint32_t hello[6] = {BENCH_MAGIC, mode, BENCH_UPLOAD_BYTES, download_bytes,
                          upload_chunk, down_chunk};
@@ -234,6 +261,10 @@ static bool run_case(const char *name, uint32_t mode, uint32_t upload_chunk,
     uint32_t sent = 0U;
     bool ok = true;
     while (sent < BENCH_UPLOAD_BYTES) {
+        if (rx_started && rx.done && rx.received != rx.expected) {
+            ok = false;
+            break;
+        }
         uint32_t chunk = BENCH_UPLOAD_BYTES - sent;
         if (chunk > upload_chunk) chunk = upload_chunk;
         int tx = send_frame(fd, s_tx_payload, chunk, &stats);
@@ -251,19 +282,22 @@ static bool run_case(const char *name, uint32_t mode, uint32_t upload_chunk,
     }
     uint32_t tx_elapsed = bench_now_ms() - tx_start;
 
-    uint32_t rx_wait_start = bench_now_ms();
-    while (rx_started && !rx.done && (bench_now_ms() - rx_wait_start) < 120000U) {
+    uint32_t tx_bytes = sent + (ok ? BENCH_CONTROL_LEN : 0U);
+    if (!ok) rx.cancel = true;
+    /* The worker owns the receive side and references this stack frame until done. */
+    while (rx_started && !rx.done) {
         tal_system_sleep(20U);
         BENCH_FWDGT_CTL = BENCH_FWDGT_RELOAD;
     }
     uint32_t final_ack = 0U;
-    if (recv_exact(fd, &final_ack, sizeof(final_ack)) != (int)sizeof(final_ack) ||
-        final_ack != BENCH_ACK_MAGIC) {
+    if (!ok || (rx_started && rx.received != rx.expected) ||
+        tal_net_set_timeout(fd, BENCH_RECV_TIMEOUT_MS, TRANS_RECV) != OPRT_OK ||
+        recv_exact(fd, &final_ack, sizeof(final_ack)) != (int)sizeof(final_ack) || final_ack != BENCH_ACK_MAGIC) {
         ok = false;
     }
     tal_net_close(fd);
 
-    uint32_t tx_rate = tx_elapsed ? (uint32_t)(((uint64_t)(sent + BENCH_CONTROL_LEN) * 1000U) / tx_elapsed) : 0U;
+    uint32_t tx_rate = tx_elapsed ? (uint32_t)(((uint64_t)tx_bytes * 1000U) / tx_elapsed) : 0U;
     uint32_t rx_elapsed = rx_started ? (rx.last_data_ms ? rx.last_data_ms - rx.started_ms : 0U) : 0U;
     uint32_t rx_rate = rx_elapsed ? (uint32_t)(((uint64_t)rx.received * 1000U) / rx_elapsed) : 0U;
     bool rx_ok = !rx_started || (rx.done && rx.received == download_bytes && rx.mismatches == 0 && rx.error == 0);
@@ -271,7 +305,7 @@ static bool run_case(const char *name, uint32_t mode, uint32_t upload_chunk,
     PR_NOTICE("CLIENT_BENCH mode=%s tx=%u/%u tx_rate=%uB/s calls=%u backpressure=%u "
               "call_max=%ums over50=%u over100=%u rx=%u/%u rx_ok=%d rx_rate=%uB/s "
               "rx_max_gap=%ums rx_sum=%08x tx_err=%d",
-              name, sent + BENCH_CONTROL_LEN, BENCH_UPLOAD_BYTES + BENCH_CONTROL_LEN,
+              name, tx_bytes, BENCH_UPLOAD_BYTES + BENCH_CONTROL_LEN,
               tx_rate, stats.calls, stats.backpressure, stats.max_ms,
               stats.over_50ms, stats.over_100ms, rx.received, download_bytes,
               rx_ok, rx_rate, rx.max_gap_ms, rx.checksum, ok ? 0 : -1);
@@ -316,6 +350,8 @@ static void client_bench_task(void *arg)
     bool b = run_case("max-upload", BENCH_MODE_UPLOAD, 4096U, 0U, 0U, 0U, 0U);
     bool c = run_case("full-duplex", BENCH_MODE_FULL, 2560U, 80U,
                       BENCH_DOWNLOAD_BYTES, 1024U, 128U);
+    result = (a && b && c) ? OPRT_OK : -1;
+    g_tcp_client_bench_stage_ret = result;
     PR_NOTICE("CLIENT_BENCH_RESULT steady=%s max=%s full=%s",
               a ? "PASS" : "FAIL", b ? "PASS" : "FAIL", c ? "PASS" : "FAIL");
 exit:
@@ -327,6 +363,7 @@ static THREAD_HANDLE s_bench_thread;
 
 void tuya_app_main(void)
 {
+    tal_log_init(TAL_LOG_LEVEL_DEBUG, 1024, (TAL_LOG_OUTPUT_CB)tkl_log_output);
     THREAD_CFG_T cfg = {0};
     cfg.stackDepth = 8192U;
     cfg.priority = THREAD_PRIO_1;

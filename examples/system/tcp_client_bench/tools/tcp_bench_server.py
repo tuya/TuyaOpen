@@ -150,7 +150,20 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    failures = 0
+    results = [False] * 3
+    workers = []
+
+    def serve(conn, peer, index):
+        with conn:
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            print(f"client[{index}]: {peer[0]}:{peer[1]}", flush=True)
+            try:
+                ok = handle(conn, index, args.timeout)
+            except Exception as exc:  # noqa: BLE001 - benchmark reports all failures
+                print(f"connection[{index}]: FAIL {type(exc).__name__}: {exc}", flush=True)
+                ok = False
+        results[index] = ok
+
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((args.listen, args.port))
@@ -162,19 +175,14 @@ def main() -> int:
                 conn, peer = listener.accept()
             except TimeoutError:
                 print(f"accept[{index}]: timeout after {args.accept_timeout}s", flush=True)
-                failures += 1
                 break
-            with conn:
-                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                print(f"client[{index}]: {peer[0]}:{peer[1]}", flush=True)
-                try:
-                    ok = handle(conn, index, args.timeout)
-                except KeyboardInterrupt:
-                    raise
-                except BaseException as exc:  # noqa: BLE001 - benchmark reports all failures
-                    print(f"connection[{index}]: FAIL {type(exc).__name__}: {exc}", flush=True)
-                    ok = False
-                failures += 0 if ok else 1
+
+            worker = threading.Thread(target=serve, args=(conn, peer, index))
+            worker.start()
+            workers.append(worker)
+    for worker in workers:
+        worker.join()
+    failures = results.count(False)
     print("SERVER RESULT: " + ("PASS" if failures == 0 else "FAIL"), flush=True)
     return 0 if failures == 0 else 1
 
