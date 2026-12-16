@@ -40,14 +40,16 @@ static void render(void)
     ui_icon_set(page.icon, online ? UI_ICON_WIFI_TOP : UI_ICON_WIFI_DISCONNECTED);
     lv_obj_set_style_text_color(page.icon, lv_color_hex(confirming ? 0xFBBF24 : online ? 0x5EEAD4 : 0x94A3B8), 0);
     lv_label_set_text_static(page.heading, confirming ? "解绑确认" : online ? "已联网" : "未连接");
-    lv_label_set_text_static(page.hint, confirming ? "解绑后涂鸦APP将与设备断开联系" :
-                            online ? "解除配网后网络将会断开" : "请先使用涂鸦APP配网");
+    const char *hint = online ? "解除配网后网络将会断开" : "请先使用涂鸦APP配网";
+    if (confirming) {
+        hint = online ? "解绑后涂鸦APP将与设备断开联系" : "解绑后请使用涂鸦APP配网";
+    }
+    lv_label_set_text_static(page.hint, hint);
 
     show_button(page.back, !confirming);
-    show_button(page.unbind, online && !confirming);
+    show_button(page.unbind, !confirming);
     show_button(page.cancel, confirming);
     show_button(page.confirm, confirming);
-    lv_obj_align(page.back, LV_ALIGN_TOP_MID, online ? -51 : 0, 252);
     lv_group_focus_obj(confirming ? page.cancel : page.back);
 }
 
@@ -74,13 +76,13 @@ static void button_clicked(lv_event_t *event)
         return;
     }
 
-    if (connected() && page.confirming && button == page.confirm) {
+    if (page.confirming && button == page.confirm) {
         page.confirming = false;
         render();
         if (unbind_cb != NULL) unbind_cb();
         return;
     }
-    page.confirming = connected() && button == page.unbind;
+    page.confirming = button == page.unbind;
     render();
 }
 
@@ -147,7 +149,7 @@ static void create_page(void)
     lv_obj_set_style_text_color(page.hint, lv_color_hex(0x94A3B8), 0);
     lv_obj_align(page.hint, LV_ALIGN_TOP_MID, 0, 208);
 
-    page.back = make_button("返回", 0, false);
+    page.back = make_button("返回", -51, false);
     page.unbind = make_button("解绑", 51, true);
     page.cancel = make_button("取消", -51, false);
     page.confirm = make_button("确认解绑", 51, true);
