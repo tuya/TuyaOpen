@@ -146,6 +146,12 @@ choice
             rsource "./NICEMCU_T5_0_96ISP/Kconfig"
         endif
 
+    config BOARD_CHOICE_AWS_T5AI_KI_BOARD
+        bool "AWS_T5AI_KI_BOARD"
+        if (BOARD_CHOICE_AWS_T5AI_KI_BOARD)
+            rsource "./AWS_T5AI_KI_BOARD/Kconfig"
+        endif
+
 # <new-board-add: This line cannot be deleted or modified>
 
 endchoice
