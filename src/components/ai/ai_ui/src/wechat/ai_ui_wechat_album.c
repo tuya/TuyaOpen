@@ -737,7 +737,79 @@ static void __disp_image(AI_UI_IMG_T *img)
         return;
     }
 
+#if (defined(AI_DISP_VIDEO_ROTATION_90) && (AI_DISP_VIDEO_ROTATION_90 == 1)) || \
+    (defined(AI_DISP_VIDEO_ROTATION_180) && (AI_DISP_VIDEO_ROTATION_180 == 1)) || \
+    (defined(AI_DISP_VIDEO_ROTATION_270) && (AI_DISP_VIDEO_ROTATION_270 == 1))
+#if defined(AI_DISP_VIDEO_ROTATION_90) && (AI_DISP_VIDEO_ROTATION_90 == 1)
+    const int rot_mode = 90;
+#elif defined(AI_DISP_VIDEO_ROTATION_180) && (AI_DISP_VIDEO_ROTATION_180 == 1)
+    const int rot_mode = 180;
+#else
+    const int rot_mode = 270;
+#endif
+    uint16_t disp_w   = (uint16_t)LV_HOR_RES;
+    uint16_t disp_h   = (uint16_t)LV_VER_RES;
+    uint16_t rot_in_w = (rot_mode == 90 || rot_mode == 270) ? info.height : info.width;
+    uint16_t rot_in_h = (rot_mode == 90 || rot_mode == 270) ? info.width : info.height;
+    uint16_t scale_w  = info.width;
+    uint16_t scale_h  = info.height;
+
+    if (disp_w > 0 && disp_h > 0 && (rot_in_w > disp_w || rot_in_h > disp_h)) {
+        uint16_t fit_w, fit_h;
+        if ((uint32_t)rot_in_w * disp_h > (uint32_t)disp_w * rot_in_h) {
+            fit_w = disp_w;
+            fit_h = (uint16_t)(((uint32_t)rot_in_h * disp_w) / rot_in_w);
+        } else {
+            fit_h = disp_h;
+            fit_w = (uint16_t)(((uint32_t)rot_in_w * disp_h) / rot_in_h);
+        }
+        if (fit_w == 0) fit_w = 1;
+        if (fit_h == 0) fit_h = 1;
+
+        scale_w = (rot_mode == 90 || rot_mode == 270) ? fit_h : fit_w;
+        scale_h = (rot_mode == 90 || rot_mode == 270) ? fit_w : fit_h;
+    }
+
+    TAL_IMAGE_JPEG_SCALE_IN_T scale_in = {0};
+    scale_in.method     = TAL_IMAGE_SCALE_MTH_BILINEAR;
+    scale_in.mode       = TAL_IMAGE_SCALE_MODE_SIZE;
+    scale_in.data       = img->data;
+    scale_in.size       = img->len;
+    scale_in.out_width  = scale_w;
+    scale_in.out_height = scale_h;
+
+    TAL_IMAGE_SCALE_OUT_T scale_out = {0};
+    rt = tal_image_jpeg_scale_rgb565(&scale_in, &scale_out);
+    if (rt != OPRT_OK || NULL == scale_out.buf) {
+        PR_ERR("jpeg scale failed, rt:%d", rt);
+        return;
+    }
+
+    uint16_t out_w    = (rot_mode == 90 || rot_mode == 270) ? scale_out.height : scale_out.width;
+    uint16_t out_h    = (rot_mode == 90 || rot_mode == 270) ? scale_out.width : scale_out.height;
+    uint32_t buf_size = (uint32_t)out_w * out_h * 2;
+    uint8_t *rgb565_buf = (uint8_t *)Malloc(buf_size);
+    if (NULL == rgb565_buf) {
+        PR_ERR("malloc rotated decode buf failed, size:%u", buf_size);
+        tal_image_scale_buf_free(&scale_out);
+        return;
+    }
+
+    if (rot_mode == 90) {
+        tal_image_rgb565_rotate90((uint16_t *)scale_out.buf, (uint16_t *)rgb565_buf,
+                                  scale_out.width, scale_out.height, false);
+    } else if (rot_mode == 180) {
+        tal_image_rgb565_rotate180((uint16_t *)scale_out.buf, (uint16_t *)rgb565_buf,
+                                   scale_out.width, scale_out.height, false);
+    } else {
+        tal_image_rgb565_rotate270((uint16_t *)scale_out.buf, (uint16_t *)rgb565_buf,
+                                   scale_out.width, scale_out.height, false);
+    }
+    tal_image_scale_buf_free(&scale_out);
+#else
     /* Decode JPEG at original size */
+    uint16_t out_w    = info.width;
+    uint16_t out_h    = info.height;
     uint32_t buf_size = (uint32_t)info.width * info.height * 2;
     uint8_t *rgb565_buf = (uint8_t *)Malloc(buf_size);
     if (NULL == rgb565_buf) {
@@ -757,6 +829,7 @@ static void __disp_image(AI_UI_IMG_T *img)
         Free(rgb565_buf);
         return;
     }
+#endif
 
     lv_vendor_disp_lock();
 
@@ -768,8 +841,8 @@ static void __disp_image(AI_UI_IMG_T *img)
 
     sg_album.view_buf = rgb565_buf;
     lv_canvas_set_buffer(sg_album.view_canvas, sg_album.view_buf,
-                         info.width, info.height, LV_COLOR_FORMAT_RGB565);
-    lv_obj_set_size(sg_album.view_canvas, info.width, info.height);
+                         out_w, out_h, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_size(sg_album.view_canvas, out_w, out_h);
     lv_obj_center(sg_album.view_canvas);
     lv_obj_clear_flag(sg_album.view_canvas, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(sg_album.view_empty_label, LV_OBJ_FLAG_HIDDEN);
