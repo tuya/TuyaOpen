@@ -16,16 +16,24 @@ if (ENABLE_COMP_AI_AUDIO)
         bool "enable ai audio pcm codec"
 
     config ENABLE_COMP_AI_AUDIO_CODEC_OPUS
-        select ENABLE_TUYA_CODEC
-        select ENABLE_TUYA_CODEC_OPUS
         bool "enable ai audio opus codec"
 
     config ENABLE_COMP_AI_AUDIO_CODEC_SPEEX
-        select ENABLE_TUYA_CODEC
-        select ENABLE_TUYA_CODEC_SPEEX
         bool "enable ai audio speex codec"
 
     endchoice
+
+    if (ENABLE_COMP_AI_AUDIO_CODEC_OPUS)
+        config AI_AUDIO_OPUS_BITRATE
+            int "ai audio opus uplink bitrate (bps)"
+            default 16000
+            range 6000 64000
+
+        config AI_AUDIO_OPUS_STACK_SIZE
+            int "ai audio record task stack size for opus encoding (bytes)"
+            default 28672
+            range 8192 65536
+    endif
 
     choice 
         prompt "select player alert source"

@@ -8,11 +8,22 @@ set(MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
 get_filename_component(MODULE_NAME ${MODULE_PATH} NAME)
 
 file(GLOB_RECURSE LIB_SRCS ${MODULE_PATH}/src/*.c)
+if (NOT CONFIG_ENABLE_COMP_AI_AUDIO_CODEC_OPUS STREQUAL "y")
+    list(REMOVE_ITEM LIB_SRCS "${MODULE_PATH}/src/ai_audio_encoder_opus.c")
+endif()
+
 set(LIB_PUBLIC_INC ${MODULE_PATH}/include)
+set(LIB_PRIVATE_INC "")
+if (CONFIG_ENABLE_COMP_AI_AUDIO_CODEC_OPUS STREQUAL "y")
+    list(APPEND LIB_PRIVATE_INC "${CMAKE_SOURCE_DIR}/src/components/media/audio_player/src/decoder/opus")
+endif()
 
 add_library(${MODULE_NAME})
 target_sources(${MODULE_NAME} PRIVATE ${LIB_SRCS})
-target_include_directories(${MODULE_NAME} PUBLIC ${LIB_PUBLIC_INC})
+target_include_directories(${MODULE_NAME}
+    PUBLIC ${LIB_PUBLIC_INC}
+    PRIVATE ${LIB_PRIVATE_INC}
+)
 
 list(APPEND COMPONENT_LIBS ${MODULE_NAME})
 set(COMPONENT_LIBS "${COMPONENT_LIBS}" PARENT_SCOPE)
