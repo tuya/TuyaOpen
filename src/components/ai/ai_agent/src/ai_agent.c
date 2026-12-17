@@ -228,18 +228,22 @@ OPERATE_RET ai_agent_init(void)
         ai_agent_cfg.attr.audio.sample_rate = audio_info.sample_rate;
         ai_agent_cfg.attr.audio.channels    = audio_info.sample_ch_num;
         ai_agent_cfg.attr.audio.bit_depth   = audio_info.sample_bits;
+    } else {
+        ai_agent_cfg.attr.audio.sample_rate = 16000U;
+        ai_agent_cfg.attr.audio.channels    = 1U;
+        ai_agent_cfg.attr.audio.bit_depth   = 16U;
     }
 
 #if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
-    uint32_t sample_rate = ai_agent_cfg.attr.audio.sample_rate ? ai_agent_cfg.attr.audio.sample_rate : 16000U;
-    ai_agent_cfg.attr.audio.frame_size = (uint16_t)(sample_rate / 1000U * AI_AUDIO_OPUS_FRAME_MS);
+    ai_agent_cfg.attr.audio.frame_size = (uint16_t)((AI_AUDIO_OPUS_BITRATE * AI_AUDIO_OPUS_FRAME_MS) / 8000U);
     ai_agent_cfg.attr.audio.bitrate    = AI_AUDIO_OPUS_BITRATE;
     ai_agent_cfg.attr.audio.vbr        = 0U;
     ai_agent_cfg.attr.audio.dtx        = 0U;
     ai_agent_cfg.attr.audio.complexity = 0U;
-    PR_NOTICE("audio uplink: opus %u Hz %u ch %u bps %u ms CBR", (unsigned int)sample_rate,
-              (unsigned int)ai_agent_cfg.attr.audio.channels, (unsigned int)ai_agent_cfg.attr.audio.bitrate,
-              (unsigned int)AI_AUDIO_OPUS_FRAME_MS);
+    PR_NOTICE("audio uplink: opus %u Hz %u ch %u bps %u ms (%u B/frame) CBR",
+              (unsigned int)ai_agent_cfg.attr.audio.sample_rate, (unsigned int)ai_agent_cfg.attr.audio.channels,
+              (unsigned int)ai_agent_cfg.attr.audio.bitrate, (unsigned int)AI_AUDIO_OPUS_FRAME_MS,
+              (unsigned int)ai_agent_cfg.attr.audio.frame_size);
 #endif
 #endif
 

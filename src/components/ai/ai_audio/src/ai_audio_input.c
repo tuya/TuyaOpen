@@ -22,6 +22,7 @@
 #include "ai_user_event.h"
 #if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
 #include "ai_audio_encoder.h"
+#include <string.h>
 #endif
 /***********************************************************
 ************************macro define************************
@@ -52,9 +53,13 @@ typedef struct {
 
     uint16_t        slice_size;
     AI_AUDIO_OUTPUT output_cb;
+    uint32_t        reset_seq;
 #if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
     AI_AUDIO_ENCODER_HANDLE_T encoder;
     MUTEX_HANDLE              encoder_mutex;
+    uint32_t                  encoder_reset_seq;
+    uint32_t                  opus_frame_pcm_bytes;
+    uint16_t                  opus_frame_out_bytes;
 #endif
 } AI_AUDIO_RECODER_T;
 
@@ -68,29 +73,68 @@ static AI_AUDIO_INPUT_CFG_T sg_input_cfg = {0}; // saved at init, used by ai_aud
 ***********************function define**********************
 ***********************************************************/
 #if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
-static int __audio_encoder_out_cb(uint8_t *data, uint16_t len, void *user_data)
-{
-    AI_AUDIO_RECODER_T *rec = (AI_AUDIO_RECODER_T *)user_data;
-    if (NULL == rec || NULL == rec->output_cb) {
-        return OPRT_OK;
-    }
-    return rec->output_cb(data, len);
-}
+#define AI_AUDIO_OPUS_STACK_BATCH_FRAMES (8U)
 
-static void __audio_encoder_reset(void)
+typedef struct {
+    uint8_t  *buf;
+    uint32_t  buf_size;
+    uint32_t  used;
+    uint16_t *frame_lens;
+    uint32_t  frame_cap;
+    uint32_t  frame_cnt;
+} AI_AUDIO_OPUS_BATCH_T;
+
+static int __audio_encoder_collect_cb(uint8_t *data, uint16_t len, void *user_data)
 {
-    if (NULL == sg_recorder || NULL == sg_recorder->encoder) {
-        return;
+    AI_AUDIO_OPUS_BATCH_T *batch = (AI_AUDIO_OPUS_BATCH_T *)user_data;
+    if (NULL == batch || NULL == data || 0U == len) {
+        return OPRT_INVALID_PARM;
     }
-    if (sg_recorder->encoder_mutex) {
-        tal_mutex_lock(sg_recorder->encoder_mutex);
+    if ((batch->frame_cnt >= batch->frame_cap) || ((batch->buf_size - batch->used) < (uint32_t)len)) {
+        PR_ERR("opus batch overflow: cnt=%u/%u used=%u+%u/%u", (unsigned int)batch->frame_cnt,
+               (unsigned int)batch->frame_cap, (unsigned int)batch->used, (unsigned int)len,
+               (unsigned int)batch->buf_size);
+        return OPRT_BUFFER_NOT_ENOUGH;
     }
-    ai_audio_encoder_reset(sg_recorder->encoder);
-    if (sg_recorder->encoder_mutex) {
-        tal_mutex_unlock(sg_recorder->encoder_mutex);
-    }
+
+    memcpy(batch->buf + batch->used, data, len);
+    batch->used += len;
+    batch->frame_lens[batch->frame_cnt++] = len;
+    return OPRT_OK;
 }
 #endif
+
+static void __audio_input_invalidate_and_reset(bool reset_ringbuf)
+{
+    if (NULL == sg_recorder) {
+        return;
+    }
+
+    uint32_t new_seq = 0;
+    if (sg_recorder->mutex) {
+        tal_mutex_lock(sg_recorder->mutex);
+        sg_recorder->reset_seq++;
+        new_seq = sg_recorder->reset_seq;
+        if (reset_ringbuf && sg_recorder->ringbuf) {
+            tuya_ring_buff_reset(sg_recorder->ringbuf);
+        }
+        tal_mutex_unlock(sg_recorder->mutex);
+    }
+
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+    if (sg_recorder->encoder && sg_recorder->encoder_mutex) {
+        tal_mutex_lock(sg_recorder->encoder_mutex);
+        if ((int32_t)(new_seq - sg_recorder->encoder_reset_seq) > 0) {
+            OPERATE_RET rt = OPRT_OK;
+            TUYA_CALL_ERR_LOG(ai_audio_encoder_reset(sg_recorder->encoder));
+            sg_recorder->encoder_reset_seq = new_seq;
+        }
+        tal_mutex_unlock(sg_recorder->encoder_mutex);
+    }
+#else
+    (void)new_seq;
+#endif
+}
 
 /**
 @brief Check and send audio slice data if available
@@ -108,38 +152,126 @@ static OPERATE_RET __audio_slice_check_and_send(bool *more_data)
     if (sg_recorder->vad_flag == AI_AUDIO_VAD_START) {
         uint8_t *cache_data = NULL;
         uint32_t read_len   = 0;
+        uint32_t slice_seq  = 0;
 
         tal_mutex_lock(sg_recorder->mutex);
-        uint32_t len = tuya_ring_buff_used_size_get(sg_recorder->ringbuf);
-        /* If cache is larger than slice size, read a slice and release lock before encoding/sending */
-        if (len >= sg_recorder->slice_size) {
-            cache_data = (uint8_t *)Malloc(sg_recorder->slice_size);
-            if (NULL == cache_data) {
-                PR_ERR("malloc cache_data fail, size: %d", sg_recorder->slice_size);
-                tal_mutex_unlock(sg_recorder->mutex);
-                return OPRT_MALLOC_FAILED;
+        if (sg_recorder->enable && sg_recorder->wakeup_flag && (sg_recorder->vad_flag == AI_AUDIO_VAD_START)) {
+            uint32_t len = tuya_ring_buff_used_size_get(sg_recorder->ringbuf);
+            /* If cache is larger than slice size, read a slice and release lock before encoding/sending */
+            if (len >= sg_recorder->slice_size) {
+                cache_data = (uint8_t *)Malloc(sg_recorder->slice_size);
+                if (NULL == cache_data) {
+                    PR_ERR("malloc cache_data fail, size: %d", sg_recorder->slice_size);
+                    tal_mutex_unlock(sg_recorder->mutex);
+                    return OPRT_MALLOC_FAILED;
+                }
+                read_len  = tuya_ring_buff_read(sg_recorder->ringbuf, cache_data, sg_recorder->slice_size);
+                slice_seq = sg_recorder->reset_seq;
             }
-            read_len = tuya_ring_buff_read(sg_recorder->ringbuf, cache_data, sg_recorder->slice_size);
         }
         tal_mutex_unlock(sg_recorder->mutex);
 
         if (NULL != cache_data) {
 #if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
-            if (sg_recorder->encoder) {
+            if (NULL == sg_recorder->encoder) {
+                PR_ERR("opus encoder is not initialized, drop %u bytes PCM", (unsigned int)read_len);
+                Free(cache_data);
+                *more_data = TRUE;
+                return OPRT_RESOURCE_NOT_READY;
+            }
+
+            uint32_t  frame_pcm  = sg_recorder->opus_frame_pcm_bytes ? sg_recorder->opus_frame_pcm_bytes : 1280U;
+            uint32_t  max_frames = (read_len / frame_pcm) + 1U;
+            uint32_t  batch_cap  = max_frames * (uint32_t)sg_recorder->opus_frame_out_bytes;
+            uint16_t  stack_lens[AI_AUDIO_OPUS_STACK_BATCH_FRAMES];
+            uint16_t *heap_lens = NULL;
+            AI_AUDIO_OPUS_BATCH_T batch;
+
+            memset(&batch, 0, sizeof(batch));
+            batch.frame_cap  = max_frames;
+            batch.frame_lens = stack_lens;
+            if (max_frames > AI_AUDIO_OPUS_STACK_BATCH_FRAMES) {
+                heap_lens = (uint16_t *)Malloc(max_frames * sizeof(uint16_t));
+                if (NULL == heap_lens) {
+                    PR_ERR("malloc opus frame_lens fail, frames=%u", (unsigned int)max_frames);
+                    Free(cache_data);
+                    return OPRT_MALLOC_FAILED;
+                }
+                batch.frame_lens = heap_lens;
+            }
+
+            batch.buf_size = (batch_cap > 0U) ? batch_cap : 1500U;
+            batch.buf      = (uint8_t *)Malloc(batch.buf_size);
+            if (NULL == batch.buf) {
+                PR_ERR("malloc opus batch buf fail, size=%u", (unsigned int)batch.buf_size);
+                if (heap_lens) {
+                    Free(heap_lens);
+                }
+                Free(cache_data);
+                return OPRT_MALLOC_FAILED;
+            }
+
+            bool encoded_ok = FALSE;
+            tal_mutex_lock(sg_recorder->encoder_mutex);
+            int32_t seq_diff = (int32_t)(slice_seq - sg_recorder->encoder_reset_seq);
+            if (seq_diff < 0) {
+                /* A reset occurred after this slice was read; discard stale PCM. */
+                encoded_ok = FALSE;
+            } else {
                 OPERATE_RET rt = OPRT_OK;
-                tal_mutex_lock(sg_recorder->encoder_mutex);
-                TUYA_CALL_ERR_LOG(ai_audio_encoder_encode(sg_recorder->encoder, cache_data, read_len,
-                                                          __audio_encoder_out_cb, sg_recorder));
-                tal_mutex_unlock(sg_recorder->encoder_mutex);
-            } else if (sg_recorder->output_cb) {
-                sg_recorder->output_cb(cache_data, (uint16_t)read_len);
+                if (seq_diff > 0) {
+                    /* Catch up an in-flight reset that already bumped reset_seq on ringbuf. */
+                    TUYA_CALL_ERR_LOG(ai_audio_encoder_reset(sg_recorder->encoder));
+                    sg_recorder->encoder_reset_seq = slice_seq;
+                }
+                rt = ai_audio_encoder_encode(sg_recorder->encoder, cache_data, read_len, __audio_encoder_collect_cb,
+                                             &batch);
+                if (OPRT_OK == rt) {
+                    encoded_ok = TRUE;
+                } else {
+                    PR_ERR("opus encode failed: %d", rt);
+                }
+            }
+            tal_mutex_unlock(sg_recorder->encoder_mutex);
+            Free(cache_data);
+            cache_data = NULL;
+
+            if (encoded_ok && (batch.frame_cnt > 0U) && sg_recorder->output_cb) {
+                bool valid = FALSE;
+                tal_mutex_lock(sg_recorder->mutex);
+                valid = (sg_recorder->enable && sg_recorder->wakeup_flag &&
+                         (sg_recorder->vad_flag == AI_AUDIO_VAD_START) && (sg_recorder->reset_seq == slice_seq));
+                tal_mutex_unlock(sg_recorder->mutex);
+
+                if (valid) {
+                    uint32_t offset = 0;
+                    for (uint32_t i = 0; i < batch.frame_cnt; i++) {
+                        if (!sg_recorder->enable || !sg_recorder->wakeup_flag) {
+                            break;
+                        }
+                        sg_recorder->output_cb(batch.buf + offset, batch.frame_lens[i]);
+                        offset += batch.frame_lens[i];
+                    }
+                }
+            }
+
+            Free(batch.buf);
+            if (heap_lens) {
+                Free(heap_lens);
             }
 #else
             if (sg_recorder->output_cb) {
-                sg_recorder->output_cb(cache_data, (uint16_t)read_len);
+                bool valid = FALSE;
+                tal_mutex_lock(sg_recorder->mutex);
+                valid = (sg_recorder->enable && sg_recorder->wakeup_flag &&
+                         (sg_recorder->vad_flag == AI_AUDIO_VAD_START) && (sg_recorder->reset_seq == slice_seq));
+                tal_mutex_unlock(sg_recorder->mutex);
+                if (valid) {
+                    sg_recorder->output_cb(cache_data, (uint16_t)read_len);
+                }
             }
-#endif
             Free(cache_data);
+#endif
             *more_data = TRUE;
         }
     }
@@ -201,11 +333,9 @@ static void __audio_frame_put(TDL_AUDIO_FRAME_FORMAT_E type, TDL_AUDIO_STATUS_E 
 static void __update_vad_flag(AI_AUDIO_VAD_STATE_E flag)
 {
     PR_DEBUG("audio input -> vad stat change to flag %d", flag);
-#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
     if (flag == AI_AUDIO_VAD_STOP) {
-        __audio_encoder_reset();
+        __audio_input_invalidate_and_reset(false);
     }
-#endif
     if (sg_recorder->wakeup_flag) {
         tal_event_publish(EVENT_AUDIO_VAD, (void *)flag);
     }
@@ -286,16 +416,17 @@ static void __audio_recorder_destroy(void)
 @param audio_info Audio information structure
 @return Pointer to created recorder, NULL on failure
 */
-static AI_AUDIO_RECODER_T *__audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TDL_AUDIO_INFO_T *audio_info)
+static OPERATE_RET __audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TDL_AUDIO_INFO_T *audio_info)
 {
-    TUYA_CHECK_NULL_RETURN(cfg, NULL);
-    TUYA_CHECK_NULL_RETURN(audio_info, NULL);
+    TUYA_CHECK_NULL_RETURN(cfg, OPRT_INVALID_PARM);
+    TUYA_CHECK_NULL_RETURN(audio_info, OPRT_INVALID_PARM);
 
-    if (sg_recorder)
-        return sg_recorder;
+    if (sg_recorder) {
+        return OPRT_OK;
+    }
 
     OPERATE_RET rt = OPRT_OK;
-    TUYA_CHECK_NULL_RETURN(sg_recorder = tal_calloc(1, sizeof(AI_AUDIO_RECODER_T)), NULL);
+    TUYA_CHECK_NULL_RETURN(sg_recorder = tal_calloc(1, sizeof(AI_AUDIO_RECODER_T)), OPRT_MALLOC_FAILED);
     memset(sg_recorder, 0, sizeof(AI_AUDIO_RECODER_T));
 
     sg_recorder->output_cb   = cfg->output_cb;
@@ -317,15 +448,17 @@ static AI_AUDIO_RECODER_T *__audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TD
     TUYA_CALL_ERR_GOTO(tal_semaphore_create_init(&sg_recorder->task_exit_sem, 0, 1), __error);
 #if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
     TUYA_CALL_ERR_GOTO(tal_mutex_create_init(&sg_recorder->encoder_mutex), __error);
-    AI_AUDIO_ENCODER_CFG_T enc_cfg = {
-        .sample_rate = audio_info->sample_rate,
-        .channels    = audio_info->sample_ch_num,
-        .bit_depth   = audio_info->sample_bits,
-        .bitrate     = AI_AUDIO_OPUS_BITRATE,
-        .frame_ms    = AI_AUDIO_OPUS_FRAME_MS,
-        .vbr         = 0,
-        .dtx         = 0,
-        .complexity  = 0,
+    sg_recorder->opus_frame_pcm_bytes = audio_1ms_size * AI_AUDIO_OPUS_FRAME_MS;
+    sg_recorder->opus_frame_out_bytes = (uint16_t)((AI_AUDIO_OPUS_BITRATE * AI_AUDIO_OPUS_FRAME_MS) / 8000U);
+    AI_AUDIO_ENCODER_CFG_T enc_cfg    = {
+           .sample_rate = audio_info->sample_rate,
+           .channels    = audio_info->sample_ch_num,
+           .bit_depth   = audio_info->sample_bits,
+           .bitrate     = AI_AUDIO_OPUS_BITRATE,
+           .frame_ms    = AI_AUDIO_OPUS_FRAME_MS,
+           .vbr         = 0,
+           .dtx         = 0,
+           .complexity  = 0,
     };
     TUYA_CALL_ERR_GOTO(ai_audio_encoder_create(&enc_cfg, &sg_recorder->encoder), __error);
 #endif
@@ -333,12 +466,12 @@ static AI_AUDIO_RECODER_T *__audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TD
     PR_DEBUG("recorder total ms %d, slice ms %d, vad active %d ms, vad off timeout %d", rb_size, cfg->slice_ms,
              cfg->vad_active_ms, cfg->vad_off_ms);
 
-    return sg_recorder;
+    return OPRT_OK;
 
 __error:
     __audio_recorder_destroy();
 
-    return NULL;
+    return rt;
 }
 
 /**
@@ -357,6 +490,10 @@ static void __record_task_exit(void)
 
 OPERATE_RET ai_audio_input_start(void)
 {
+    OPERATE_RET rt = OPRT_OK;
+
+    TUYA_CHECK_NULL_RETURN(sg_recorder, OPRT_RESOURCE_NOT_READY);
+
     PR_NOTICE("audio input -> start! mode is %d, task is %p", sg_recorder->vad_mode, sg_recorder->vad_task);
     sg_recorder->enable = true;
 
@@ -366,7 +503,14 @@ OPERATE_RET ai_audio_input_start(void)
             .stackDepth = AI_AUDIO_RECORD_STACK_SIZE,
             .thrdname   = "record_task",
         };
-        tal_thread_create_and_start(&sg_recorder->vad_task, NULL, __record_task_exit, __record_task, NULL, &thrd_cfg);
+        rt = tal_thread_create_and_start(&sg_recorder->vad_task, NULL, __record_task_exit, __record_task, NULL,
+                                         &thrd_cfg);
+        if (OPRT_OK != rt) {
+            PR_ERR("create record_task failed: %d (stack=%u)", rt, (unsigned int)AI_AUDIO_RECORD_STACK_SIZE);
+            sg_recorder->vad_task = NULL;
+            sg_recorder->enable   = false;
+            return rt;
+        }
     }
 
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
@@ -385,6 +529,8 @@ OPERATE_RET ai_audio_input_start(void)
 */
 OPERATE_RET ai_audio_input_stop(void)
 {
+    TUYA_CHECK_NULL_RETURN(sg_recorder, OPRT_RESOURCE_NOT_READY);
+
     PR_NOTICE("audio input -> stop! mode is %d, task is %p", sg_recorder->vad_mode, sg_recorder->vad_task);
     sg_recorder->enable = false;
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
@@ -403,6 +549,8 @@ OPERATE_RET ai_audio_input_stop(void)
         }
         sg_recorder->vad_task = NULL;
     }
+
+    __audio_input_invalidate_and_reset(false);
 
     return OPRT_OK;
 }
@@ -446,6 +594,7 @@ OPERATE_RET ai_audio_input_init(AI_AUDIO_INPUT_CFG_T *cfg)
 {
     OPERATE_RET      rt = OPRT_OK;
     TDL_AUDIO_INFO_T audio_info;
+    bool             audio_opened = false;
 
     TUYA_CHECK_NULL_RETURN(cfg, OPRT_INVALID_PARM);
 
@@ -457,9 +606,10 @@ OPERATE_RET ai_audio_input_init(AI_AUDIO_INPUT_CFG_T *cfg)
     PR_DEBUG("sample %d, databits %d, channel %d", audio_info.sample_rate, audio_info.sample_bits,
              audio_info.sample_ch_num);
 
-    TUYA_CHECK_NULL_RETURN(sg_recorder = __audio_recorder_create(cfg, &audio_info), OPRT_MALLOC_FAILED);
+    TUYA_CALL_ERR_RETURN(__audio_recorder_create(cfg, &audio_info));
 
-    TUYA_CALL_ERR_RETURN(tdl_audio_open(sg_audio_hdl, __audio_frame_put));
+    TUYA_CALL_ERR_GOTO(tdl_audio_open(sg_audio_hdl, __audio_frame_put), __error);
+    audio_opened = true;
 
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
     TKL_VAD_CONFIG_T vad_cfg = {0};
@@ -470,12 +620,19 @@ OPERATE_RET ai_audio_input_init(AI_AUDIO_INPUT_CFG_T *cfg)
     vad_cfg.noise_min_ms      = cfg->vad_off_ms;
     vad_cfg.frame_duration_ms = 10;
     vad_cfg.scale             = 1.0f;
-    TUYA_CALL_ERR_RETURN(tkl_vad_init(&vad_cfg));
+    TUYA_CALL_ERR_GOTO(tkl_vad_init(&vad_cfg), __error);
 #endif
 
-    TUYA_CALL_ERR_RETURN(ai_audio_input_start());
+    TUYA_CALL_ERR_GOTO(ai_audio_input_start(), __error);
 
     return OPRT_OK;
+
+__error:
+    if (audio_opened) {
+        tdl_audio_close(sg_audio_hdl);
+    }
+    __audio_recorder_destroy();
+    return rt;
 }
 
 /**
@@ -505,14 +662,11 @@ OPERATE_RET ai_audio_input_wakeup_mode_set(AI_AUDIO_VAD_MODE_E mode)
 */
 OPERATE_RET ai_audio_input_reset(void)
 {
+    TUYA_CHECK_NULL_RETURN(sg_recorder, OPRT_RESOURCE_NOT_READY);
+
     PR_NOTICE("audio input -> reset ringbuf!");
 
-    tal_mutex_lock(sg_recorder->mutex);
-    tuya_ring_buff_reset(sg_recorder->ringbuf);
-    tal_mutex_unlock(sg_recorder->mutex);
-#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
-    __audio_encoder_reset();
-#endif
+    __audio_input_invalidate_and_reset(true);
     // sg_recorder->vad_flag = AI_AUDIO_VAD_STOP;
 
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
@@ -547,6 +701,8 @@ OPERATE_RET ai_audio_input_wakeup_set(bool is_wakeup)
         if (sg_recorder->vad_mode == AI_AUDIO_VAD_MANUAL) {
             sg_recorder->vad_flag = is_wakeup ? AI_AUDIO_VAD_START : AI_AUDIO_VAD_STOP;
             __update_vad_flag(sg_recorder->vad_flag);
+        } else if (!is_wakeup) {
+            __audio_input_invalidate_and_reset(false);
         }
     }
 

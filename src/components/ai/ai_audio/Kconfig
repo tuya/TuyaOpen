@@ -17,6 +17,7 @@ if (ENABLE_COMP_AI_AUDIO)
 
     config ENABLE_COMP_AI_AUDIO_CODEC_OPUS
         bool "enable ai audio opus codec"
+        select ENABLE_TUYAOPEN_OPUS if !PLATFORM_HAS_OPUS
 
     config ENABLE_COMP_AI_AUDIO_CODEC_SPEEX
         bool "enable ai audio speex codec"
@@ -28,6 +29,10 @@ if (ENABLE_COMP_AI_AUDIO)
             int "ai audio opus uplink bitrate (bps)"
             default 16000
             range 6000 64000
+            help
+                Target CBR bitrate in bps for 40 ms raw Opus uplink frames.
+                Must be a multiple of 200 bps so (bitrate * 40 / 8000) yields
+                an exact integer byte frame size (e.g. 16000 -> 80 bytes).
 
         config AI_AUDIO_OPUS_STACK_SIZE
             int "ai audio record task stack size for opus encoding (bytes)"
