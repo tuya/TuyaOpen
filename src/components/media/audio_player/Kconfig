@@ -27,6 +27,7 @@ menuconfig ENABLE_AI_PLAYER
         menu "Decoder Options"
             config ENABLE_AI_PLAYER_DECODER_OPUS
                 bool "ENABLE_AI_PLAYER_DECODER_OPUS: Enable OPUS decoder without any container"
+                select ENABLE_TUYAOPEN_OPUS if !PLATFORM_HAS_OPUS
                 default n
             config AI_PLAYER_DECODER_OPUS_FRAME_SIZE
                 depends on ENABLE_AI_PLAYER_DECODER_OPUS

@@ -22,6 +22,16 @@
 ***********************************************************/
 #define OPUS_ENCODE_MAX_PACKET (1500U)
 
+#define OPUS_CTL_CHECK(codec, ...)                                                                                     \
+    do {                                                                                                               \
+        int __ctl_err = opus_encoder_ctl((codec), __VA_ARGS__);                                                        \
+        if (__ctl_err != OPUS_OK) {                                                                                    \
+            PR_ERR("opus_encoder_ctl(" #__VA_ARGS__ ") failed: %s (%d)", opus_strerror(__ctl_err), __ctl_err);         \
+            rt = OPRT_COM_ERROR;                                                                                       \
+            goto FAILURE_EXIT;                                                                                         \
+        }                                                                                                              \
+    } while (0)
+
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
@@ -29,10 +39,11 @@ typedef struct {
     OpusEncoder *codec;
     uint32_t     frame_samples;
     uint32_t     buf_offset;
-    uint8_t     *in_buf;
+    opus_int16  *in_buf;
     uint32_t     in_buf_size;
     uint8_t     *out_buf;
     uint32_t     out_buf_size;
+    uint16_t     expected_cbr_bytes;
 } AI_AUDIO_OPUS_CTX_T;
 
 /***********************************************************
@@ -75,17 +86,42 @@ static int __frame_ms_to_opus_duration(uint16_t frame_ms)
     }
 }
 
+static opus_int32 __select_bandwidth(uint32_t sample_rate, uint32_t bitrate)
+{
+    opus_int32 max_bw = OPUS_BANDWIDTH_FULLBAND;
+    opus_int32 bw     = OPUS_BANDWIDTH_FULLBAND;
+
+    if (sample_rate <= 8000U) {
+        max_bw = OPUS_BANDWIDTH_NARROWBAND;
+    } else if (sample_rate <= 12000U) {
+        max_bw = OPUS_BANDWIDTH_MEDIUMBAND;
+    } else if (sample_rate <= 16000U) {
+        max_bw = OPUS_BANDWIDTH_WIDEBAND;
+    }
+
+    if (bitrate <= 16000U) {
+        bw = OPUS_BANDWIDTH_MEDIUMBAND;
+    } else if (bitrate <= 32000U) {
+        bw = OPUS_BANDWIDTH_WIDEBAND;
+    } else {
+        bw = OPUS_BANDWIDTH_FULLBAND;
+    }
+
+    return (bw > max_bw) ? max_bw : bw;
+}
+
 OPERATE_RET ai_audio_encoder_create(const AI_AUDIO_ENCODER_CFG_T *cfg, AI_AUDIO_ENCODER_HANDLE_T *handle)
 {
-    OPERATE_RET          rt                = OPRT_OK;
-    AI_AUDIO_OPUS_CTX_T *ctx               = NULL;
-    uint16_t             frame_ms          = 0;
-    int                  variable_duration = 0;
-    int                  encoder_size      = 0;
-    int                  err               = 0;
-    uint32_t             bitrate           = 0;
-    opus_int32           bw                = 0;
-    opus_int32           complexity        = 0;
+    OPERATE_RET          rt                 = OPRT_OK;
+    AI_AUDIO_OPUS_CTX_T *ctx                = NULL;
+    uint16_t             frame_ms           = 0;
+    int                  variable_duration  = 0;
+    int                  encoder_size       = 0;
+    int                  err                = 0;
+    uint32_t             bitrate            = 0;
+    uint16_t             expected_cbr_bytes = 0;
+    opus_int32           bw                 = 0;
+    opus_int32           complexity         = 0;
 
     if (NULL == cfg || NULL == handle) {
         return OPRT_INVALID_PARM;
@@ -113,6 +149,20 @@ OPERATE_RET ai_audio_encoder_create(const AI_AUDIO_ENCODER_CFG_T *cfg, AI_AUDIO_
     if (variable_duration < 0) {
         PR_ERR("opus encoder unsupported frame_ms: %u", (unsigned int)frame_ms);
         return OPRT_INVALID_PARM;
+    }
+
+    bitrate = (cfg->bitrate > 0U) ? cfg->bitrate : AI_AUDIO_OPUS_BITRATE;
+    if (!cfg->vbr) {
+        uint64_t bits_per_frame = (uint64_t)bitrate * (uint64_t)frame_ms;
+        if ((bits_per_frame == 0U) || ((bits_per_frame % 8000U) != 0U) ||
+            ((bits_per_frame / 8000U) > OPUS_ENCODE_MAX_PACKET)) {
+            PR_ERR("opus CBR bitrate (%u bps) and frame_ms (%u ms) do not yield an exact byte frame",
+                   (unsigned int)bitrate, (unsigned int)frame_ms);
+            return OPRT_INVALID_PARM;
+        }
+        if (!cfg->dtx) {
+            expected_cbr_bytes = (uint16_t)(bits_per_frame / 8000U);
+        }
     }
 
     ctx = (AI_AUDIO_OPUS_CTX_T *)__enc_malloc(sizeof(AI_AUDIO_OPUS_CTX_T));
@@ -143,33 +193,27 @@ OPERATE_RET ai_audio_encoder_create(const AI_AUDIO_ENCODER_CFG_T *cfg, AI_AUDIO_
         goto FAILURE_EXIT;
     }
 
-    bitrate = (cfg->bitrate > 0U) ? cfg->bitrate : AI_AUDIO_OPUS_BITRATE;
-    if (bitrate <= 16000U) {
-        bw = OPUS_BANDWIDTH_MEDIUMBAND;
-    } else if (bitrate <= 32000U) {
-        bw = OPUS_BANDWIDTH_WIDEBAND;
-    } else {
-        bw = OPUS_BANDWIDTH_FULLBAND;
-    }
+    bw         = __select_bandwidth(cfg->sample_rate, bitrate);
     complexity = (cfg->complexity <= 10U) ? (opus_int32)cfg->complexity : 10;
 
-    opus_encoder_ctl(ctx->codec, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_BITRATE((opus_int32)bitrate));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_BANDWIDTH(bw));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_VBR(cfg->vbr ? 1 : 0));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_VBR_CONSTRAINT(0));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_COMPLEXITY(complexity));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_INBAND_FEC(0));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_FORCE_CHANNELS(1));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_DTX(cfg->dtx ? 1 : 0));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_PACKET_LOSS_PERC(0));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_LSB_DEPTH(16));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_PREDICTION_DISABLED(1));
-    opus_encoder_ctl(ctx->codec, OPUS_SET_EXPERT_FRAME_DURATION(variable_duration));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_BITRATE((opus_int32)bitrate));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_BANDWIDTH(bw));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_VBR(cfg->vbr ? 1 : 0));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_VBR_CONSTRAINT(0));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_COMPLEXITY(complexity));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_INBAND_FEC(0));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_FORCE_CHANNELS(1));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_DTX(cfg->dtx ? 1 : 0));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_PACKET_LOSS_PERC(0));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_LSB_DEPTH(16));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_PREDICTION_DISABLED(1));
+    OPUS_CTL_CHECK(ctx->codec, OPUS_SET_EXPERT_FRAME_DURATION(variable_duration));
 
-    ctx->frame_samples = (cfg->sample_rate / 1000U) * (uint32_t)frame_ms;
-    ctx->in_buf_size   = ctx->frame_samples * (uint32_t)cfg->channels * sizeof(opus_int16);
-    ctx->in_buf        = (uint8_t *)__enc_malloc(ctx->in_buf_size);
+    ctx->expected_cbr_bytes = expected_cbr_bytes;
+    ctx->frame_samples      = (cfg->sample_rate / 1000U) * (uint32_t)frame_ms;
+    ctx->in_buf_size        = ctx->frame_samples * (uint32_t)cfg->channels * sizeof(opus_int16);
+    ctx->in_buf             = (opus_int16 *)__enc_malloc(ctx->in_buf_size);
     if (NULL == ctx->in_buf) {
         PR_ERR("malloc opus input buffer failed (%u bytes)", (unsigned int)ctx->in_buf_size);
         rt = OPRT_MALLOC_FAILED;
@@ -184,9 +228,10 @@ OPERATE_RET ai_audio_encoder_create(const AI_AUDIO_ENCODER_CFG_T *cfg, AI_AUDIO_
         goto FAILURE_EXIT;
     }
 
-    PR_NOTICE("opus uplink encoder ready: %u Hz %u ch %u bps %u ms %s complexity=%d state=%dB",
+    PR_NOTICE("opus uplink encoder ready: %u Hz %u ch %u bps %u ms %s (%u B/frame) complexity=%d state=%dB",
               (unsigned int)cfg->sample_rate, (unsigned int)cfg->channels, (unsigned int)bitrate,
-              (unsigned int)frame_ms, cfg->vbr ? "VBR" : "CBR", (int)complexity, encoder_size);
+              (unsigned int)frame_ms, cfg->vbr ? "VBR" : "CBR", (unsigned int)ctx->expected_cbr_bytes, (int)complexity,
+              encoder_size);
 
     *handle = (AI_AUDIO_ENCODER_HANDLE_T)ctx;
     return OPRT_OK;
@@ -209,7 +254,7 @@ OPERATE_RET ai_audio_encoder_encode(AI_AUDIO_ENCODER_HANDLE_T handle, const uint
         uint32_t remain    = ctx->in_buf_size - ctx->buf_offset;
         uint32_t copy_size = (pcm_len < remain) ? pcm_len : remain;
 
-        memcpy(ctx->in_buf + ctx->buf_offset, pcm, copy_size);
+        memcpy(((uint8_t *)ctx->in_buf) + ctx->buf_offset, pcm, copy_size);
         ctx->buf_offset += copy_size;
         pcm += copy_size;
         pcm_len -= copy_size;
@@ -218,9 +263,9 @@ OPERATE_RET ai_audio_encoder_encode(AI_AUDIO_ENCODER_HANDLE_T handle, const uint
             break;
         }
 
-        opus_int32 encoded_len = opus_encode(ctx->codec, (const opus_int16 *)ctx->in_buf, (int)ctx->frame_samples,
-                                             ctx->out_buf, (opus_int32)ctx->out_buf_size);
-        ctx->buf_offset        = 0U;
+        opus_int32 encoded_len =
+            opus_encode(ctx->codec, ctx->in_buf, (int)ctx->frame_samples, ctx->out_buf, (opus_int32)ctx->out_buf_size);
+        ctx->buf_offset = 0U;
 
         if (encoded_len < 0) {
             PR_ERR("opus_encode failed: %s (%d)", opus_strerror((int)encoded_len), (int)encoded_len);
@@ -228,6 +273,11 @@ OPERATE_RET ai_audio_encoder_encode(AI_AUDIO_ENCODER_HANDLE_T handle, const uint
         }
         if (encoded_len == 0) {
             continue;
+        }
+        if ((ctx->expected_cbr_bytes > 0U) && ((uint32_t)encoded_len != (uint32_t)ctx->expected_cbr_bytes)) {
+            PR_ERR("opus CBR frame size mismatch: got %d expected %u", (int)encoded_len,
+                   (unsigned int)ctx->expected_cbr_bytes);
+            return OPRT_COM_ERROR;
         }
 
         int cb_ret = cb(ctx->out_buf, (uint16_t)encoded_len, user_data);
@@ -242,13 +292,18 @@ OPERATE_RET ai_audio_encoder_encode(AI_AUDIO_ENCODER_HANDLE_T handle, const uint
 OPERATE_RET ai_audio_encoder_reset(AI_AUDIO_ENCODER_HANDLE_T handle)
 {
     AI_AUDIO_OPUS_CTX_T *ctx = (AI_AUDIO_OPUS_CTX_T *)handle;
+    int                  err = OPUS_OK;
 
     if (NULL == ctx || NULL == ctx->codec) {
         return OPRT_INVALID_PARM;
     }
 
     ctx->buf_offset = 0U;
-    opus_encoder_ctl(ctx->codec, OPUS_RESET_STATE);
+    err             = opus_encoder_ctl(ctx->codec, OPUS_RESET_STATE);
+    if (err != OPUS_OK) {
+        PR_ERR("opus_encoder_ctl(OPUS_RESET_STATE) failed: %s (%d)", opus_strerror(err), err);
+        return OPRT_COM_ERROR;
+    }
     return OPRT_OK;
 }
 

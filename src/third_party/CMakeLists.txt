@@ -1,6 +1,7 @@
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/liblvgl)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/libu8g2)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/libjpegturbo)
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/libopus)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/micropython)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/qrcode)
 
