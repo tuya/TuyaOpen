@@ -1,6 +1,6 @@
 rsource "liblvgl/Kconfig"
 rsource "libu8g2/Kconfig"
 rsource "libjpegturbo/Kconfig"
-rsource "libopus/Kconfig"
+rsource "opus/Kconfig"
 rsource "micropython/Kconfig"
 rsource "qrcode/Kconfig"
