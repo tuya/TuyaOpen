@@ -76,26 +76,26 @@ tos.py config set ENABLE_TUYAOPEN_OPUS=y OPUS_BENCH_PROFILE=n
 tos.py build
 ```
 
-只有打开开关且源码缺失时，CMake 才会调用 Git 下载源码。已有源码时可以离线构建。平台库的定点/浮点模式由其预编译方式决定，使用 PCM16 输入不会改变库内部的计算模式。
+TuyaOpen 定点源码库来自 Git 子模块 `src/third_party/opus/libopus`（锁定上游 `xiph/opus` `v1.3.1`），由 `tos.py check` 或 `git submodule update --init` 统一检出，检出后可完全离线构建。平台库的定点/浮点模式由其预编译方式决定，使用 PCM16 输入不会改变库内部的计算模式。
 
 ## Opus 源码与辅助目录
 
-以下路径均相对于 SDK 根目录，构建入口为 [thirdparty/CMakeLists.txt](../../../src/tuya_ai_service/thirdparty/CMakeLists.txt)。
+以下路径均相对于 SDK 根目录，构建入口为 [third_party/CMakeLists.txt](../../../src/third_party/CMakeLists.txt)。
 
 | 目录 | 内容与用途 | 启用条件 |
 | --- | --- | --- |
-| `src/tuya_ai_service/thirdparty/opus/upstream/` | 上游 Opus `v1.3.1` 的源码和 `COPYING`，供 TuyaOpen 定点源码库编译使用 | `ENABLE_TUYAOPEN_OPUS=y` |
-| `src/tuya_ai_service/thirdparty/opus/tests/` | 编码包一致性验证和目标端算术自检 | 主机测试命令见下文，目标端自检随 Cortex-M3 乘法候选启用 |
-| `src/tuya_ai_service/thirdparty/opus/profile/` | SILK 耗时分析脚本和计时接口，帮助定位编码瓶颈 | `OPUS_BENCH_PROFILE=y`，依赖源码库及 T5AI 高精度计时或 L511G 毫秒计时 |
-| `src/tuya_ai_service/thirdparty/opus/optimization/` | 普通 NSQ 状态缓存、L511G RAM 放置及定点乘法候选 | `ENABLE_TUYAOPEN_OPUS_NSQ_CACHE=y` 支持 T5AI ARM DSP 或 L511G；`ENABLE_TUYAOPEN_OPUS_NSQ_RAM=y` 仅支持 L511G |
+| `src/third_party/opus/libopus/` | Git 子模块，锁定上游 Opus `v1.3.1` 源码和 `COPYING`，供 TuyaOpen 定点源码库编译使用 | `ENABLE_TUYAOPEN_OPUS=y`（无预编译 `libopus.a` 的平台自动选中） |
+| `src/third_party/opus/port/` | 平台优化与适配层（普通 NSQ 状态缓存、L511G RAM 放置及 Cortex-M3 定点乘法候选） | `ENABLE_TUYAOPEN_OPUS_NSQ_CACHE=y` 支持 T5AI ARM DSP 或 L511G；`ENABLE_TUYAOPEN_OPUS_NSQ_RAM=y` 仅支持 L511G |
+| `src/third_party/opus/profile/` | SILK 耗时分析脚本和计时接口，帮助定位编码瓶颈 | `OPUS_BENCH_PROFILE=y`，依赖源码库及 T5AI 高精度计时或 L511G 毫秒计时 |
+| `src/third_party/opus/tests/` | 编码包一致性验证和目标端算术自检 | 主机测试命令见下文，目标端自检随 Cortex-M3 乘法候选启用 |
 
-`thirdparty/` 的 CMake/Kconfig 只注册库，各库在自己的目录中维护构建、配置、工具和测试。Opus 的 `upstream/` 是下载目标，没有 `.git`，也不是 Git 子模块，仅此目录被 `opus/.gitignore` 忽略；`optimization/`、`profile/` 和 `tests/` 均为本地维护代码。源码缺失或必要文件不完整时，CMake 将上游仓库浅克隆到构建临时目录，复制所需源码、头文件及 `COPYING`，随后删除临时仓库。
+`src/third_party/` 的 CMake/Kconfig 只注册库，各库在自己的目录中维护构建、配置、平台适配和测试。Opus 的 `libopus/` 为独立 Git 子模块（通过 `.gitmodules` 与 `tools/mirrors.json` 管理，支持国内 Gitee 镜像自动切换），`port/`、`profile/` 和 `tests/` 均为本地维护代码。CMake 在配置阶段将 `libopus/include/*.h` 映射到构建目录下的 `include/opus/`，不修改子模块工作树。
 
 `profile/` 中的 `instrument_silk.py` 为四个 SILK 源文件生成带计时探针的副本，统计编码阶段、NSQ 和预测子阶段的耗时，以及码率控制迭代访问次数；`opus_profile.h` 声明阶段枚举和回调，回调实现在本示例的 `src/tuya_app_main.c` 中。分析开关默认关闭，开启后会增加计时开销。
 
-`optimization/` 中的 `prepare_nsq.py` 为 `NSQ.c` 生成优化副本：T5AI 将随机种子、滤波标量和缓冲索引缓存为局部变量；L511G 仅缓存噪声整形缓冲索引，限制寄存器压力。都在子帧量化结束时写回状态。它只处理普通 NSQ，不修改延迟判决路径；该选项默认关闭，属于实验性优化，实际收益和输出一致性需要结合目标板卡及输入验证。
+`port/` 中的 `prepare_nsq.py` 为 `NSQ.c` 生成优化副本：T5AI 将随机种子、滤波标量和缓冲索引缓存为局部变量；L511G 仅缓存噪声整形缓冲索引，限制寄存器压力。都在子帧量化结束时写回状态。它只处理普通 NSQ，不修改延迟判决路径；该选项默认关闭，属于实验性优化，实际收益和输出一致性需要结合目标板卡及输入验证。
 
-这些 Python 脚本在 CMake 配置阶段由 SDK 的 `TOS_PYTHON` 执行，生成文件分别放在对应 CMake 二进制目录的 `opus-profile/` 和 `opus-nsq-opt/` 下，再替换原文件参与编译，不直接修改下载源码。同时开启时，先插入计时探针，再对生成的 `NSQ.c` 应用状态缓存和 RAM 放置。脚本会检查预期的源码结构，匹配失败时中止配置。
+这些 Python 脚本在 CMake 配置阶段由 SDK 的 `TOS_PYTHON` 执行，生成文件分别放在对应 CMake 二进制目录的 `opus-profile/` 和 `opus-nsq-opt/` 下，再替换原文件参与编译，不直接修改子模块源码。同时开启时，先插入计时探针，再对生成的 `NSQ.c` 应用状态缓存和 RAM 放置。脚本会检查预期的源码结构，匹配失败时中止配置。
 
 更多使用方法见下文“SILK 热点分析”和“NSQ 内层状态缓存”。
 
@@ -169,7 +169,7 @@ tos.py build
 
 细分输出 `NSQ.rewhite/scale/normal/delayed` 分别表示重白化、状态缩放、普通子帧量化和延迟判决子帧量化。`predict.LTP_analysis/LTP_quant/LTP_filter/unvoiced_scale/LPC/NLSF/residual` 分别测量 LTP 相关分析、LTP 参数量化、LTP 滤波、非浊音缩放、LPC 分析、NLSF 量化和残差能量。探针放在函数和子帧边界，不逐采样计时。这些细分区间包含在 NSQ 或 predict 父区间内，不能把父子耗时相加；`measured` 只累计顶层阶段。未分类的时间包括滤波、拷贝、码率控制以及计时探针本身。
 
-分析源码由 `thirdparty/opus/profile/instrument_silk.py` 在构建目录生成，原始下载源码不被修改，也不改变算法、CBR 策略或输出包。源码布局不匹配时生成失败，防止静默漏测。
+分析源码由 `src/third_party/opus/profile/instrument_silk.py` 在构建目录生成，子模块源码不被修改，也不改变算法、CBR 策略或输出包。源码布局不匹配时生成失败，防止静默漏测。
 
 详细分析会增加计时开销，不能把开启 PROFILE 的结果直接与原先未开启时的结果比较。进行平台库/源码库性能对比时先关闭：
 
@@ -182,7 +182,7 @@ tos.py build
 
 ## T5AI ARM DSP 候选路径
 
-`ENABLE_TUYAOPEN_OPUS_ARM_DSP` 默认关闭，仅在 T5AI 的 TuyaOpen 源码库上可选。开启后使用上游 `OPUS_ARM_INLINE_ASM` 和 `OPUS_ARM_INLINE_EDSP` 定点乘加与饱和运算；CMake 使用实际交叉编译器检查 ARM DSP 支持，不引入 NEON、运行时 CPU 检测或新的下载依赖。
+`ENABLE_TUYAOPEN_OPUS_ARM_DSP` 默认关闭，在 T5AI 和 GD32H77X 的 TuyaOpen 源码库上可选。开启后使用上游 `OPUS_ARM_INLINE_ASM` 和 `OPUS_ARM_INLINE_EDSP` 定点乘加与饱和运算；CMake 使用实际交叉编译器检查 ARM DSP 支持，不引入 NEON、运行时 CPU 检测或新的下载依赖。
 
 ```bash
 tos.py config set ENABLE_TUYAOPEN_OPUS_ARM_DSP=y
@@ -218,7 +218,7 @@ tos.py config set OPUS_BENCH_SWEEP=n OPUS_BENCH_COMPLEXITY=0 OPUS_BENCH_REPEAT=2
 
 `ENABLE_TUYAOPEN_OPUS_CORTEX_M3_MUL` 默认关闭，仅在 L511G 的 TuyaOpen 源码库上可选。开启后，用 Cortex-M3 的 `SMULL` 高半乘积实现 `silk_SMULWB/SMLAWB/SMULWT/SMLAWT`，保留每次乘法的截断规则和原有 `SMULWW/SMLAWW` 定义。CBR、码率、采样率、帧长和复杂度不变。
 
-覆盖头文件位于 `thirdparty/opus/optimization/opus_cortex_m3_macros.h`，只强制包含到 `tuyaopen_opus` 编译目标；上游源码保持不变。CMake 使用实际交叉编译器检查 ARMv7-M 指令支持，不启用 T5AI DSP、NEON 或运行时 CPU 检测。
+覆盖头文件位于 `src/third_party/opus/port/opus_cortex_m3_macros.h`，只强制包含到 `tuyaopen_opus` 编译目标；上游源码保持不变。CMake 使用实际交叉编译器检查 ARMv7-M 指令支持，不启用 T5AI DSP、NEON 或运行时 CPU 检测。
 
 在本示例目录启用并关闭测速探针：
 
@@ -251,7 +251,7 @@ tos.py config set ENABLE_TUYAOPEN_OPUS_ARM_DSP=y ENABLE_TUYAOPEN_OPUS_NSQ_CACHE=
 tos.py build
 ```
 
-关闭 `ENABLE_TUYAOPEN_OPUS_NSQ_CACHE` 可恢复上游 NSQ 实现。变更由 `thirdparty/opus/optimization/prepare_nsq.py` 生成到构建目录，下载源码保持不变；支持与细分分析开关同时使用。对应测试结果见 `BENCHMARK_RESULTS_CN.md`。
+关闭 `ENABLE_TUYAOPEN_OPUS_NSQ_CACHE` 可恢复上游 NSQ 实现。变更由 `src/third_party/opus/port/prepare_nsq.py` 生成到构建目录，子模块源码保持不变；支持与细分分析开关同时使用。对应测试结果见 `BENCHMARK_RESULTS_CN.md`。
 
 ### L511G NSQ 缓存与片内 RAM 执行
 
@@ -291,7 +291,7 @@ tos.py config set ENABLE_TUYAOPEN_OPUS_NSQ_CACHE=n ENABLE_TUYAOPEN_OPUS_NSQ_RAM=
 主机一致性回归可在 SDK 根目录执行（需要 Python 3 和 GCC；不联网、不修改上游源码）：
 
 ```bash
-python src/tuya_ai_service/thirdparty/opus/tests/verify_nsq.py
+python src/third_party/opus/tests/verify_nsq.py
 ```
 
 覆盖复杂度 0～10、合成扫频、静音、满幅交替、脉冲和确定性随机 PCM，每种组合 3960 包。分别检查便携 ARM 定点算术与 SMULL 的 C 算术模拟，各自覆盖原版、五字段缓存、仅 RAM 标记、五字段缓存加 RAM、M3 单索引缓存、M3 单索引缓存加 RAM，共十二种组合。主机上的 RAM 标记只验证生成源码，SMULL 模拟不执行 ARM 汇编，均不能替代目标板运行验证。

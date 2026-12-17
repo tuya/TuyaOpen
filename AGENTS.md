@@ -120,6 +120,13 @@ python -m unittest discover -s tools/cli_command/tests -t . -p "test_*.py"
 TUYAOPEN_E2E=1 python -m unittest tools.cli_command.tests.test_config_e2e
 ```
 
+- Submodules (`tuyaopen-core`, `src/system/lib_kv/littlefs`, `src/third_party/opus/libopus`) are initialized by `tos.py check` with mirror rewrites from `tools/mirrors.json`.
+- For `src/third_party/opus/` changes (such as `port/` optimizations or `libopus` upgrades), run the host bit-exact NSQ regression check from the repo root:
+
+```bash
+python src/third_party/opus/tests/verify_nsq.py
+```
+
 ### Artifacts and output locations
 
 - Build intermediates: `<project>/.build/`
