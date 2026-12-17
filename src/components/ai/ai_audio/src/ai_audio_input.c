@@ -20,39 +20,78 @@
 #include "stop_watch.h"
 #include "ai_audio_input.h"
 #include "ai_user_event.h"
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+#include "ai_audio_encoder.h"
+#endif
 /***********************************************************
 ************************macro define************************
 ***********************************************************/
-
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+#ifndef AI_AUDIO_OPUS_STACK_SIZE
+#define AI_AUDIO_OPUS_STACK_SIZE (28 * 1024)
+#endif
+#define AI_AUDIO_RECORD_STACK_SIZE AI_AUDIO_OPUS_STACK_SIZE
+#else
+#define AI_AUDIO_RECORD_STACK_SIZE (2 * 1024 + 512)
+#endif
 
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
 typedef struct {
-    bool                     enable;
-    bool                     wakeup_flag;
-    
-    AI_AUDIO_VAD_MODE_E      vad_mode;
-    AI_AUDIO_VAD_STATE_E     vad_flag;
-    uint16_t                 vad_size;
-    THREAD_HANDLE            vad_task;
-    SEM_HANDLE               task_exit_sem; // posted by the record task's exit cb; stop() waits on it
-    TUYA_RINGBUFF_T          ringbuf;
-    MUTEX_HANDLE             mutex;
+    bool enable;
+    bool wakeup_flag;
 
-    uint16_t                 slice_size;
-    AI_AUDIO_OUTPUT          output_cb;
-}AI_AUDIO_RECODER_T;
+    AI_AUDIO_VAD_MODE_E  vad_mode;
+    AI_AUDIO_VAD_STATE_E vad_flag;
+    uint16_t             vad_size;
+    THREAD_HANDLE        vad_task;
+    SEM_HANDLE           task_exit_sem; // posted by the record task's exit cb; stop() waits on it
+    TUYA_RINGBUFF_T      ringbuf;
+    MUTEX_HANDLE         mutex;
+
+    uint16_t        slice_size;
+    AI_AUDIO_OUTPUT output_cb;
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+    AI_AUDIO_ENCODER_HANDLE_T encoder;
+    MUTEX_HANDLE              encoder_mutex;
+#endif
+} AI_AUDIO_RECODER_T;
 
 /***********************************************************
 ***********************variable define**********************
 ***********************************************************/
-static AI_AUDIO_RECODER_T *sg_recorder = NULL;
-static TDL_AUDIO_HANDLE_T sg_audio_hdl = NULL;
+static AI_AUDIO_RECODER_T  *sg_recorder  = NULL;
+static TDL_AUDIO_HANDLE_T   sg_audio_hdl = NULL;
 static AI_AUDIO_INPUT_CFG_T sg_input_cfg = {0}; // saved at init, used by ai_audio_input_reinit
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+static int __audio_encoder_out_cb(uint8_t *data, uint16_t len, void *user_data)
+{
+    AI_AUDIO_RECODER_T *rec = (AI_AUDIO_RECODER_T *)user_data;
+    if (NULL == rec || NULL == rec->output_cb) {
+        return OPRT_OK;
+    }
+    return rec->output_cb(data, len);
+}
+
+static void __audio_encoder_reset(void)
+{
+    if (NULL == sg_recorder || NULL == sg_recorder->encoder) {
+        return;
+    }
+    if (sg_recorder->encoder_mutex) {
+        tal_mutex_lock(sg_recorder->encoder_mutex);
+    }
+    ai_audio_encoder_reset(sg_recorder->encoder);
+    if (sg_recorder->encoder_mutex) {
+        tal_mutex_unlock(sg_recorder->encoder_mutex);
+    }
+}
+#endif
+
 /**
 @brief Check and send audio slice data if available
 @param more_data Pointer to flag indicating if more data is available
@@ -60,31 +99,49 @@ static AI_AUDIO_INPUT_CFG_T sg_input_cfg = {0}; // saved at init, used by ai_aud
 */
 static OPERATE_RET __audio_slice_check_and_send(bool *more_data)
 {
-    if(NULL == more_data) {
+    if (NULL == more_data) {
         return OPRT_INVALID_PARM;
     }
 
     *more_data = FALSE;
 
     if (sg_recorder->vad_flag == AI_AUDIO_VAD_START) {
+        uint8_t *cache_data = NULL;
+        uint32_t read_len   = 0;
+
         tal_mutex_lock(sg_recorder->mutex);
         uint32_t len = tuya_ring_buff_used_size_get(sg_recorder->ringbuf);
-        /* If cache is larger than slice size, read all and send */
+        /* If cache is larger than slice size, read a slice and release lock before encoding/sending */
         if (len >= sg_recorder->slice_size) {
-            
-            uint8_t *cache_data = (uint8_t*)Malloc(sg_recorder->slice_size);
+            cache_data = (uint8_t *)Malloc(sg_recorder->slice_size);
             if (NULL == cache_data) {
                 PR_ERR("malloc cache_data fail, size: %d", sg_recorder->slice_size);
                 tal_mutex_unlock(sg_recorder->mutex);
                 return OPRT_MALLOC_FAILED;
             }
-            uint32_t read_len = tuya_ring_buff_read(sg_recorder->ringbuf, cache_data, sg_recorder->slice_size);
-        
-            sg_recorder->output_cb(cache_data, read_len);
+            read_len = tuya_ring_buff_read(sg_recorder->ringbuf, cache_data, sg_recorder->slice_size);
+        }
+        tal_mutex_unlock(sg_recorder->mutex);
+
+        if (NULL != cache_data) {
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+            if (sg_recorder->encoder) {
+                OPERATE_RET rt = OPRT_OK;
+                tal_mutex_lock(sg_recorder->encoder_mutex);
+                TUYA_CALL_ERR_LOG(ai_audio_encoder_encode(sg_recorder->encoder, cache_data, read_len,
+                                                          __audio_encoder_out_cb, sg_recorder));
+                tal_mutex_unlock(sg_recorder->encoder_mutex);
+            } else if (sg_recorder->output_cb) {
+                sg_recorder->output_cb(cache_data, (uint16_t)read_len);
+            }
+#else
+            if (sg_recorder->output_cb) {
+                sg_recorder->output_cb(cache_data, (uint16_t)read_len);
+            }
+#endif
             Free(cache_data);
             *more_data = TRUE;
         }
-        tal_mutex_unlock(sg_recorder->mutex);
     }
 
     return OPRT_OK;
@@ -98,20 +155,21 @@ static OPERATE_RET __audio_slice_check_and_send(bool *more_data)
 @param data_len Audio data length
 @return None
 */
-static void __audio_frame_put(TDL_AUDIO_FRAME_FORMAT_E type, TDL_AUDIO_STATUS_E status, uint8_t *data, uint32_t data_len)
+static void __audio_frame_put(TDL_AUDIO_FRAME_FORMAT_E type, TDL_AUDIO_STATUS_E status, uint8_t *data,
+                              uint32_t data_len)
 {
     /* Microphone disabled? */
     if (sg_recorder == NULL || !sg_recorder->enable)
         return;
-    
-    if (sg_recorder->vad_mode == AI_AUDIO_VAD_MANUAL){
+
+    if (sg_recorder->vad_mode == AI_AUDIO_VAD_MANUAL) {
         /* In manual mode, if has VAD flag, send audio data to cache */
         /* Why we need cache the data? It is because the audio data is from the CP1, by IPC sync message */
         /* In IPC sync operation, we cannot do anything which can cause block */
-        if (sg_recorder->vad_flag == AI_AUDIO_VAD_START) { 
+        if (sg_recorder->vad_flag == AI_AUDIO_VAD_START) {
             tal_mutex_lock(sg_recorder->mutex);
             tuya_ring_buff_write(sg_recorder->ringbuf, data, (uint16_t)data_len);
-            tal_mutex_unlock(sg_recorder->mutex);            
+            tal_mutex_unlock(sg_recorder->mutex);
         } else {
             /* No VAD flag, ignore */
         }
@@ -119,18 +177,18 @@ static void __audio_frame_put(TDL_AUDIO_FRAME_FORMAT_E type, TDL_AUDIO_STATUS_E 
         /* In auto mode, cache the data to ring buffer */
         tal_mutex_lock(sg_recorder->mutex);
         uint32_t len = tuya_ring_buff_used_size_get(sg_recorder->ringbuf);
-        if (len >= sg_recorder->vad_size -1) {
+        if (len >= sg_recorder->vad_size - 1) {
             /* If ring buffer is full, drop pframe->buf_size */
             tuya_ring_buff_discard(sg_recorder->ringbuf, data_len);
         }
         tuya_ring_buff_write(sg_recorder->ringbuf, data, (uint16_t)data_len);
         tal_mutex_unlock(sg_recorder->mutex);
-    }    
+    }
 
     AI_NOTIFY_MIC_DATA_T mic_data;
-    mic_data.data = data;
+    mic_data.data     = data;
     mic_data.data_len = data_len;
-    ai_user_event_notify(AI_USER_EVT_MIC_DATA, (void*)&mic_data);
+    ai_user_event_notify(AI_USER_EVT_MIC_DATA, (void *)&mic_data);
 
     return;
 }
@@ -143,8 +201,13 @@ static void __audio_frame_put(TDL_AUDIO_FRAME_FORMAT_E type, TDL_AUDIO_STATUS_E 
 static void __update_vad_flag(AI_AUDIO_VAD_STATE_E flag)
 {
     PR_DEBUG("audio input -> vad stat change to flag %d", flag);
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+    if (flag == AI_AUDIO_VAD_STOP) {
+        __audio_encoder_reset();
+    }
+#endif
     if (sg_recorder->wakeup_flag) {
-        tal_event_publish(EVENT_AUDIO_VAD, (void*)flag);
+        tal_event_publish(EVENT_AUDIO_VAD, (void *)flag);
     }
 }
 
@@ -157,11 +220,11 @@ static void __record_task(void *arg)
 {
     bool more_data = false;
 
-    while(sg_recorder->vad_task && tal_thread_get_state(sg_recorder->vad_task) == THREAD_STATE_RUNNING) {
+    while (sg_recorder->vad_task && tal_thread_get_state(sg_recorder->vad_task) == THREAD_STATE_RUNNING) {
         /* Microphone disabled or not wake-up, don't need to send VAD stat change */
         if (!sg_recorder->enable || !sg_recorder->wakeup_flag) {
-           tal_system_sleep(10);
-		   continue;
+            tal_system_sleep(10);
+            continue;
         }
 
         __audio_slice_check_and_send(&more_data);
@@ -169,11 +232,11 @@ static void __record_task(void *arg)
         /* Manual mode don't need send VAD stat change */
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
         if (sg_recorder->vad_mode == AI_AUDIO_VAD_AUTO) {
-            AI_AUDIO_VAD_STATE_E stat = (tkl_vad_get_status() == TKL_VAD_STATUS_SPEECH) ?\
-                                        AI_AUDIO_VAD_START : AI_AUDIO_VAD_STOP;
+            AI_AUDIO_VAD_STATE_E stat =
+                (tkl_vad_get_status() == TKL_VAD_STATUS_SPEECH) ? AI_AUDIO_VAD_START : AI_AUDIO_VAD_STOP;
             if (stat != sg_recorder->vad_flag) {
-                PR_DEBUG("audio input -> wakup flag is %d, auto vad set from %d to %d!",\
-                          sg_recorder->wakeup_flag, sg_recorder->vad_flag, stat);
+                PR_DEBUG("audio input -> wakup flag is %d, auto vad set from %d to %d!", sg_recorder->wakeup_flag,
+                         sg_recorder->vad_flag, stat);
                 sg_recorder->vad_flag = stat;
                 __update_vad_flag(sg_recorder->vad_flag);
             }
@@ -189,6 +252,17 @@ static void __record_task(void *arg)
 static void __audio_recorder_destroy(void)
 {
     if (sg_recorder) {
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+        if (sg_recorder->encoder) {
+            ai_audio_encoder_destroy(sg_recorder->encoder);
+            sg_recorder->encoder = NULL;
+        }
+
+        if (sg_recorder->encoder_mutex) {
+            tal_mutex_release(sg_recorder->encoder_mutex);
+        }
+#endif
+
         if (sg_recorder->mutex) {
             tal_mutex_release(sg_recorder->mutex);
         }
@@ -223,15 +297,15 @@ static AI_AUDIO_RECODER_T *__audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TD
     OPERATE_RET rt = OPRT_OK;
     TUYA_CHECK_NULL_RETURN(sg_recorder = tal_calloc(1, sizeof(AI_AUDIO_RECODER_T)), NULL);
     memset(sg_recorder, 0, sizeof(AI_AUDIO_RECODER_T));
- 
-    sg_recorder->output_cb      = cfg->output_cb;
-    sg_recorder->wakeup_flag    = FALSE;
-    sg_recorder->vad_task       = NULL;
-    sg_recorder->vad_mode       = cfg->vad_mode;
 
-    uint32_t audio_1ms_size     = audio_info->sample_rate * audio_info->sample_bits * audio_info->sample_ch_num / 8 / 1000;
-    sg_recorder->vad_size       = (cfg->vad_active_ms + 300) * audio_1ms_size + 1;
-    sg_recorder->slice_size     = cfg->slice_ms * audio_1ms_size;
+    sg_recorder->output_cb   = cfg->output_cb;
+    sg_recorder->wakeup_flag = FALSE;
+    sg_recorder->vad_task    = NULL;
+    sg_recorder->vad_mode    = cfg->vad_mode;
+
+    uint32_t audio_1ms_size = audio_info->sample_rate * audio_info->sample_bits * audio_info->sample_ch_num / 8 / 1000;
+    sg_recorder->vad_size   = (cfg->vad_active_ms + 300) * audio_1ms_size + 1;
+    sg_recorder->slice_size = cfg->slice_ms * audio_1ms_size;
 
     uint32_t rb_size = sg_recorder->vad_size;
 #if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
@@ -241,8 +315,23 @@ static AI_AUDIO_RECODER_T *__audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TD
 #endif
     TUYA_CALL_ERR_GOTO(tal_mutex_create_init(&sg_recorder->mutex), __error);
     TUYA_CALL_ERR_GOTO(tal_semaphore_create_init(&sg_recorder->task_exit_sem, 0, 1), __error);
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+    TUYA_CALL_ERR_GOTO(tal_mutex_create_init(&sg_recorder->encoder_mutex), __error);
+    AI_AUDIO_ENCODER_CFG_T enc_cfg = {
+        .sample_rate = audio_info->sample_rate,
+        .channels    = audio_info->sample_ch_num,
+        .bit_depth   = audio_info->sample_bits,
+        .bitrate     = AI_AUDIO_OPUS_BITRATE,
+        .frame_ms    = AI_AUDIO_OPUS_FRAME_MS,
+        .vbr         = 0,
+        .dtx         = 0,
+        .complexity  = 0,
+    };
+    TUYA_CALL_ERR_GOTO(ai_audio_encoder_create(&enc_cfg, &sg_recorder->encoder), __error);
+#endif
     PR_DEBUG("recorder vad mode %d", cfg->vad_mode);
-    PR_DEBUG("recorder total ms %d, slice ms %d, vad active %d ms, vad off timeout %d", rb_size, cfg->slice_ms, cfg->vad_active_ms, cfg->vad_off_ms);
+    PR_DEBUG("recorder total ms %d, slice ms %d, vad active %d ms, vad off timeout %d", rb_size, cfg->slice_ms,
+             cfg->vad_active_ms, cfg->vad_off_ms);
 
     return sg_recorder;
 
@@ -273,9 +362,9 @@ OPERATE_RET ai_audio_input_start(void)
 
     if (!sg_recorder->vad_task) {
         THREAD_CFG_T thrd_cfg = {
-            .priority = THREAD_PRIO_5,
-            .stackDepth = 2 * 1024 + 512,  /* Support opus encode */
-            .thrdname = "record_task",
+            .priority   = THREAD_PRIO_5,
+            .stackDepth = AI_AUDIO_RECORD_STACK_SIZE,
+            .thrdname   = "record_task",
         };
         tal_thread_create_and_start(&sg_recorder->vad_task, NULL, __record_task_exit, __record_task, NULL, &thrd_cfg);
     }
@@ -287,7 +376,7 @@ OPERATE_RET ai_audio_input_start(void)
     }
 #endif
 
-    return OPRT_OK;    
+    return OPRT_OK;
 }
 
 /**
@@ -354,8 +443,8 @@ OPERATE_RET ai_audio_input_reinit(void)
 @return OPERATE_RET Operation result
 */
 OPERATE_RET ai_audio_input_init(AI_AUDIO_INPUT_CFG_T *cfg)
-{    
-    OPERATE_RET rt = OPRT_OK;
+{
+    OPERATE_RET      rt = OPRT_OK;
     TDL_AUDIO_INFO_T audio_info;
 
     TUYA_CHECK_NULL_RETURN(cfg, OPRT_INVALID_PARM);
@@ -365,7 +454,8 @@ OPERATE_RET ai_audio_input_init(AI_AUDIO_INPUT_CFG_T *cfg)
     TUYA_CALL_ERR_RETURN(tdl_audio_find(AUDIO_CODEC_NAME, &sg_audio_hdl));
     TUYA_CALL_ERR_RETURN(tdl_audio_get_info(sg_audio_hdl, &audio_info));
 
-    PR_DEBUG("sample %d, databits %d, channel %d", audio_info.sample_rate, audio_info.sample_bits, audio_info.sample_ch_num);
+    PR_DEBUG("sample %d, databits %d, channel %d", audio_info.sample_rate, audio_info.sample_bits,
+             audio_info.sample_ch_num);
 
     TUYA_CHECK_NULL_RETURN(sg_recorder = __audio_recorder_create(cfg, &audio_info), OPRT_MALLOC_FAILED);
 
@@ -374,12 +464,12 @@ OPERATE_RET ai_audio_input_init(AI_AUDIO_INPUT_CFG_T *cfg)
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
     TKL_VAD_CONFIG_T vad_cfg = {0};
     memset(&vad_cfg, 0, sizeof(TKL_VAD_CONFIG_T));
-    vad_cfg.sample_rate     = audio_info.sample_rate;
-    vad_cfg.channel_num     = audio_info.sample_ch_num;
-    vad_cfg.speech_min_ms   = cfg->vad_active_ms;
-    vad_cfg.noise_min_ms    = cfg->vad_off_ms;
+    vad_cfg.sample_rate       = audio_info.sample_rate;
+    vad_cfg.channel_num       = audio_info.sample_ch_num;
+    vad_cfg.speech_min_ms     = cfg->vad_active_ms;
+    vad_cfg.noise_min_ms      = cfg->vad_off_ms;
     vad_cfg.frame_duration_ms = 10;
-    vad_cfg.scale           = 1.0f;
+    vad_cfg.scale             = 1.0f;
     TUYA_CALL_ERR_RETURN(tkl_vad_init(&vad_cfg));
 #endif
 
@@ -405,7 +495,7 @@ OPERATE_RET ai_audio_input_wakeup_mode_set(AI_AUDIO_VAD_MODE_E mode)
         sg_recorder->vad_mode = mode;
         TUYA_CALL_ERR_LOG(ai_audio_input_start());
     }
-    
+
     return rt;
 }
 
@@ -420,7 +510,10 @@ OPERATE_RET ai_audio_input_reset(void)
     tal_mutex_lock(sg_recorder->mutex);
     tuya_ring_buff_reset(sg_recorder->ringbuf);
     tal_mutex_unlock(sg_recorder->mutex);
-    //sg_recorder->vad_flag = AI_AUDIO_VAD_STOP;
+#if defined(ENABLE_COMP_AI_AUDIO_CODEC_OPUS) && (ENABLE_COMP_AI_AUDIO_CODEC_OPUS == 1)
+    __audio_encoder_reset();
+#endif
+    // sg_recorder->vad_flag = AI_AUDIO_VAD_STOP;
 
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
     if (AI_AUDIO_VAD_AUTO == sg_recorder->vad_mode) {
@@ -448,11 +541,12 @@ OPERATE_RET ai_audio_input_wakeup_set(bool is_wakeup)
     /* Only manual mode support set VAD flag */
     /* Auto mode will update by audio VAD detect */
     if (sg_recorder->wakeup_flag != is_wakeup) {
-        PR_NOTICE("audio input -> mode is %d, wakeup set to %d, vad flag is %d!", sg_recorder->vad_mode, is_wakeup, sg_recorder->vad_flag);
+        PR_NOTICE("audio input -> mode is %d, wakeup set to %d, vad flag is %d!", sg_recorder->vad_mode, is_wakeup,
+                  sg_recorder->vad_flag);
         sg_recorder->wakeup_flag = is_wakeup;
         if (sg_recorder->vad_mode == AI_AUDIO_VAD_MANUAL) {
             sg_recorder->vad_flag = is_wakeup ? AI_AUDIO_VAD_START : AI_AUDIO_VAD_STOP;
-            __update_vad_flag(sg_recorder->vad_flag);            
+            __update_vad_flag(sg_recorder->vad_flag);
         }
     }
 
