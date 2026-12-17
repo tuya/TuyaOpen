@@ -16,7 +16,7 @@ import tempfile
 
 TESTS = Path(__file__).resolve().parent
 OPUS_ROOT = TESTS.parent
-ROOT = OPUS_ROOT.parents[3]
+ROOT = OPUS_ROOT.parents[2]
 
 
 def run(command, **kwargs):
@@ -25,14 +25,16 @@ def run(command, **kwargs):
 
 def verify(work):
     opus = work / "opus"
-    shutil.copytree(OPUS_ROOT / "upstream", opus)
-    shutil.copytree(OPUS_ROOT / "optimization", work / "optimization")
+    shutil.copytree(OPUS_ROOT / "libopus", opus, ignore=shutil.ignore_patterns(".git"))
+    inc_root = work / "inc"
+    shutil.copytree(opus / "include", inc_root / "opus")
+    shutil.copytree(OPUS_ROOT / "port", work / "port")
     # Match 32-bit ARM's portable macro path, not the host's fast int64 path.
     arch = opus / "celt/arch.h"
     text = arch.read_text()
     assert text.count("#define OPUS_FAST_INT64 1") == 1
     arch.write_text(text.replace("#define OPUS_FAST_INT64 1", "#define OPUS_FAST_INT64 0"))
-    header = work / "optimization/opus_cortex_m3_macros.h"
+    header = work / "port/opus_cortex_m3_macros.h"
     text = header.read_text()
     guard = "#if !defined(__GNUC__) || !defined(__arm__) || !defined(__ARM_ARCH_7M__)"
     asm = '__asm__("smull %0, %1, %2, %3" : "=&r"(low), "=&r"(high) : "r"(a), "r"(b));'
@@ -46,9 +48,9 @@ def verify(work):
                      for path in (opus / directory).glob("*.c") if path.stem not in excluded)
     flags = ["gcc", "-std=c99", "-O3", "-DOPUS_BUILD", "-DFIXED_POINT",
              "-DDISABLE_FLOAT_API", "-DVAR_ARRAYS", "-DHAVE_LRINTF", '-DPACKAGE_VERSION="v1.3.1"']
-    flags += ["-I" + str(opus / directory) for directory in
-              ("include", "include/opus", "src", "celt", "silk", "silk/fixed")]
-    script = OPUS_ROOT / "optimization/prepare_nsq.py"
+    flags += ["-I" + str(inc_root)] + ["-I" + str(opus / directory) for directory in
+              ("include", "src", "celt", "silk", "silk/fixed")]
+    script = OPUS_ROOT / "port/prepare_nsq.py"
     candidates = {}
     for name, options in (("cache", []), ("ram", ["--no-cache", "--l511g-ram"]),
                           ("cache_ram", ["--l511g-ram"]),

@@ -13,11 +13,9 @@ config ENABLE_TUYAOPEN_OPUS
         Automatically selected when Opus encoding or decoding is enabled on
         platforms without a prebuilt libopus.a.
 
-        When enabled, CMake checks the Opus sources under
-        src/third_party/libopus/upstream/ and downloads them if missing.
-        Downloading requires Git and network access on the build host.
-        Builds the portable fixed-point implementation with float APIs
-        disabled. Opus objects are included in the SDK tuyaopen archive.
+        Builds the portable fixed-point Opus implementation from the
+        src/third_party/opus/libopus submodule with float APIs disabled.
+        Opus objects are included in the SDK tuyaopen archive.
 
 config ENABLE_TUYAOPEN_OPUS_ARM_DSP
     bool "Use ARM DSP inline assembly for TuyaOpen Opus on ARMv7E-M"

@@ -1,65 +1,37 @@
 ##
 # @file CMakeLists.txt
-# @brief TuyaOpen fixed-point Opus library (downloaded from upstream xiph/opus)
+# @brief TuyaOpen fixed-point Opus library built from the libopus git submodule
 #/
 
 if (CONFIG_ENABLE_TUYAOPEN_OPUS)
-    set(TUYAOPEN_OPUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/upstream")
-    set(TUYAOPEN_OPUS_REPO "https://github.com/xiph/opus.git")
+    set(TUYAOPEN_OPUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libopus")
+    set(TUYAOPEN_OPUS_PORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/port")
     set(TUYAOPEN_OPUS_VERSION "v1.3.1")
 
-    # Check source files, not just the directory, to detect incomplete installs.
-    set(TUYAOPEN_OPUS_INSTALLED TRUE)
+    # Verify the libopus git submodule is initialized.
     foreach (opus_file
-            include/opus/opus.h
-            include/opus/opus_defines.h
-            include/opus/opus_types.h
+            include/opus.h
+            include/opus_defines.h
+            include/opus_types.h
             src/opus_encoder.c
             src/opus_decoder.c
             celt/celt_encoder.c
             silk/NSQ.c
             COPYING)
         if (NOT EXISTS "${TUYAOPEN_OPUS_DIR}/${opus_file}")
-            set(TUYAOPEN_OPUS_INSTALLED FALSE)
+            message(FATAL_ERROR
+                "TuyaOpen Opus submodule is missing (${TUYAOPEN_OPUS_DIR}/${opus_file}).\n"
+                "Run 'git submodule update --init src/third_party/opus/libopus' or 'tos.py check'.")
         endif()
     endforeach()
 
-    if (NOT TUYAOPEN_OPUS_INSTALLED)
-        find_package(Git REQUIRED)
-        set(TUYAOPEN_OPUS_DOWNLOAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/opus-download")
-        file(REMOVE_RECURSE "${TUYAOPEN_OPUS_DOWNLOAD_DIR}")
-
-        message(STATUS "Downloading TuyaOpen Opus ${TUYAOPEN_OPUS_VERSION}")
-        execute_process(
-            COMMAND "${CMAKE_COMMAND}" -E env GIT_TERMINAL_PROMPT=0
-                    "${GIT_EXECUTABLE}" clone --depth 1
-                    --branch "${TUYAOPEN_OPUS_VERSION}"
-                    "${TUYAOPEN_OPUS_REPO}" "${TUYAOPEN_OPUS_DOWNLOAD_DIR}"
-            RESULT_VARIABLE opus_download_result
-            ERROR_VARIABLE opus_download_error
-            TIMEOUT 300)
-        if (NOT opus_download_result STREQUAL "0")
-            file(REMOVE_RECURSE "${TUYAOPEN_OPUS_DOWNLOAD_DIR}")
-            message(FATAL_ERROR
-                "Failed to download TuyaOpen Opus: ${opus_download_result}\n"
-                "${opus_download_error}\n"
-                "Retry or disable CONFIG_ENABLE_TUYAOPEN_OPUS to use the platform libopus.a.")
-        endif()
-
-        # Keep the existing include/opus layout. Use CMake file operations for
-        # Windows, Linux and macOS; do not configure upstream's desktop build.
-        file(MAKE_DIRECTORY "${TUYAOPEN_OPUS_DIR}/include/opus")
-        file(COPY "${TUYAOPEN_OPUS_DOWNLOAD_DIR}/include/"
-             DESTINATION "${TUYAOPEN_OPUS_DIR}/include/opus"
-             FILES_MATCHING PATTERN "*.h")
-        file(COPY
-             "${TUYAOPEN_OPUS_DOWNLOAD_DIR}/src"
-             "${TUYAOPEN_OPUS_DOWNLOAD_DIR}/celt"
-             "${TUYAOPEN_OPUS_DOWNLOAD_DIR}/silk"
-             "${TUYAOPEN_OPUS_DOWNLOAD_DIR}/COPYING"
-             DESTINATION "${TUYAOPEN_OPUS_DIR}")
-        file(REMOVE_RECURSE "${TUYAOPEN_OPUS_DOWNLOAD_DIR}")
-    endif()
+    # Stage public headers under <build>/include/opus/ so callers using either
+    # #include "opus/opus.h" or #include "opus.h" work without mutating the submodule.
+    set(TUYAOPEN_OPUS_GEN_INC "${CMAKE_CURRENT_BINARY_DIR}/include")
+    file(MAKE_DIRECTORY "${TUYAOPEN_OPUS_GEN_INC}/opus")
+    file(COPY "${TUYAOPEN_OPUS_DIR}/include/"
+         DESTINATION "${TUYAOPEN_OPUS_GEN_INC}/opus"
+         FILES_MATCHING PATTERN "*.h")
 
     # Portable fixed-point sources, with optional compiler-checked ARM DSP arithmetic.
     file(GLOB OPUS_SOURCES
@@ -69,6 +41,7 @@ if (CONFIG_ENABLE_TUYAOPEN_OPUS)
          "${TUYAOPEN_OPUS_DIR}/silk/fixed/*.c")
     list(FILTER OPUS_SOURCES EXCLUDE REGEX
          "/(opus_demo|opus_compare|repacketizer_demo|opus_custom_demo|analysis|mlp|mlp_data)\\.c$")
+
     if (CONFIG_OPUS_BENCH_PROFILE)
         set(OPUS_PROFILE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/profile")
         if (NOT TOS_PYTHON)
@@ -91,8 +64,8 @@ if (CONFIG_ENABLE_TUYAOPEN_OPUS)
             list(APPEND OPUS_SOURCES "${OPUS_PROFILE_SOURCE}")
         endforeach()
     endif()
+
     if (CONFIG_ENABLE_TUYAOPEN_OPUS_NSQ_CACHE OR CONFIG_ENABLE_TUYAOPEN_OPUS_NSQ_RAM)
-        set(OPUS_NSQ_OPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/optimization")
         if (NOT TOS_PYTHON)
             message(FATAL_ERROR "NSQ candidate requires the SDK TOS_PYTHON interpreter")
         endif()
@@ -115,9 +88,9 @@ if (CONFIG_ENABLE_TUYAOPEN_OPUS)
             list(APPEND OPUS_NSQ_OPT_ARGS --l511g-ram)
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-            "${OPUS_NSQ_OPT_DIR}/prepare_nsq.py" "${TUYAOPEN_OPUS_DIR}/silk/NSQ.c")
+            "${TUYAOPEN_OPUS_PORT_DIR}/prepare_nsq.py" "${TUYAOPEN_OPUS_DIR}/silk/NSQ.c")
         execute_process(
-            COMMAND "${TOS_PYTHON}" "${OPUS_NSQ_OPT_DIR}/prepare_nsq.py"
+            COMMAND "${TOS_PYTHON}" "${TUYAOPEN_OPUS_PORT_DIR}/prepare_nsq.py"
                     --input "${OPUS_NSQ_OPT_INPUT}" --output "${OPUS_NSQ_OPT_SOURCE}" ${OPUS_NSQ_OPT_ARGS}
             RESULT_VARIABLE OPUS_NSQ_OPT_RESULT)
         if (NOT OPUS_NSQ_OPT_RESULT STREQUAL "0")
@@ -132,8 +105,8 @@ if (CONFIG_ENABLE_TUYAOPEN_OPUS)
         target_include_directories(tuyaopen_opus PRIVATE "${OPUS_PROFILE_DIR}")
     endif()
     target_include_directories(tuyaopen_opus BEFORE
-        PUBLIC "${TUYAOPEN_OPUS_DIR}/include"
-               "${TUYAOPEN_OPUS_DIR}/include/opus"
+        PUBLIC "${TUYAOPEN_OPUS_GEN_INC}"
+               "${TUYAOPEN_OPUS_DIR}/include"
         PRIVATE "${TUYAOPEN_OPUS_DIR}/src"
                 "${TUYAOPEN_OPUS_DIR}/celt"
                 "${TUYAOPEN_OPUS_DIR}/silk"
@@ -157,7 +130,7 @@ if (CONFIG_ENABLE_TUYAOPEN_OPUS)
             include(CheckCSourceCompiles)
             set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
             set(CMAKE_REQUIRED_INCLUDES
-                "${TUYAOPEN_OPUS_DIR}/include/opus" "${TUYAOPEN_OPUS_DIR}/celt"
+                "${TUYAOPEN_OPUS_DIR}/include" "${TUYAOPEN_OPUS_DIR}/celt"
                 "${TUYAOPEN_OPUS_DIR}/silk")
             set(CMAKE_REQUIRED_DEFINITIONS -DFIXED_POINT -DOPUS_ARM_INLINE_ASM -DOPUS_ARM_INLINE_EDSP)
             check_c_source_compiles("
@@ -177,12 +150,12 @@ if (CONFIG_ENABLE_TUYAOPEN_OPUS)
     endif()
 
     if (CONFIG_ENABLE_TUYAOPEN_OPUS_CORTEX_M3_MUL)
-        set(OPUS_M3_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/optimization/opus_cortex_m3_macros.h")
+        set(OPUS_M3_HEADER "${TUYAOPEN_OPUS_PORT_DIR}/opus_cortex_m3_macros.h")
         function(tuyaopen_opus_check_cortex_m3_mul)
             include(CheckCSourceCompiles)
             set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
             set(CMAKE_REQUIRED_INCLUDES
-                "${TUYAOPEN_OPUS_DIR}/include/opus" "${TUYAOPEN_OPUS_DIR}/celt"
+                "${TUYAOPEN_OPUS_DIR}/include" "${TUYAOPEN_OPUS_DIR}/celt"
                 "${TUYAOPEN_OPUS_DIR}/silk")
             set(CMAKE_REQUIRED_DEFINITIONS -DOPUS_BUILD -DFIXED_POINT)
             # Recheck when the candidate header changes, even on a warm build.
@@ -221,6 +194,6 @@ if (CONFIG_ENABLE_TUYAOPEN_OPUS)
     # SDK platform builds consume component objects through the tuyaopen archive.
     list(APPEND COMPONENT_LIBS tuyaopen_opus)
     set(COMPONENT_LIBS "${COMPONENT_LIBS}" PARENT_SCOPE)
-    list(APPEND COMPONENT_PUBINC "${TUYAOPEN_OPUS_DIR}/include" "${TUYAOPEN_OPUS_DIR}/include/opus")
+    list(APPEND COMPONENT_PUBINC "${TUYAOPEN_OPUS_GEN_INC}" "${TUYAOPEN_OPUS_DIR}/include")
     set(COMPONENT_PUBINC "${COMPONENT_PUBINC}" PARENT_SCOPE)
 endif()
