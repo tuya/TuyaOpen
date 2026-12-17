@@ -14,20 +14,29 @@ TuyaOpen is a cross-platform IoT SDK (C/C++) for smart hardware. It supports Tuy
 
 ### Environment setup
 
-Initialize the environment from repository root:
+Initialize the SDK environment from repository root using the script for your shell:
 
-```bash
-cd /workspace && . ./export.sh
-```
+- **Linux / macOS / WSL (`bash` / `zsh` / POSIX `sh`)** — must be *sourced* (not executed as `./export.sh`):
+  ```bash
+  cd /workspace && . ./export.sh
+  ```
+- **Windows PowerShell 5.1+** — must be *dot-sourced* into the current session:
+  ```powershell
+  . .\export.ps1
+  ```
+- **Windows CMD** — run `export.bat` (delegates `uv`/Python/venv setup to `export.ps1` and opens an interactive `cmd` shell with `tos.py` and `deactivate` aliases; in non-interactive automation, prefer PowerShell `. .\export.ps1` or calling `.venv\Scripts\python.exe tos.py` directly).
 
-What this does:
-- Creates or reuses `.venv/`
-- Syncs Python dependencies via `uv sync` (`pyproject.toml` + `uv.lock`)
-- Runs `tos.py prepare` to install SDK host tools (on Windows, GNU Make goes under `.tools/make/<version>/`; downloads are cached under `.tools/archives/`)
-- Exports `OPEN_SDK_ROOT`, `OPEN_SDK_PYTHON`, and `OPEN_SDK_PIP` on all platforms; on Windows, also exports `OPEN_SDK_MAKE_BIN` and `OPEN_SDK_MAKE` after `tos.py prepare` installs GNU Make
-- Makes `tos.py` available in the current shell
+What the export scripts do:
+- Bootstrap `uv` under `.tools/uv/<version>/` and install Python (`3.12.13`) under `.tools/python/<version>/`
+- Create or reuse `.venv/` and sync Python dependencies via `uv sync --frozen` (`pyproject.toml` + `uv.lock`)
+- Run `tos.py prepare` to install SDK host tools (on Windows, GNU Make goes under `.tools/make/<version>/`; downloads are cached under `.tools/archives/`)
+- Export `OPEN_SDK_ROOT`, `OPEN_SDK_UV`, `OPEN_SDK_PYTHON`, and `OPEN_SDK_PIP` on all platforms; on Windows, also export `OPEN_SDK_MAKE_BIN` and `OPEN_SDK_MAKE` after `tos.py prepare` installs GNU Make
+- Add the repo root and `.venv` to `PATH` so `tos.py` and `deactivate` are available in the current shell
 
-On Windows, after `export.ps1` / `export.bat`, you can also run `tos.py prepare` manually to retry host-tool setup.
+When to run (and when to skip):
+- **Run once** on a fresh clone (when `.venv/` does not exist yet), after `pyproject.toml` or `uv.lock` changes, or in any new interactive shell before running bare `tos.py`.
+- **In stateless agent commands** (where each command starts a fresh shell): either source `. ./export.sh` (or `. .\export.ps1`) in the **same command** before `tos.py`, or — when `.venv/` is already initialized — invoke `<repo>/.venv/bin/python <repo>/tos.py ...` (Windows: `.venv\Scripts\python.exe tos.py ...`) directly to skip redundant `uv sync` / `tos.py prepare` checks.
+- **Re-sourcing & overrides**: re-sourcing is safe to repair an environment; on Windows you can also run `tos.py prepare` manually to retry host-tool setup. Note `export.ps1` clears `.cache` on each source. Set `TUYAOPEN_EXPORT_VERBOSE=1` for full diagnostics, or `TUYAOPEN_CN_DOWNLOAD=1|0` / `OPEN_COUNTRY_CODE=China|Other` before sourcing to force download mirrors.
 
 ### Export progress protocol (IDE)
 
