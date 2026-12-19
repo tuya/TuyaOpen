@@ -7,7 +7,7 @@ platforms:
 - name: LINUX
   repo: https://github.com/tuya/TuyaOpen-ubuntu
   branch: platform_ubuntu
-  commit: 47acd27cbbbb0ac9718b2711eb6309d84a8be1a2
+  commit: e2611a21b01e64d2db440fb8f413b43544e91de1
 
 - name: T5AI
   repo: https://github.com/tuya/TuyaOpen-T5AI
