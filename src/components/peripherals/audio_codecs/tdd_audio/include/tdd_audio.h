@@ -39,6 +39,7 @@ extern "C" {
 typedef struct {
     uint8_t aec_enable;
     TKL_AI_CHN_E ai_chn;
+    int card;
     TKL_AUDIO_SAMPLE_E sample_rate;
     TKL_AUDIO_DATABITS_E data_bits;
     TKL_AUDIO_CHANNEL_E channel;
