@@ -1,8 +1,7 @@
 name: TuyaOpen CI - SDK Maintenance
 run-name: SDK ${{ inputs.mode || 'update' }}
 on:
-  schedule:
-    - cron: '0 17 * * *' # 01:00 Asia/Shanghai
+  # Scheduled daily at 01:00 Asia/Shanghai via local CI scheduler (workflow_dispatch)
   workflow_dispatch:
     inputs:
       mode:

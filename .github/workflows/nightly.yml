@@ -2,8 +2,7 @@ name: TuyaOpen CI - Nightly
 run-name: "${{ inputs.report_run_id && format('Nightly evidence #{0}', inputs.report_run_id) || 'Nightly submission' }}"
 
 on:
-  schedule:
-    - cron: '0 18 * * *' # 02:00 Asia/Shanghai; GitHub cron uses UTC
+  # Scheduled daily at 02:00 Asia/Shanghai via local CI scheduler (workflow_dispatch)
   workflow_dispatch:
     inputs:
       report_run_id:
@@ -21,8 +20,7 @@ jobs:
     name: Quick nightly submission
     if: >-
       github.repository == 'tuya/TuyaOpen' && github.ref == 'refs/heads/master' &&
-      (github.event_name == 'schedule' ||
-       (github.event_name == 'workflow_dispatch' && inputs.report_run_id == ''))
+      github.event_name == 'workflow_dispatch' && inputs.report_run_id == ''
     runs-on: [tuyaopen-ci-events, linux, x64]
     timeout-minutes: 5
     steps:
