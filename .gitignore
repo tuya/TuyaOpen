@@ -91,7 +91,6 @@ boards/GD32H77X/*/tmp/
 /GD32H779I*SCHEMATIC*.pdf
 /boards/GD32H77X/DS-*.pdf
 /boards/GD32H77X/doc/
-/boards/GD32H77X/GD32H779I_DESK_BUDDY/doc/
 /boards/GD32/LCKFB_GD32VW553/LCKFB_GD32VW553.pdf
 
 # Local-only documentation workspace

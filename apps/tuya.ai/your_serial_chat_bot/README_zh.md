@@ -80,34 +80,6 @@
 3. 向设备发送文本消息
 4. 接收设备返回的AI响应
 
-## GD32H779I Desk Buddy 新板（2026-11-16 原理图）
-
-在应用目录执行 `tos.py config choice -c GD32H779I_DESK_BUDDY.config`，再执行
-`tos.py build`。硬件路由保存在板级 `platform_config/gd32h77x.config`。
-该配置保留产品 PID，关闭显示、双摄、触摸、编码器和运动传感器，先验证串口 AI。
-
-日志与 AI 聊天共用 USART0：PF4 TX、PF5 RX，对应 CH9114 通道 1，115200 8N1。
-发送 UTF-8 文本，以 CR 或 LF 结束；AI 回复与日志会在同一串口出现。
-TY1 使用硬件 SPI1：PC3 SCK、PC2 MISO、PC1 MOSI、PC0 CS，PH10 控制 TY1 PU。
-采用 DMA/IRQ 传输，运行 256 字节 CS_ONLY v2 AT 协议。
-固件启动早期拉高 PC13，保持板上电源。
-
-配套 VW553 固件使用 CS_ONLY v2，无 READY 引脚；PA2 SCK、PA5 MISO、PA4 MOSI、
-PA3 CS。H779 控制台使用 CH9114 `if02`，VW553 ROM ISP 和控制线使用 `if06`。
-`ttyACM*` 每次插拔都可能变化，换板或换集线器后 by-id 中的 USB 序列号也会变化。
-应动态枚举 `/dev/serial/by-id/usb-wch.cn_USB_Quad_Serial_*-if02` 和 `*-if06`；
-`if02` / `if06` 只表示 CH9114 的接口角色，不是板卡身份。多板同时接入时必须按当前
-USB 序列号或物理端口选择目标设备，并用 ISP 握手/芯片 ID 复核，不能写死 `ttyACM*`
-或某个序列号。
-可先烧录 `switch_demo` 的 Desk Buddy 配置，在 H77 上通过现有 `tal_cli` 命令
-`auth <UUID> <KEY> 0` 将授权写入 KV，再烧录本工程。烧录须保留 KV 分区。
-聊天工程不启动 CLI 接收任务，避免两者争用串口；无需将密钥写进源代码。
-Desk Buddy 共用 NRST 时启用 `ENABLE_GD32H77X_AT_SHARED_RESET`，禁止模块独立硬复位。
-构建时需指定 `VW553_GATEWAY_LOG_UART=UART2`、`VW553_GATEWAY_TRANSPORT=SPI`、
-`VW553_GATEWAY_SPI_CS_ONLY=ON`、`VW553_GATEWAY_SPI_DESK_BUDDY_PINS=ON`。
-DSP 实际连接 H779 UART3 PD1 TX / PD0 RX、PA15 复位；本聊天配置暂不启用 DSP。
-TY1 PB15/PA8 仅作备用连接。新板固件编译通过后仍需实板验证供电、串口和联网。
-
 ## GD32H779V START + VW553（SPI）
 
 在应用目录中执行：
@@ -150,7 +122,6 @@ TLS 握手；原来的 4096 字节在该平台实测触发任务栈溢出检查�
 TCP_NODELAY 与 keepalive 由双端 `AT+CIPTCPOPT` 实现，连接前缓存参数，
 连接后写入 VW553 的 lwIP socket 并读回确认；已有连接也可修改或禁用
 keepalive。参数设置失败会报错并中止连接，不再跳过“不支持”错误。
-需配套 [Desk Buddy 当前 VW553 固件](../../../boards/GD32H77X/GD32H779I_DESK_BUDDY/firmware/vw553/README.md)。
 
 2026-11-16 START 实板验证：AI 服务 TLS 握手、认证、进入 RUNNING 状态和
 会话创建均成功。UART0 文本经 CH340 发送后，本地可见 `user:`、情绪和

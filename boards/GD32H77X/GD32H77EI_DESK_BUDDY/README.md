@@ -1,7 +1,6 @@
 # GD32H77EI Desk Buddy
 
-板型 `GD32H77EI_DESK_BUDDY`，主控 `GD32H77EIW`，是
-`GD32H779I_DESK_BUDDY` 的主控升级版本。
+板型 `GD32H77EI_DESK_BUDDY`，主控 `GD32H77EIW`。
 
 ## 当前状态
 
@@ -11,11 +10,8 @@
 - PSRAM 使用 `APS6408L-3OBM-BA`，已接入八线 OSPI0 / OSPIM Port0、
   DQS、IO0~IO7、PB1 硬件复位和 `APS6408L-3OBM` profile。
 - PA15 实物飞线连接 CI3422 PC1 `CI_WAKEUP`，不再按原理图/IO 表中的
-  `CI_RST` 使用；板级保持当前 779 Desk Buddy 的 SPK flow 语义。
-- `GD32H77EIW` 使用直接启动布局：完整中断向量表位于 `0x08000000`，
-  `VTOR` 也指向 `0x08000000`；H779 仍保留原来的 `0x08010000` 应用向量布局。
-- `GD32H77EIW` 使用板级 CNVM+ECNVM 覆盖布局，`switch_demo` 已构建通过，
-  构建报告中的 `vector_address` 为 `0x08000000`。
+  `CI_RST` 使用；PA15 作为扬声器流控输入。
+- 使用芯片默认 CNVM+ECNVM 布局，引导入口为 `0x08000000`，应用向量表位于 `0x08010000`。
 - PSRAM mapped 读写和 AT payload 池已实板验证；BLE 配网、Wi-Fi、MQTT/AI TLS、
   语音上下行已通过。
 - VW553 必须使用匹配的 CS_ONLY v2 固件。构建时不能只传 transport，应使用

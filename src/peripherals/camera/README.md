@@ -71,7 +71,7 @@ if (rt == OPRT_OK) {
 ```powershell
 . .\export.ps1
 Set-Location examples/peripherals/camera/snapshot
-tos.py config choice -c GD32H779I_DESK_BUDDY.config
+tos.py config choice -c GD32H77EI_DESK_BUDDY.config
 tos.py build
 ```
 

@@ -1,6 +1,6 @@
 # Desk Buddy CI3422 音频桥固件
 
-当前文件：`ci3422_tuya_voice_uart_1.0.0.bin`。
+当前文件：`CI3422_TUYA_VOICE_POWER_1.1.11.bin`。
 
 该固件运行在 CI3422，负责 H779 与本地麦克风/喇叭之间的 Tuya UART 音频桥：
 
@@ -9,7 +9,7 @@ CI3422 MIC PCM -> H779 录音
 H779 MP3/PCM -> CI3422 解码播放
 ```
 
-未发布阶段固件版本统一为 `1.0.0`。
+镜像内嵌标识为 `SDK116 POWER 1.1.11`。以下音频和流控参数为板级接口参考，尚未在本版本上实测。
 
 ## 音频流控
 
@@ -34,8 +34,7 @@ H779 的 PA15 不再连接/控制 CI3422 复位。CI3422 PC1 也不再复用为 
 
 ```text
 Project: ci3422_tuya_voice_uart
-Firmware version: 1.0.0
-Firmware format: v2
+Firmware version: 1.1.11
 UART: UART2 PB1/PB2, 1000000 8N1
 Capture: PCM 16000 Hz / 16-bit / mono
 Playback: MP3 passthrough + PCM, 1024-byte SPK packets
@@ -45,22 +44,16 @@ ASR/DNN: disabled
 
 ## 文件信息
 
-- 编译时间：`2026-11-24 20:26:51`
-- 文件大小：1,032,071 字节
-- SHA-256：`f3ad61fe716f962ec47a6395eb102f26ced27aa04c5b1b9caeb2f269fc44cfb6`
+- 编译时间：`2026-12-14 18:11:17`
+- 文件大小：1,027,975 字节
+- SHA-256：`bc78663130192343c4a4553e61d267edb1775f06a8f3c22ab3b4bae8f9fe79ba`
 
 ## 烧录
 
-CI3422 SDK 工程：
+先在本目录执行 `sha256sum -c SHA256SUMS`，再通过 CI3422 SDK 的 DFU 流程烧录本目录中的完整固件。H77 端应使用支持 SPK 流控的固件。
 
-```text
-/home/share/samba/CI14LP_SDK_ASR_Offline_V1.0.28/projects/ci3422_tuya_voice_uart
-```
-
-使用该工程的 CI3422 DFU 流程烧录本目录中的完整固件。H779 端必须同时使用包含 SPK flow-control 支持的固件。
-
-## 验证
+## 历史验证记录（仅适用于 1.0.0）
 
 - 两端代码编译通过，CI3422 使用 UART 接收缓冲水位流控和播放器阻塞背压。
 - 2026-11-25 已完成流控硬件实机验证：三次音频播放日志中共记录 590 次 PA15 低电平流控事件和 588 次完整恢复，恢复等待 92–593 ms，`SPK ring drop=0`、流控超时=0。
-- 之前的 MP3/PCM 收发、MIC 上行、音量和功放静音验证记录仍有效。
+- 之前的 MP3/PCM 收发、MIC 上行、音量和功放静音验证记录仅供参考。

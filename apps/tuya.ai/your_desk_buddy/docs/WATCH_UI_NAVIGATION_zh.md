@@ -1,6 +1,6 @@
 # H77E Desk Buddy Watch UI 页面切换
 
-`your_desk_buddy 1.0.1` 使用 H779I 版 Watch UI 和 LVGL v9。开机依次播放两段启动 GIF，然后进入主页。主页默认显示大时钟和日期，下滑切换到居中的 GIF，再下滑切回。三种主页形态都显示顶部状态栏。有效时间来自 RTC 或云端同步。取得有效时间前，时钟显示 `00:00`，日期显示 `----年 --月--日`。[页面路由](../src/ui/ui_app.c) · [主页](../src/ui/pages/ui_home.c) · [状态栏](../src/ui/components/ui_status_bar.c)
+`your_desk_buddy 1.0.1` 使用 Watch UI 和 LVGL v9。开机依次播放两段启动 GIF，然后进入主页。主页默认显示大时钟和日期，下滑切换到居中的 GIF，再下滑切回。三种主页形态都显示顶部状态栏。有效时间来自 RTC 或云端同步。取得有效时间前，时钟显示 `00:00`，日期显示 `----年 --月--日`。[页面路由](../src/ui/ui_app.c) · [主页](../src/ui/pages/ui_home.c) · [状态栏](../src/ui/components/ui_status_bar.c)
 
 [360 × 360 LVGL 模拟渲染预览](WATCH_UI_PREVIEW.png)
 

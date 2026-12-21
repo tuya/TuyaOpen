@@ -18,11 +18,6 @@
 tos.py config choice -c GD32H77EI_DESK_BUDDY.config
 tos.py build
 tos.py flash
-
-# H779 / APS6404L
-tos.py config choice -c GD32H779I_DESK_BUDDY.config
-tos.py build
-tos.py flash
 ```
 
 SWD 变量：

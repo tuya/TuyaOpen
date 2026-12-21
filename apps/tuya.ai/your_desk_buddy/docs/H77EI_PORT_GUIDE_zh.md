@@ -75,7 +75,7 @@ tos.py build
 | 层级 | 核对内容 |
 | --- | --- |
 | 应用 | `apps/tuya.ai/your_desk_buddy/src/ui/` 是 Watch UI。应用 CMake 注册页面、字体和 GIF，`desk_buddy_ui.c` 处理编码器、状态栏和页面事件，`desk_buddy_camera.c` 接预览、拍照和识图 |
-| H77EI 板级 | `boards/GD32H77X/GD32H77EI_DESK_BUDDY/` 管理板型、Flash 分区、PSRAM 和平台参数，Watch 构建使用 H77EI 目录内的板级实现，不引用 H779I 板级代码 |
+| H77EI 板级 | `boards/GD32H77X/GD32H77EI_DESK_BUDDY/` 管理板型、Flash 分区、PSRAM 和平台参数，Watch 构建使用 H77EI 目录内的板级实现 |
 | 显示与触摸 | ST77916 走 SPI3/QSPI，单线命令、四线像素，360 × 360 RGB565、0°、局部双缓冲。CST816x 走 I²C2，PH4 下降沿唤醒触摸任务 |
 | 共享 I²C2 | PH7 / PH8，100 kHz。CST816x `0x15`、SC7A20 `0x19`、PCF8563 `0x51`。SC7A20 使用 PF12 上升沿、10 Hz、±2 g，编码器 PB12 与 PF12 共用 EXTI12，因此编码器采用轮询 |
 | 摄像头与识图 | OV5640 默认 CN4。320 × 240 YUV422 采集，两块 256 × 192 RGB565 预览缓冲。每次快门生成一张 JPEG，联网时提交云端，PSRAM 相册最多保留 10 张 |

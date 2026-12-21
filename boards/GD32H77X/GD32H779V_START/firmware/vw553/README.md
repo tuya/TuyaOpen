@@ -13,7 +13,7 @@ firmware/vw553/
 └── spi/
 ```
 
-Desk Buddy 新板请使用 [Desk Buddy TY1 固件](../../../GD32H779I_DESK_BUDDY/firmware/vw553/README.md)。
+Desk Buddy 新板请使用 [Desk Buddy TY1 固件](../../../GD32H77EI_DESK_BUDDY/firmware/vw553/README.md)。
 
 ## 当前稳定版本
 

@@ -8,7 +8,7 @@
 boards/GD32H77X/
 ├── Kconfig                    # 平台族公共配置入口
 ├── config/                    # config choice 使用的板型选择片段
-│   ├── GD32H779I_DESK_BUDDY.config
+│   ├── GD32H77EI_DESK_BUDDY.config
 │   └── GD32H779V.config
 └── <BOARD>/
     ├── Kconfig                # 必须留在板级根目录，框架入口
@@ -43,9 +43,7 @@ boards/GD32H77X/
 
 ### 可选配置
 
-- `partitions.csv` 可省略并使用芯片默认分区。`GD32H779I_DESK_BUDDY` 不保留板级
-  分区覆盖，直接使用 `GD32H779IW` 与 H779VW 对齐的 CNVM+ECNVM 默认布局。外置
-  OSPI 仅通过 `partitions.csv` 和 `ospi_profiles.csv` 描述，不再维护独立设备表。
+- `partitions.csv` 可省略并使用芯片默认分区。外置 OSPI 仅通过 `partitions.csv` 和 `ospi_profiles.csv` 描述，不再维护独立设备表。
 - `ospi_profiles.csv` 只在外置 OSPI 且使用 UART ROM-ISP 时需要。
 - 烧录后端由 `ENABLE_GD32H77X_FLASH_BACKEND_*` choice 管理，不使用 `flash.cfg`。芯片默认来自 `platform/GD32H77X/gd32h77x_os/chips/<canonical_variant>/<canonical_variant>.config`，板级差异写入可选的 `platform_config/gd32h77x.config`。target 和 SWD target 从 `CHIP_CHOICE` 对应的 canonical chip 自动生成。
 - SWD Pack 路径和 probe ID 属于主机运行环境，使用 `GD32H77X_DFP_PACK` 与 `tos.py flash -p`，不写入板级配置。
@@ -174,35 +172,12 @@ platform/GD32H77X/Kconfig
 
 | 板卡 | 芯片 | 控制台 | VW553 | 主要布局 | 默认烧录 |
 |---|---|---|---|---|---|
-| `GD32H779I_DESK_BUDDY` | `GD32H779IW` | USART0，PF4/PF5，AF4 | SPI1，PC3/PC2/PC1/PC0，PH10 reset | 使用 `GD32H779IW` 芯片默认布局，KV 位于 ECNVM 末尾 | DFU（CNVM+ECNVM） |
+| `GD32H77EI_DESK_BUDDY` | `GD32H77EIW` | USART0，PF4/PF5，AF4 | SPI1，PC3/PC2/PC1/PC0，PH10 reset | 使用 `GD32H77EIW` 芯片默认布局，KV 位于 ECNVM 末尾 | SWD（CNVM+ECNVM） |
 | `GD32H779V_START` | `GD32H779VW` | USART5，PC6/PC7，AF7 | UART4，PB13/PB12，AF14，NRST PC5 | 使用 `GD32H779VW` 芯片默认布局，KV 位于 ECNVM 末尾 | SWD |
 
 `GD32H779V_START` 的 PA9 无法输出 USART0 TX。板级 `board_register_hardware()`
 将该板的 UART0 路由改为 PB6 TX、PB7 RX（AF7），外接聊天串口应使用
 JP4-33/JP5-17，不要再连接 PA9/PA10。
-
-### GD32H779I_DESK_BUDDY bring-up
-
-板级文件与资料入口见 [Desk Buddy README](GD32H779I_DESK_BUDDY/README.md)。
-
-选择板型并构建：
-
-```bash
-cd <应用目录>
-tos.py config choice -c GD32H779I_DESK_BUDDY.config
-tos.py build
-```
-
-把 BOOT 拉高并复位，确认枚举到 `28e9:0189` 后执行：
-
-```bash
-tos.py flash
-```
-
-当前板级没有 `partitions.csv` 覆盖，直接使用 `GD32H779IW` 的默认
-CNVM+ECNVM 布局。DFU bridge 会先按 4 KiB 页擦写并回读 ECNVM `ecnvm_code`，
-成功后再按 64 KiB 扇区擦写并回读 CNVM boot+primary；不会写 ECNVM 末尾的 KV、
-授权或校准区。完整 QIO 固件可直接执行 `tos.py flash`。
 
 ## 生成文件
 
