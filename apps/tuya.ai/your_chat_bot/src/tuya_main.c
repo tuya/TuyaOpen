@@ -348,7 +348,9 @@ void user_main(void)
     /* Register before the cloud connection so OTA commands reach the platform. */
     tal_ota_register_cbs(&s_ota_cbs);
 
+#if !BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
     reset_netconfig_start();
+#endif
 
     if (OPRT_OK != tuya_authorize_read(&license)) {
         license.uuid    = TUYA_OPENSDK_UUID;
@@ -417,7 +419,9 @@ void user_main(void)
     tkl_wifi_set_lp_mode(0, 0);
 #endif
 
+#if !BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
     reset_netconfig_check();
+#endif
 
     for (;;) {
         /* Loop to receive packets, and handles client keepalive */

@@ -22,6 +22,9 @@
 #include "ai_ui_chat_guided_wechat.h"
 #include "guided_wechat_locale.h"
 #include "guided_wechat_state.h"
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+#include "a100_setup.h"
+#endif
 
 extern void ai_chat_ui_refresh_locale(void);
 
@@ -31,7 +34,14 @@ extern void ai_chat_ui_refresh_locale(void);
 #define GUIDED_MUTED          0x71757A
 #define GUIDED_BORDER         0xE2E5E9
 #define GUIDED_DANGER         0xD94248
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+// Keep the official full-screen background. Inset controls along the round bezel.
+#define GUIDED_HEADER_HEIGHT  60
+#define GUIDED_STEP_PITCH     108
+#else
 #define GUIDED_HEADER_HEIGHT  44
+#define GUIDED_STEP_PITCH     (LV_HOR_RES / 3)
+#endif
 #define GUIDED_STEPPER_HEIGHT 64
 #define GUIDED_STEPPER_CIRCLE 28
 #define GUIDED_STEPPER_LINE   4
@@ -97,7 +107,11 @@ static void __action_cb(lv_event_t *event);
 static bool __setup_complete(void)
 {
     guided_wechat_state_read(&sg_ui.state);
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+    return a100_setup_complete(&sg_ui.state);
+#else
     return sg_ui.state.link_up && sg_ui.state.activated && sg_ui.state.cloud_online;
+#endif
 }
 
 static uint8_t __guide_step(guided_page_t page)
@@ -131,8 +145,13 @@ static bool __enter_chat(void)
     }
 
     lv_obj_add_flag(sg_ui.overlay, LV_OBJ_FLAG_HIDDEN);
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+    lv_obj_add_flag(sg_ui.menu_button, LV_OBJ_FLAG_HIDDEN);
+    a100_setup_unlock();
+#else
     lv_obj_clear_flag(sg_ui.menu_button, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(sg_ui.menu_button);
+#endif
     return true;
 }
 
@@ -237,9 +256,9 @@ static void __make_stepper(uint8_t current_step)
 
     for (i = 0; i < GUIDED_STEP_COUNT - 1; i++) {
         lv_obj_t *line = lv_obj_create(stepper);
-        lv_obj_set_size(line, LV_HOR_RES / 3 - GUIDED_STEPPER_CIRCLE, GUIDED_STEPPER_LINE);
+        lv_obj_set_size(line, GUIDED_STEP_PITCH - GUIDED_STEPPER_CIRCLE, GUIDED_STEPPER_LINE);
         lv_obj_align(line, LV_ALIGN_TOP_MID,
-                     i == 0 ? -(LV_HOR_RES / 6) : (LV_HOR_RES / 6), 19);
+                     i == 0 ? -(GUIDED_STEP_PITCH / 2) : (GUIDED_STEP_PITCH / 2), 19);
         lv_obj_set_style_pad_all(line, 0, 0);
         lv_obj_set_style_radius(line, GUIDED_STEPPER_LINE / 2, 0);
         lv_obj_set_style_border_width(line, 0, 0);
@@ -257,7 +276,7 @@ static void __make_stepper(uint8_t current_step)
         bool completed = current_step > (uint8_t)i;
 
         lv_obj_set_size(circle, GUIDED_STEPPER_CIRCLE, GUIDED_STEPPER_CIRCLE);
-        lv_obj_align(circle, LV_ALIGN_TOP_MID, (i - 1) * (LV_HOR_RES / 3), 7);
+        lv_obj_align(circle, LV_ALIGN_TOP_MID, (i - 1) * (GUIDED_STEP_PITCH), 7);
         lv_obj_set_style_pad_all(circle, 0, 0);
         lv_obj_set_style_radius(circle, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_width(circle, completed ? 0 : 1, 0);
@@ -279,7 +298,7 @@ static void __make_stepper(uint8_t current_step)
                             (void *)(uintptr_t)(GUIDED_ACTION_STEP_LANGUAGE + i));
 
         lv_obj_t *name = lv_label_create(stepper);
-        lv_obj_set_width(name, LV_HOR_RES / 3);
+        lv_obj_set_width(name, GUIDED_STEP_PITCH);
         lv_obj_set_height(name, LV_SIZE_CONTENT);
         __set_text_font(name);
         lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
@@ -289,7 +308,7 @@ static void __make_stepper(uint8_t current_step)
                                     0);
         lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
         lv_label_set_text(name, step_names[i]);
-        lv_obj_align(name, LV_ALIGN_TOP_MID, (i - 1) * (LV_HOR_RES / 3), 39);
+        lv_obj_align(name, LV_ALIGN_TOP_MID, (i - 1) * (GUIDED_STEP_PITCH), 39);
     }
 }
 
@@ -509,6 +528,10 @@ static lv_obj_t *__begin_page(const char *title, bool allow_back)
     lv_obj_set_style_bg_color(header, lv_color_hex(GUIDED_GREEN), 0);
     lv_obj_clear_flag(header, LV_OBJ_FLAG_SCROLLABLE);
 
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+    lv_obj_set_style_pad_top(header, 20, 0);
+    lv_obj_set_style_pad_hor(header, 88, 0);
+#endif
     if (allow_back) {
         lv_obj_t *back = lv_btn_create(header);
         lv_obj_t *back_label;
@@ -562,7 +585,14 @@ static lv_obj_t *__begin_page(const char *title, bool allow_back)
     lv_obj_set_style_bg_color(body, lv_color_hex(GUIDED_BG), 0);
     lv_obj_set_style_border_width(body, 0, 0);
     lv_obj_set_style_radius(body, 0, 0);
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+    // Allow the last action to scroll above the lower arc.
+    lv_obj_set_style_pad_hor(body, 24, 0);
+    lv_obj_set_style_pad_top(body, 10, 0);
+    lv_obj_set_style_pad_bottom(body, 66, 0);
+#else
     lv_obj_set_style_pad_all(body, 14, 0);
+#endif
     lv_obj_set_style_pad_row(body, 12, 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
@@ -877,6 +907,18 @@ static void __refresh_cb(lv_timer_t *timer)
     (void)timer;
 
     guided_wechat_state_read(&next);
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+    // A phone may finish binding on any guide page, even before the next refresh.
+    if (lv_obj_has_flag(sg_ui.overlay, LV_OBJ_FLAG_HIDDEN)) {
+        if (a100_controls_enabled()) return;
+        __show_page(GUIDED_PAGE_NETWORK, GUIDED_PAGE_AUTH_READY);
+        return;
+    }
+    if (!sg_ui.reset_pending && a100_setup_complete(&next)) {
+        __enter_chat();
+        return;
+    }
+#endif
     if (guided_wechat_state_equal(&next, &sg_ui.state)) {
         return;
     }

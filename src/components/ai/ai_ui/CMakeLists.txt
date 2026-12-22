@@ -23,7 +23,16 @@ elseif (CONFIG_ENABLE_AI_CHAT_GUI_OLED STREQUAL "y")
     file(GLOB OLED_SRCS ${MODULE_PATH}/src/oled/*.c)
     list(APPEND LIB_SRCS ${OLED_SRCS})
 elseif (CONFIG_ENABLE_AI_CHAT_GUI_GUIDED_WECHAT STREQUAL "y")
-    file(GLOB GUIDED_WECHAT_SRCS CONFIGURE_DEPENDS ${MODULE_PATH}/src/guided_wechat/*.c)
+    if (CONFIG_BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855 STREQUAL "y")
+        file(GLOB GUIDED_WECHAT_SRCS CONFIGURE_DEPENDS ${MODULE_PATH}/src/a100/*.c)
+        list(APPEND GUIDED_WECHAT_SRCS
+            ${MODULE_PATH}/src/guided_wechat/ai_ui_locale.c
+            ${MODULE_PATH}/src/guided_wechat/guided_wechat_locale.c
+            ${MODULE_PATH}/src/guided_wechat/guided_wechat_state.c
+            ${MODULE_PATH}/src/guided_wechat/ai_ui_chat_guided_wechat.c)
+    else()
+        file(GLOB GUIDED_WECHAT_SRCS CONFIGURE_DEPENDS ${MODULE_PATH}/src/guided_wechat/*.c)
+    endif()
     list(APPEND LIB_SRCS ${GUIDED_WECHAT_SRCS})
 endif()
 
