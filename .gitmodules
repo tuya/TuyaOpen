@@ -7,3 +7,6 @@
 	path = tuyaopen-core
 	url = https://github.com/tuya/TuyaOpen-Core.git
 	branch = develop/p2p
+[submodule "src/third_party/opus/libopus"]
+	path = src/third_party/opus/libopus
+	url = https://github.com/xiph/opus.git

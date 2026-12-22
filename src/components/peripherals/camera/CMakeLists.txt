@@ -15,13 +15,21 @@ file(GLOB_RECURSE camera_srcs "${MODULE_PATH}/tdl_camera/src/*.c")
 
 if (CONFIG_ENABLE_DVP STREQUAL "y")
     file(GLOB_RECURSE tdd_camera_dvp_srcs "${MODULE_PATH}/tdd_camera/src/dvp/*.c")
+    file(GLOB_RECURSE tdd_camera_spi_srcs "${MODULE_PATH}/tdd_camera/src/spi/*.c")
 endif()
 
 if (CONFIG_ENABLE_UVC STREQUAL "y")
     file(GLOB_RECURSE tdd_camera_uvc_srcs "${MODULE_PATH}/tdd_camera/src/uvc/*.c")
 endif()
 
-set(LIB_SRCS ${camera_srcs} ${tdd_camera_dvp_srcs} ${tdd_camera_uvc_srcs})
+if (CONFIG_ENABLE_MIPI_CSI STREQUAL "y")
+    file(GLOB_RECURSE tdd_camera_mipi_srcs "${MODULE_PATH}/tdd_camera/src/mipi/*.c")
+    if(EXISTS ${PLATFORM_TKL_ROOT}/mipi)
+        list(APPEND LIB_PRIVATE_INC ${PLATFORM_TKL_ROOT}/mipi)
+    endif()
+endif()
+
+set(LIB_SRCS ${camera_srcs} ${tdd_camera_dvp_srcs} ${tdd_camera_spi_srcs} ${tdd_camera_uvc_srcs} ${tdd_camera_mipi_srcs})
 
 # LIB_PUBLIC_INC
 set(LIB_PUBLIC_INC 

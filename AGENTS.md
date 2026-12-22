@@ -14,20 +14,29 @@ TuyaOpen is a cross-platform IoT SDK (C/C++) for smart hardware. It supports Tuy
 
 ### Environment setup
 
-Initialize the environment from repository root:
+Initialize the SDK environment from repository root using the script for your shell:
 
-```bash
-cd /workspace && . ./export.sh
-```
+- **Linux / macOS / WSL (`bash` / `zsh` / POSIX `sh`)** — must be *sourced* (not executed as `./export.sh`):
+  ```bash
+  cd /workspace && . ./export.sh
+  ```
+- **Windows PowerShell 5.1+** — must be *dot-sourced* into the current session:
+  ```powershell
+  . .\export.ps1
+  ```
+- **Windows CMD** — run `export.bat` (delegates `uv`/Python/venv setup to `export.ps1` and opens an interactive `cmd` shell with `tos.py` and `deactivate` aliases; in non-interactive automation, prefer PowerShell `. .\export.ps1` or calling `.venv\Scripts\python.exe tos.py` directly).
 
-What this does:
-- Creates or reuses `.venv/`
-- Syncs Python dependencies via `uv sync` (`pyproject.toml` + `uv.lock`)
-- Runs `tos.py prepare` to install SDK host tools (on Windows, GNU Make goes under `.tools/make/<version>/`; downloads are cached under `.tools/archives/`)
-- Exports `OPEN_SDK_ROOT`, `OPEN_SDK_PYTHON`, and `OPEN_SDK_PIP` on all platforms; on Windows, also exports `OPEN_SDK_MAKE_BIN` and `OPEN_SDK_MAKE` after `tos.py prepare` installs GNU Make
-- Makes `tos.py` available in the current shell
+What the export scripts do:
+- Bootstrap `uv` under `.tools/uv/<version>/` and install Python (`3.12.13`) under `.tools/python/<version>/`
+- Create or reuse `.venv/` and sync Python dependencies via `uv sync --frozen` (`pyproject.toml` + `uv.lock`)
+- Run `tos.py prepare` to install SDK host tools (on Windows, GNU Make goes under `.tools/make/<version>/`; downloads are cached under `.tools/archives/`)
+- Export `OPEN_SDK_ROOT`, `OPEN_SDK_UV`, `OPEN_SDK_PYTHON`, and `OPEN_SDK_PIP` on all platforms; on Windows, also export `OPEN_SDK_MAKE_BIN` and `OPEN_SDK_MAKE` after `tos.py prepare` installs GNU Make
+- Add the repo root and `.venv` to `PATH` so `tos.py` and `deactivate` are available in the current shell
 
-On Windows, after `export.ps1` / `export.bat`, you can also run `tos.py prepare` manually to retry host-tool setup.
+When to run (and when to skip):
+- **Run once** on a fresh clone (when `.venv/` does not exist yet), after `pyproject.toml` or `uv.lock` changes, or in any new interactive shell before running bare `tos.py`.
+- **In stateless agent commands** (where each command starts a fresh shell): either source `. ./export.sh` (or `. .\export.ps1`) in the **same command** before `tos.py`, or — when `.venv/` is already initialized — invoke `<repo>/.venv/bin/python <repo>/tos.py ...` (Windows: `.venv\Scripts\python.exe tos.py ...`) directly to skip redundant `uv sync` / `tos.py prepare` checks.
+- **Re-sourcing & overrides**: re-sourcing is safe to repair an environment; on Windows you can also run `tos.py prepare` manually to retry host-tool setup. Note `export.ps1` clears `.cache` on each source. Set `TUYAOPEN_EXPORT_VERBOSE=1` for full diagnostics, or `TUYAOPEN_CN_DOWNLOAD=1|0` / `OPEN_COUNTRY_CODE=China|Other` before sourcing to force download mirrors.
 
 ### Export progress protocol (IDE)
 
@@ -51,6 +60,23 @@ Standard flow:
 2. `cd examples/<category>/<project>`
 3. `tos.py build`
 4. Use binaries from `<project>/dist/` (LINUX target produces native ELF)
+
+Build and repository rules:
+- `tos.py check` may update submodules and hooks; it is not a read-only query and does not validate application Kconfig correctness. Do not reset local edits or switch `platform/<NAME>/` commits without confirming why they differ.
+- Application `CMakeLists.txt` files often use `aux_source_directory` (non-recursive); register new source subdirectories explicitly.
+- On build failure, diagnose the actual source, Kconfig, or link error rather than repeatedly running full clean. A successful build does not prove wiring, audio, display, or runtime behavior on hardware.
+
+### Architecture and code layer rules
+
+Respect dependency direction across layers:
+- `platform/<NAME>/` — vendor chip SDK and `tkl_*` adaptation layer (may call vendor SDK).
+- `tuyaopen-core/` — core IoT/AI protocol submodule (keep main-repo changes outside the submodule unless explicitly updating it).
+- `src/` — SDK components (`system/`, `components/`, `peripherals/`, `third_party/`), aggregated into `libtuyaopen.a` (`COMPONENTS_ALL_LIB = "tuyaopen"`). May call `tkl_*` / `tal_*` / `tuyaopen-core`, never vendor SDK APIs directly.
+- `boards/<PLATFORM>/common/` — shared platform drivers (may call `tkl_*` and vendor SDK).
+- `boards/<PLATFORM>/<BOARD>/` — board registration only; `board_register_hardware()` is declared in `board_com_api.h`.
+- `apps/` and `examples/` — application code (`tuyaapp`); never call vendor SDK APIs directly.
+
+Peripheral drivers follow `TDD (driver registration) -> TDL (device management) -> App`. Do not write platform-level bus macros (`CONFIG_ENABLE_SPI`, `CONFIG_ENABLE_I2C`, `CONFIG_ENABLE_GPIO`) into application `app_default.config`; those are selected by platform/board Kconfig.
 
 ### Environment handed to platform hooks
 
@@ -90,13 +116,21 @@ tos.py config save -n my_board -f                             # no prompt
 mkdir -p .cache && touch .cache/.dont_prompt_update_platform
 ```
 
-### Lint and formatting
+### Lint, coding style, and secrets
 
-- Single file or directory checks:
+- Single file or directory checks (`--files` and `--dir` require `--debug`):
   - `python tools/check_format.py --debug --files <file>`
   - `python tools/check_format.py --debug --dir <dir>`
 - PR-style checks:
   - `python tools/check_format.py --base <branch>`
+- `tools/check_format.py` enforces three rules on C/C++ files: `.clang-format` compliance, **no Chinese characters anywhere in source/comments/strings**, and Doxygen file headers (`@file`, `@brief`, `@copyright`).
+- Use standard C keywords (`static`, `void`, `const`, `uint32_t`) instead of legacy uppercase macros (`STATIC`, `VOID`, `CONST`); SDK typedefs (`OPERATE_RET`, `TDL_*`) remain uppercase.
+- Never commit or display real credentials (`UUID`, `AuthKey`, `TUYA_OPENSDK_UUID`, `TUYA_OPENSDK_AUTHKEY`, production `TUYA_PRODUCT_ID`, Wi-Fi credentials, private keys, or certificates); use placeholders in source and configs.
+
+### Device CLI debugging and crash decoding
+
+- Serial device CLI requires both: calling `tal_cli_init()` (or `tal_cli_init_with_uart(n)` if UART0 is shared) in application startup **and** enabling `CONFIG_ENABLE_SERIAL_CLI_CMD=y` for `sys_*` / `fs_*` / `kv_*` groups. Command tables passed to `tal_cli_cmd_register()` must be `static` or global (the pointer is retained), and `tal_cli` UART baud is fixed at `115200`.
+- When decoding panic addresses with `addr2line`, check `platform/<PLATFORM>/toolchain_file.cmake` (or `platform/<PLATFORM>/tools/*/toolchain_*.cmake`) for the exact toolchain prefix instead of guessing from the chip name (ESP32 splits into Xtensa `xtensa-esp32*-elf-` for `esp32`/`esp32s3` and RISC-V `riscv32-esp-elf-` for `esp32c3`/`esp32c6`/`esp32p4`). On dual-core T5AI, `app@cpu0` maps to `bk7258/app.elf` and `app@cpu1` maps to `bk7258_ap/app.elf`.
 
 ### System dependencies
 
@@ -118,6 +152,13 @@ python -m unittest discover -s tools/cli_command/tests -t . -p "test_*.py"
 
 ```bash
 TUYAOPEN_E2E=1 python -m unittest tools.cli_command.tests.test_config_e2e
+```
+
+- Submodules (`tuyaopen-core`, `src/system/lib_kv/littlefs`, `src/third_party/opus/libopus`) are initialized by `tos.py check` with mirror rewrites from `tools/mirrors.json`.
+- For `src/third_party/opus/` changes (such as `port/` optimizations or `libopus` upgrades), run the host bit-exact NSQ regression check from the repo root:
+
+```bash
+python src/third_party/opus/tests/verify_nsq.py
 ```
 
 ### Artifacts and output locations

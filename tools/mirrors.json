@@ -19,6 +19,7 @@
     "Mbed-TLS/mbedtls": "https://gitee.com/tuya-open/mbedtls",
     "nodejs/llhttp": "https://gitee.com/tuya-open/llhttp",
     "fukuchi/libqrencode": "https://gitee.com/tuya-open/libqrencode",
+    "xiph/opus": "https://gitee.com/tuya-open/opus",
     "tuya/TuyaOpen-Core": "https://gitee.com/tuya-open/TuyaOpen-Core",
     "tuya/TuyaOpen-T2": "https://gitee.com/tuya-open/TuyaOpen-T2",
     "tuya/TuyaOpen-T3": "https://gitee.com/tuya-open/TuyaOpen-T3",
