@@ -1,0 +1,45 @@
+diff --git a/build_example.py b/build_example.py
+index 260b105..50f132d 100755
+--- a/build_example.py
++++ b/build_example.py
+@@ -146,6 +146,19 @@ def copy_assets(build_path, output_path, app_name, app_ver):
+     return True
+
+
++def _stackchan_psram(root):
++    """CoreS3 uses external quad PSRAM, unlike the generic S3 USB target."""
++    path = os.path.join(root, "tuya_open_sdk", "sdkconfig.defaults")
++    with open(path, encoding="utf-8") as f:
++        lines = f.readlines()
++    with open(path + ".tmp", "w", encoding="utf-8") as f:
++        for line in lines:
++            if not line.startswith(("CONFIG_SPIRAM_MODE_", "# CONFIG_SPIRAM_MODE_")):
++                f.write(line)
++        f.write("\nCONFIG_SPIRAM_MODE_QUAD=y\n# CONFIG_SPIRAM_MODE_OCT is not set\n")
++    os.replace(path + ".tmp", path)
++
++
+ def _suffix(param_data):
+     suffix = ""
+     chip = param_data["PLATFORM_CHIP"]
+@@ -196,13 +209,18 @@ def main():
+     target_file = os.path.join(root, ".target")
+     app_name = param_data["CONFIG_PROJECT_NAME"]
+     chip = param_data["PLATFORM_CHIP"]
+-    if need_settarget(app_file, app_name) or need_settarget(target_file, chip):
++    stackchan = chip == "esp32s3" and param_data.get("CONFIG_BOARD_CHOICE") == "M5STACK_STACKCHAN"
++    # Recreate defaults when switching boards without changing the app name.
++    app_key = app_name + ":stackchan-quad" if stackchan else app_name
++    if need_settarget(app_file, app_key) or need_settarget(target_file, chip):
+         clean(root)
+         suffix = _suffix(param_data)
+         if not set_target(root, chip, suffix, flash_size_mb(param_data)):
+             print("Error: set-target failed.")
+             sys.exit(1)
+-    record_target(app_file, app_name)
++        if stackchan:
++            _stackchan_psram(root)
++    record_target(app_file, app_key)
+     record_target(target_file, chip)
+
+     set_partitions(root, param_data)

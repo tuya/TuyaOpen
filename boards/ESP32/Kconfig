@@ -118,6 +118,12 @@ choice
             rsource "./DNESP32S3_BOX2_WIFI/Kconfig"
         endif
 
+    config BOARD_CHOICE_M5STACK_STACKCHAN
+        bool "M5STACK_STACKCHAN"
+        if (BOARD_CHOICE_M5STACK_STACKCHAN)
+            rsource "./M5STACK_STACKCHAN/Kconfig"
+        endif
+
     config BOARD_CHOICE_M5STACK_STICKS3
         bool "M5STACK_STICKS3"
         if (BOARD_CHOICE_M5STACK_STICKS3)
