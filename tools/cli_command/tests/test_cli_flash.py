@@ -265,6 +265,33 @@ class TestPlatformFlashArtifactHook(unittest.TestCase):
         self.bridge_path.write_text(source, encoding="utf-8")
         os.utime(self.bridge_path, None)
 
+    def _external(self, args):
+        from click.testing import CliRunner
+        m = self.module
+        with patch.object(m, "check_proj_dir"), patch.object(m, "parse_config_file", return_value=self.using), \
+                patch.object(m, "download_platform", return_value=True), patch.object(m, "get_logger"), \
+                patch.object(m, "_get_bin_file") as default, patch.object(m, "ensure_tyutool") as fallback:
+            m.get_global_params()["using_config"] = "unused"
+            result = CliRunner().invoke(m.cli, ["--external", *args])
+            default.assert_not_called()
+            fallback.assert_not_called()
+            return result
+
+    def test_external_forwards_only_explicit_image(self):
+        self._write_bridge(
+            "def platform_flash(external=None, **kwargs):\n"
+            "    return {'success': kwargs['binfile'] is None and kwargs['port'] == 'swd:1' "
+            f"and external == {str(self.bin_path.resolve())!r}}}\n")
+        self.assertEqual(self._external([str(self.bin_path), "-p", "swd:1"]).exit_code, 0)
+
+    def test_external_refuses_missing_bridge_or_unsupported_hook(self):
+        self.assertEqual(self._external([str(self.bin_path)]).exit_code, 1)
+        self._write_bridge("def platform_flash(**kwargs): return {'success': True}\n")
+        self.assertEqual(self._external([str(self.bin_path)]).exit_code, 1)
+        self.assertEqual(self._external([]).exit_code, 2)
+        self.assertEqual(self._external([str(self.root / "missing")]).exit_code, 2)
+        self.assertEqual(self._external([str(self.root)]).exit_code, 2)
+
     def test_platform_flash_receives_no_verify_flag_when_supported(self):
         self._write_bridge(
             "def platform_flash(using_data, binfile, port, baud, boards_root, "

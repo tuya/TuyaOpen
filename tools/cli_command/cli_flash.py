@@ -279,7 +279,7 @@ def _get_platform_bridge_path(using_data) -> str:
 
 
 def _try_platform_flash(using_data, debug: bool, port: str, baud: int,
-                        verify: bool, artifact=None, bridge=None):
+                        verify: bool, artifact=None, bridge=None, external=None):
     """
     Call platform_flash_bridge.py when present.
 
@@ -315,13 +315,18 @@ def _try_platform_flash(using_data, debug: bool, port: str, baud: int,
     logger.info(f"Using platform flash bridge: {platform}/platform_flash_bridge.py")
     kwargs = {
         "using_data": using_data,
-        "binfile": artifact or _get_bin_file(using_data),
+        "binfile": None if external is not None else (artifact or _get_bin_file(using_data)),
         "port": port,
         "baud": baud,
         "boards_root": params["boards_root"],
         "logger": logger,
     }
     parameters = inspect.signature(bridge.platform_flash).parameters
+    if external is not None:
+        if "external" not in parameters:
+            logger.error(f"{platform} flash bridge does not support --external")
+            return False
+        kwargs["external"] = external
     if "verify" in parameters:
         kwargs["verify"] = verify
     result = bridge.platform_flash(**kwargs)
@@ -421,13 +426,28 @@ def get_flash_cmd(using_data,
 @click.option('--no-verify',
               is_flag=True, default=False,
               help="Skip readback verification when the platform supports it.")
-def cli(debug, port, baud, no_verify):
+@click.option('--external', type=click.Path(exists=True, dir_okay=False, resolve_path=True),
+              metavar="FILE", help="Flash only this external storage image via the platform bridge.")
+def cli(debug, port, baud, no_verify, external=None):
     logger = get_logger()
     check_proj_dir()
 
     params = get_global_params()
     using_config = params["using_config"]
     using_data = parse_config_file(using_config)
+
+    # External storage is opt-in. Never resolve an MCU artifact or fall back
+    # to tyutool, even when the platform does not implement this operation.
+    if external is not None:
+        try:
+            result = _try_platform_flash(using_data, debug, port, baud, not no_verify,
+                                         external=external)
+        except Exception as exc:
+            logger.error(f"External flash failed: {exc}")
+            sys.exit(1)
+        if result is None:
+            logger.error("No platform flash bridge supports --external")
+        sys.exit(0 if result else 1)
 
     try:
         artifact, bridge = _resolve_flash_artifact(using_data)
