@@ -12,6 +12,7 @@ skipped silently without failing the build.
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 import posixpath
@@ -43,6 +44,20 @@ def _is_non_empty_str(value: Any) -> bool:
 
 def _is_non_neg_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_iso8601_timestamp(value: Any) -> bool:
+    if not _is_non_empty_str(value):
+        return False
+    raw = value.strip()
+    if "T" not in raw and "t" not in raw and " " not in raw:
+        return False
+    normalized = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+    try:
+        datetime.fromisoformat(normalized)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_valid_rel_posix_path(rel_path: Any) -> bool:
@@ -80,7 +95,18 @@ def _check_rel_file(
         return
     if require_exists:
         abs_path = _resolve_under_root(output_root, rel_path)
-        if not os.path.isfile(abs_path):
+        real_root = os.path.realpath(output_root)
+        real_target = os.path.realpath(abs_path)
+        try:
+            within_root = os.path.commonpath([real_root, real_target]) == real_root
+        except ValueError:
+            within_root = False
+        if not within_root or real_target == real_root:
+            errors.append(
+                f"{field_name}: resolved path escapes output_root ({rel_path})"
+            )
+            return
+        if not os.path.isfile(real_target):
             errors.append(f"{field_name}: referenced file does not exist ({rel_path})")
 
 
@@ -102,11 +128,12 @@ def validate_manifest(
         return False, ["manifest root must be a JSON object"]
 
     # 1. schemaVersion & generatedAt
-    if data.get("schemaVersion") != SUPPORTED_SCHEMA_VERSION:
+    schema_version = data.get("schemaVersion")
+    if type(schema_version) is not int or schema_version != SUPPORTED_SCHEMA_VERSION:
         errors.append(
-            f"schemaVersion: expected {SUPPORTED_SCHEMA_VERSION}, got {data.get('schemaVersion')!r}"
+            f"schemaVersion: expected {SUPPORTED_SCHEMA_VERSION}, got {schema_version!r}"
         )
-    if not _is_non_empty_str(data.get("generatedAt")):
+    if not _is_iso8601_timestamp(data.get("generatedAt")):
         errors.append("generatedAt: required non-empty ISO-8601 string")
 
     # 2. project (required)
