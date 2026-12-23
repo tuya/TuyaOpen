@@ -17,6 +17,10 @@ from tools.cli_command.util_git import (
     git_clone, git_checkout, git_get_commit
 )
 from tools.cli_command.util_files import rm_rf
+from tools.cli_command.util_build_manifest import (
+    load_build_manifest,
+    prune_stale_artifacts_dir,
+)
 from tools.cli_command.cli_check import update_submodules
 from tools.cli_command.cli_config import init_using_config
 
@@ -349,6 +353,8 @@ def check_bin_file(using_data,):
     # earlier PROJECT_NAME/PROJECT_VERSION left behind, or the copytree
     # below would ship several versions in one dist directory.
     _prune_stale_bins(app_bin_path, app_name, app_ver)
+    if prune_stale_artifacts_dir(app_bin_path, app_name, app_ver):
+        logger.info("Dropped stale artifacts/ directory from previous build.")
 
     dist_path = os.path.join(dist_root, f"{app_name}_{app_ver}")
     os.makedirs(dist_root, exist_ok=True)
@@ -372,6 +378,18 @@ def check_bin_file(using_data,):
     '''
 
     logger.note(f"{build_info}")
+
+    # Optional platform build manifest: absent on unadapted platforms (silent
+    # no-op), validated non-fatally when present so broken metadata never fails
+    # a successful firmware build. Terminal output stays unchanged.
+    _manifest, manifest_errors = load_build_manifest(
+        dist_path, expected_name=app_name, expected_version=app_ver
+    )
+    if manifest_errors:
+        logger.warning(
+            "build-manifest.json validation failed (non-fatal): "
+            + "; ".join(manifest_errors)
+        )
     return True
 
 
