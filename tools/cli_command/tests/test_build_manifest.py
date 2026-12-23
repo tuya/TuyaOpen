@@ -169,6 +169,38 @@ class TestUtilBuildManifest(unittest.TestCase):
         self.assertTrue(prune_stale_artifacts_dir(self.root, "demo_app", "2.0.0"))
         self.assertFalse(os.path.exists(os.path.join(self.root, ARTIFACTS_DIR_NAME)))
 
+    def test_rejects_bool_schema_version_and_invalid_generated_at(self):
+        self._populate_files()
+        data = _valid_manifest()
+        data["schemaVersion"] = True
+        data["generatedAt"] = "yesterday"
+
+        ok, errors = validate_manifest(data, self.root)
+        self.assertFalse(ok)
+        joined = "\n".join(errors)
+        self.assertIn("schemaVersion", joined)
+        self.assertIn("generatedAt", joined)
+
+    def test_rejects_symlink_escaping_output_root(self):
+        self._populate_files()
+        outside_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside_dir, True)
+        outside_file = os.path.join(outside_dir, "secret.bin")
+        _write_bytes(outside_file, b"abcd")
+
+        escape_link = os.path.join(self.root, "artifacts", "escape.bin")
+        try:
+            os.symlink(outside_file, escape_link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable in test environment")
+
+        data = _valid_manifest()
+        data["artifacts"][0]["path"] = "artifacts/escape.bin"
+
+        ok, errors = validate_manifest(data, self.root)
+        self.assertFalse(ok)
+        self.assertTrue(any("escapes output_root" in e for e in errors))
+
 
 class TestT5ManifestGenerator(unittest.TestCase):
     def setUp(self):
