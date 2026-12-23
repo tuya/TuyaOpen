@@ -17,7 +17,7 @@ platforms:
 - name: ESP32
   repo: https://github.com/tuya/TuyaOpen-esp32
   branch: master
-  commit: b2dcf1f5b7c41cb78ca292e9a1f59d9aea9a7397
+  commit: 2f959eac78a90472ce84c22cccc9acd04831fe53
 
 - name: GD32
   repo: https://github.com/tuya/TuyaOpen-GigaDevice
