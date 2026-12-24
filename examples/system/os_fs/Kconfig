@@ -16,8 +16,4 @@ config EXAMPLE_FS_PREPARE
 config EXAMPLE_FS_VERIFY
     bool "Verify the previous boot's file and remove the test tree"
 endchoice
-config EXAMPLE_FS_GD32_NOR_PROBE
-    bool "Read-only GD32 SPI NOR scan after mount failure"
-    depends on BOARD_CHOICE_GD32H77X
-    default n
 endmenu

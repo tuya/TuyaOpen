@@ -1,5 +1,2 @@
 add_library(${EXAMPLE_LIB})
 target_sources(${EXAMPLE_LIB} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/example_fs.c)
-if(CONFIG_EXAMPLE_FS_GD32_NOR_PROBE)
-    target_sources(${EXAMPLE_LIB} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/diagnostics/gd32_nor_probe.c)
-endif()

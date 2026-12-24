@@ -13,9 +13,6 @@ static THREAD_HANDLE worker;
 /* Debugger-visible checkpoint for targets without a serial console. */
 enum { FS_START, FS_BOARD_ERROR, FS_MOUNT_ERROR, FS_MOUNTED, FS_FAILED, FS_PASSED, FS_PREPARED };
 static volatile uint32_t fs_test_result;
-#if defined(EXAMPLE_FS_GD32_NOR_PROBE) && EXAMPLE_FS_GD32_NOR_PROBE
-void example_fs_probe_nor(void);
-#endif
 
 static int list_root(const char *root)
 {
@@ -124,10 +121,7 @@ static void run(void *arg)
         PR_ERR("Board initialization failed");
     } else if (tkl_fs_mount(EXT_PATH, DEV_EXT_FLASH)) {
         fs_test_result = FS_MOUNT_ERROR;
-        PR_ERR("Cannot mount " EXT_PATH ". Check JEDEC ID and LittleFS image. No format attempted.");
-#if defined(EXAMPLE_FS_GD32_NOR_PROBE) && EXAMPLE_FS_GD32_NOR_PROBE
-        example_fs_probe_nor();
-#endif
+        PR_ERR("Cannot mount " EXT_PATH ". Check the storage device and filesystem. No format attempted.");
     } else {
         fs_test_result = FS_MOUNTED;
         int rc = check_volume(EXT_PATH);
