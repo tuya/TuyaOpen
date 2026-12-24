@@ -117,6 +117,9 @@ static void __audio_input_invalidate_and_reset(bool reset_ringbuf)
         new_seq = sg_recorder->reset_seq;
         if (reset_ringbuf && sg_recorder->ringbuf) {
             tuya_ring_buff_reset(sg_recorder->ringbuf);
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+            sg_recorder->vad_flag = AI_AUDIO_VAD_STOP;
+#endif
         }
         tal_mutex_unlock(sg_recorder->mutex);
     }
@@ -290,6 +293,12 @@ static OPERATE_RET __audio_slice_check_and_send(bool *more_data)
 static void __audio_frame_put(TDL_AUDIO_FRAME_FORMAT_E type, TDL_AUDIO_STATUS_E status, uint8_t *data,
                               uint32_t data_len)
 {
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+    extern bool platform_local_irq_disabled(void);
+    if (platform_local_irq_disabled() || !sg_recorder || !sg_recorder->wakeup_flag) {
+        return;
+    }
+#endif
     /* Microphone disabled? */
     if (sg_recorder == NULL || !sg_recorder->enable)
         return;
@@ -359,6 +368,11 @@ static void __record_task(void *arg)
 
         __audio_slice_check_and_send(&more_data);
 
+#if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
+        if (!more_data) {
+            tal_system_sleep(5);
+        }
+#endif
         /* Manual mode don't need send VAD stat change */
 #if defined(ENABLE_COMP_AI_AUDIO_VAD) && (ENABLE_COMP_AI_AUDIO_VAD == 1)
         if (sg_recorder->vad_mode == AI_AUDIO_VAD_AUTO) {

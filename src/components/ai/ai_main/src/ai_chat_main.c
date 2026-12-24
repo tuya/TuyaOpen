@@ -10,12 +10,13 @@
  */
 
 #include "tal_api.h"
+#include "ai_mode_a100.h"
 #include "tkl_kws.h"
 
 #include "cJSON.h"
 #include "tuya_ai_agent.h"
 
-#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1)
+#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1) && !A100_KEY_VOICE
 #include "tdl_button_manage.h"
 #endif
 
@@ -54,7 +55,7 @@ static AI_CHAT_MODE_E         sg_ai_default_mode = AI_CHAT_MODE_HOLD;
 static int                    sg_ai_default_vol = 70;
 static bool                   sg_ai_agent_inited = false;
 
-#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1)
+#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1) && !A100_KEY_VOICE
 static TDL_BUTTON_HANDLE sg_button_hdl = NULL;
 #endif
 
@@ -204,6 +205,11 @@ static int __ai_audio_output(uint8_t *data, uint16_t datalen)
     uint64_t   pts = 0;
     uint64_t   timestamp = 0;
 
+#if A100_KEY_VOICE
+    if (!a100_voice_sending()) {
+        return OPRT_OK;
+    }
+#endif
     if(false == sg_ai_agent_inited) {
         return OPRT_OK;
     }
@@ -241,7 +247,7 @@ int __ai_vad_change_evt(void *data)
 
 #endif
 
-#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1)
+#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1) && !A100_KEY_VOICE
 /**
 @brief Button function callback
 @param name Button name
@@ -317,6 +323,13 @@ static OPERATE_RET __ai_chat_mode_open_button(void)
 static int __ai_mqtt_connected_evt(void *data)
 {
     OPERATE_RET rt = OPRT_OK;
+#if A100_KEY_VOICE
+    if (!sg_ai_agent_inited) {
+        TUYA_CALL_ERR_RETURN(ai_agent_init());
+        sg_ai_agent_inited = true;
+    }
+    return rt;
+#else
     uint32_t mode = sg_ai_default_mode;
     int vol = sg_ai_default_vol;
 
@@ -329,10 +342,14 @@ static int __ai_mqtt_connected_evt(void *data)
     sg_ai_agent_inited = true;
 
     return rt;
+#endif
 }
 
 static OPERATE_RET __ai_chat_mode_register(void)
 {
+#if A100_KEY_VOICE
+    return a100_voice_register();
+#else
     OPERATE_RET rt = OPRT_OK;
 
 #if defined(ENABLE_COMP_AI_MODE_HOLD) && (ENABLE_COMP_AI_MODE_HOLD == 1)
@@ -352,6 +369,7 @@ static OPERATE_RET __ai_chat_mode_register(void)
 #endif
 
     return rt;
+#endif
 }
 
 
@@ -406,7 +424,11 @@ OPERATE_RET ai_chat_init(AI_CHAT_MODE_CFG_T *cfg)
 
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
     AI_AUDIO_INPUT_CFG_T input_cfg= {
+#if A100_KEY_VOICE
+        .vad_mode      = AI_AUDIO_VAD_AUTO,
+#else
         .vad_mode      = AI_AUDIO_VAD_MANUAL,
+#endif
         .vad_off_ms    = AI_AUDIO_VAD_OFF_TIME,
         .vad_active_ms = AI_AUDIO_VAD_ACTIVE_TIME,
         .slice_ms      = AI_AUDIO_SLICE_TIME,
@@ -418,7 +440,12 @@ OPERATE_RET ai_chat_init(AI_CHAT_MODE_CFG_T *cfg)
 
 #if (defined(ENABLE_COMP_AI_MODE_WAKEUP) && (ENABLE_COMP_AI_MODE_WAKEUP == 1)) || \
     (defined(ENABLE_COMP_AI_MODE_FREE) && (ENABLE_COMP_AI_MODE_FREE == 1))
+#if A100_KEY_VOICE
+    TUYA_CALL_ERR_RETURN(ai_mode_init(mode));
+
+#else
     TUYA_CALL_ERR_LOG(tkl_kws_init());
+#endif
 #endif
 
     TUYA_CALL_ERR_LOG(ai_audio_player_set_vol(vol));
@@ -428,14 +455,18 @@ OPERATE_RET ai_chat_init(AI_CHAT_MODE_CFG_T *cfg)
 
     THREAD_CFG_T thrd_cfg = {
         .priority = THREAD_PRIO_5,
-        .stackDepth = 3* 1024,
+#if A100_KEY_VOICE
+        .stackDepth = 6 * 1024,
+#else
+        .stackDepth = 3 * 1024,
+#endif
         .thrdname = "ai_chat_mode",
     };
 
     TUYA_CALL_ERR_RETURN(tal_thread_create_and_start(&sg_ai_chat_mode_task, NULL, NULL,\
                                                      __ai_chat_mode_task, NULL, &thrd_cfg));
 
-#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1)
+#if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1) && !A100_KEY_VOICE
     TUYA_CALL_ERR_LOG(__ai_chat_mode_open_button());
 #endif
     PR_DEBUG("ai chat mode init mode %d success", mode);

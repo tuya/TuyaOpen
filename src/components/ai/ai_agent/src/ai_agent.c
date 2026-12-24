@@ -16,6 +16,7 @@
 #include "cJSON.h"
 #include "atop_service.h"
 #include "tuya_ai_agent.h"
+#include "ai_mode_a100.h"
 #include "tuya_ai_output.h"
 
 #include "ai_user_event.h"
@@ -64,6 +65,12 @@ OPERATE_RET __ai_agent_event_cb(AI_EVENT_TYPE type, AI_PACKET_PT ptype, AI_EVENT
 {
     PR_DEBUG("ai agent -> recv event type: %d packet_tp:%d", type, ptype);
 
+#if A100_KEY_VOICE
+    if (ptype == AI_PT_AUDIO && (type == AI_EVENT_START || type == AI_EVENT_END) &&
+        !a100_voice_accept_reply()) {
+        return OPRT_OK;
+    }
+#endif
     if (AI_EVENT_START == type) {
         if (AI_PT_AUDIO == ptype) {
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
@@ -135,6 +142,11 @@ OPERATE_RET __ai_agent_media_data_cb(AI_PACKET_PT type, char *data, uint32_t len
     OPERATE_RET rt = OPRT_OK;
     if (type == AI_PT_AUDIO) {
 #if defined(ENABLE_COMP_AI_AUDIO) && (ENABLE_COMP_AI_AUDIO == 1)
+#if A100_KEY_VOICE
+        if (!a100_voice_accept_reply()) {
+            return OPRT_OK;
+        }
+#endif
         rt = ai_audio_play_tts_stream(AI_AUDIO_PLAYER_TTS_DATA, __s_audio_codec_type, (char *)data, len);
 #endif
     } else if (type == AI_PT_VIDEO) {
@@ -161,6 +173,11 @@ OPERATE_RET __ai_agent_media_data_cb(AI_PACKET_PT type, char *data, uint32_t len
 */
 OPERATE_RET __ai_agent_text_cb(AI_TEXT_TYPE_E type, cJSON *root, BOOL_T eof)
 {
+#if A100_KEY_VOICE
+    if ((type == AI_TEXT_ASR || type == AI_TEXT_NLG) && !a100_voice_accept_reply()) {
+        return OPRT_OK;
+    }
+#endif
     return ai_text_process(type, root, eof);
 }
 
