@@ -19,6 +19,9 @@ OTA、AI 识图、相册、2048、设置、RTC、SC7A20 动作识别和状态栏
 | `src/desk_buddy_camera.c` | OV5640 预览、拍照和 AI 识图 |
 | `src/desk_buddy_motion.c` | SC7A20 动作识别 |
 | `src/ui/` | Watch UI 页面、组件、字体和动画资源 |
+| `assets/animations/` | 外置资源卷中的 GIF，文件名区分大小写 |
+| `assets/images/` | 外置资源卷中的静态图片 |
+| `firmware/your_desk_buddy_assets.bin` | 独立交付的 32 MiB LittleFS 镜像 |
 | `config/GD32H77EI_DESK_BUDDY.config` | 应用板型配置 |
 | `docs/` | H77EI 外设与 Watch UI 导航说明 |
 
@@ -38,6 +41,26 @@ tos.py build
 
 设备授权通过 CLI 写入，或在本地创建不入库的
 `include/tuya_config_secrets.h`。产品 PID 使用 `CONFIG_TUYA_PRODUCT_ID` 配置。
+
+## 外置资源
+
+在本应用目录执行。修改素材后，用平台工具重新打包并校验整个目录。
+提交素材时一并更新镜像。只改业务代码时无需重打包。
+
+```sh
+python ../../../platform/GD32H77X/gd32h77x_os/tools/firmware/pack_assets.py \
+    --input assets --output firmware/your_desk_buddy_assets.bin
+```
+
+已预烧相同镜像的板子可以跳过片外烧录。普通 `tos.py flash` 只更新主控固件。
+需要更换资源时，先备份外置卷并保持板子 USB 供电，再通过 SWD 执行以下命令。
+**该操作会用镜像覆盖整个外置卷，包括设备上独有的文件。**
+
+```sh
+tos.py flash --external firmware/your_desk_buddy_assets.bin
+```
+
+参数与校验流程见[平台烧录说明](../../../platform/GD32H77X/docs/external-flash.md)。
 
 ## 当前整理范围
 
