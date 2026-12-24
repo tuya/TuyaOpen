@@ -83,6 +83,7 @@ typedef struct {
     uint8_t te_wait_div;
     /* Panel-specific reset timing; NULL uses the transport defaults. */
     const struct disp_qspi_reset_timing *reset_timing;
+    bool te_sync_on_refresh; /* DCS TEON, wait once per full frame or first region. */
 } DISP_QSPI_DEVICE_CFG_T;
 
 typedef struct {

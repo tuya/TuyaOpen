@@ -27,6 +27,8 @@ static void __disp_partial_flush_done(TDL_DISP_FRAME_BUFF_T *frame_buff)
 
 void lv_port_flush_init(LV_DISP_NODE_T *node)
 {
+    node->next_is_first_region = true;
+    node->partial_fb.is_partial = true;
     node->partial_fb.fmt      = node->dev_info.fmt;
     node->partial_fb.free_cb  = __disp_partial_flush_done;
     node->partial_fb.free_arg = (void *)node;
@@ -42,6 +44,9 @@ void lv_port_flush_execute(LV_DISP_NODE_T *node, lv_display_t *disp,
                                lv_area_get_width(area) * lv_area_get_height(area));
     }
 
+    /* The descriptor is in use until free_cb. Keep the next flag separately. */
+    node->partial_fb.is_first_region = node->next_is_first_region;
+    node->next_is_first_region = lv_display_flush_is_last(disp);
     node->partial_fb.x_start = area->x1;
     node->partial_fb.y_start = area->y1;
     node->partial_fb.width   = lv_area_get_width(area);
@@ -50,14 +55,16 @@ void lv_port_flush_execute(LV_DISP_NODE_T *node, lv_display_t *disp,
     node->partial_fb.len     = node->partial_fb.width * node->partial_fb.height *
                                ((tdl_disp_get_fmt_bpp(node->dev_info.fmt) + 7) / 8);
 
-    tdl_disp_dev_flush(node->dev_hdl, &node->partial_fb);
+    if (tdl_disp_dev_flush(node->dev_hdl, &node->partial_fb) != OPRT_OK) {
+        lv_display_flush_ready(disp);
+    }
 
     /* lv_display_flush_ready() will be called by __disp_partial_flush_done via free_cb */
 }
 
 void lv_port_flush_on_enable(LV_DISP_NODE_T *node)
 {
-    (void)node;
+    node->next_is_first_region = true;
 }
 
 void lv_port_flush_release(LV_DISP_NODE_T *node)

@@ -34,6 +34,8 @@ static void __disp_partial_flush_done(TDL_DISP_FRAME_BUFF_T *frame_buff)
 
 void lv_port_flush_init(LV_DISP_NODE_T *node)
 {
+    node->next_is_first_region = true;
+    node->partial_fb.is_partial = true;
     node->partial_fb.fmt      = node->dev_info.fmt;
     node->partial_fb.free_cb  = __disp_partial_flush_done;
     node->partial_fb.free_arg = (void *)node;
@@ -42,13 +44,14 @@ void lv_port_flush_init(LV_DISP_NODE_T *node)
 void lv_port_flush_execute(LV_DISP_NODE_T *node, lv_disp_drv_t *disp_drv,
                            const lv_area_t *area, uint8_t *color_ptr)
 {
-    (void)disp_drv;
-
     if (node->dev_info.is_swap) {
         tdl_disp_dev_rgb565_swap((uint16_t *)color_ptr,
                                  lv_area_get_width(area) * lv_area_get_height(area));
     }
 
+    /* The descriptor is in use until free_cb. Keep the next flag separately. */
+    node->partial_fb.is_first_region = node->next_is_first_region;
+    node->next_is_first_region = lv_disp_flush_is_last(disp_drv);
     node->partial_fb.x_start = area->x1;
     node->partial_fb.y_start = area->y1;
     node->partial_fb.width   = lv_area_get_width(area);
@@ -64,8 +67,7 @@ void lv_port_flush_execute(LV_DISP_NODE_T *node, lv_disp_drv_t *disp_drv,
 
 void lv_port_flush_on_enable(LV_DISP_NODE_T *node)
 {
-    /* Partial flush with VRAM: display already holds content, nothing to push */
-    (void)node;
+    node->next_is_first_region = true;
 }
 
 void lv_port_flush_release(LV_DISP_NODE_T *node)

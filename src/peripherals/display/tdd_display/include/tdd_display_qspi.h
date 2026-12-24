@@ -75,6 +75,7 @@ typedef struct {
     bool                        te_sync_enable;
     uint8_t                     te_wait_div;
     const DISP_QSPI_RESET_TIMING_T *reset_timing;
+    bool                        te_sync_on_refresh;
 }DISP_QSPI_BASE_CFG_T;
 
 typedef struct { 

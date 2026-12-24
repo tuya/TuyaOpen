@@ -177,7 +177,7 @@ static OPERATE_RET __board_register_display(void)
         .spi_clk = BOARD_LCD_QSPI_CLK_HZ,
         .mode = TUYA_QSPI_MODE0,
         .data_lines = TUYA_QSPI_4WIRE,
-        .te_pin = TUYA_GPIO_NUM_MAX,
+        .te_pin = BOARD_LCD_TE_PIN,
         .te_active_level = TUYA_GPIO_LEVEL_HIGH,
         .bl = {
             .type = TUYA_DISP_BL_TP_PWM,
@@ -197,7 +197,10 @@ static OPERATE_RET __board_register_display(void)
             .active_level = TUYA_GPIO_LEVEL_HIGH,
         },
         .use_dma = true,
-        .te_sync_enable = false,
+#if defined(LVGL_VERSION_9) && LVGL_VERSION_9 && defined(ENABLE_LVGL_PARTIAL_FLUSH) && ENABLE_LVGL_PARTIAL_FLUSH
+        .te_sync_enable = true,
+        .te_sync_on_refresh = true,
+#endif
         .te_wait_div = 1U,
     };
 

@@ -54,6 +54,7 @@ typedef struct {
     TDL_DISP_FRAME_BUFF_T  *disp_fb;      /* full-frame: current fb from fb_mag */
     TDL_FB_MANAGE_HANDLE_T  fb_mag;       /* full-frame: fb pool */
     TDL_DISP_FRAME_BUFF_T   partial_fb;   /* partial: reusable flush descriptor */
+    bool                    next_is_first_region;
 } LV_DISP_NODE_T;
 
 /**********************

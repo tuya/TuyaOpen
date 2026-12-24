@@ -56,6 +56,9 @@ struct TDL_DISP_FRAME_BUFF_T {
     uint32_t len;
     uint8_t *frame;
     void *frame_alloc; /* Internal backing allocation; do not modify. */
+    /* Zero initialization describes a complete frame sent in one submission. */
+    bool is_partial;      /* True for region-based refresh, even with just one region. */
+    bool is_first_region; /* Only valid for partial refresh. True for the first or only region. */
 };
 
 typedef struct {

@@ -6,7 +6,7 @@
 
 | 外设 | 接口和接线 | 当前配置 |
 | --- | --- | --- |
-| ST77916 圆屏 | SPI3/QSPI0。SCK PE12，CS PC4，IO0 PE14，IO1 PE13，IO2 PE9，IO3 PE10。RST PF14，DCX PH5 拉高，TE PE15 输入 | 360 × 360，RGB565，旋转 90°，Mode 0，命令单线、像素四线，像素传输由 TX/RX DMA 完成中断通知。TE 同步关闭 |
+| ST77916 圆屏 | SPI3/QSPI0。SCK PE12，CS PC4，IO0 PE14，IO1 PE13，IO2 PE9，IO3 PE10。RST PF14，DCX PH5 拉高，TE PE15 输入 | 360 × 360，RGB565，旋转 90°，Mode 0，命令单线、像素四线，像素传输由 TX/RX DMA 完成中断通知。LVGL v9 局部刷新在每轮首块等待 TE 上升沿 |
 | 屏幕背光 | PH6，高有效。硬件路径为 `TUYA_PWM0`（TIMER0 CH0，AF1） | 1 kHz，默认 70%，UI 调节时最低驱动占空比为 5%。PWM 配置或输出检测失败时使用 PH6 GPIO，TIMER22 实现软件 PWM |
 | CST816x 触摸 | I²C2，7 位地址 `0x15`。SCL PH7，SDA PH8，RST PH3，INT PH4 | EXTI4 下降沿唤醒 `lvgl_touch`，LVGL 从队列读取原生坐标，并由 90° 显示旋转统一完成坐标和手势方向变换。X/Y 交换和镜像关闭 |
 | 旋钮与按键 | A 相 PH9，B 相 PB12，按键 PA0 | A/B 下拉，轮询，4 步/格，反向计数。PB12 与 SC7A20 的 PF12 共用 EXTI12，分配给 PF12。旋钮驱动按键高有效、浮空、消抖 20 ms。AI 按键也使用 PA0，配置为高有效、下拉、定时扫描，按下和松开事件由 Watch UI 组合成长按和连击 |
@@ -56,6 +56,7 @@ LVGL 的两块局部刷新缓冲各为 25,920 B，共 51,840 B 像素空间，�
 2. LVGL 打开显示设备时执行面板复位和初始化，复位前等待 200 ms、低电平 300 ms、高电平 200 ms，初始化后等待 120 ms。面板驱动同步刷白后点亮背光。启动日志依次可见 `LCD R48`、`LCD startup clear complete` 和 `[BL] PH6 ... active`。
 3. SPI3 的单线命令和四线像素使用同一时钟。板级请求 46.875 MHz，当前配置按 APB2 / 8 计算约 37.5 MHz。
 4. LVGL v9 使用两块 360 × 36 像素的 RGB565 局部刷新缓冲，沿用 10 ms 的 LVGL 定时器周期。显示任务传输上一块区域时，LVGL 可绘制下一块。提交前等待上一块完成，随后复用提交描述符。
+5. 首块提交时，显示任务等待 PE15 的 TE 上升沿，使写入起点与面板扫描同步。同一轮的其余块直接发送。首次同步成功会记录 `QSPI refresh synchronized on TE pin 79`。中断初始化失败或等待超过 25 ms 后，本次打开期间继续异步刷新。此设置影响该板全部 LVGL v9 局部刷新页面。
 
 [面板驱动](../../../../src/peripherals/display/tdd_display/src/qspi/tdd_display_qspi.c) · [QSPI 驱动](../../../../platform/GD32H77X/tuyaos/tuyaos_adapter/src/driver/tkl_qspi.c) · [LVGL 缓冲配置](../../../../src/liblvgl/v9/port/lv_port_disp.c)
 

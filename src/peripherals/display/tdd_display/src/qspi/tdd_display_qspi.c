@@ -21,6 +21,8 @@
 #define DISP_QSPI_RESET_LOW_MS       20U
 #define DISP_QSPI_RESET_HIGH_MS      120U
 #define DISP_QSPI_TX_TIMEOUT_MS      1000U
+#define DISP_QSPI_CMD_TEON           0x35U
+#define DISP_QSPI_TE_IRQ_TIMEOUT_MS  25U
 #define DISP_QSPI_TE_HIGH_TIMEOUT_MS 30U
 #define DISP_QSPI_TE_LOW_TIMEOUT_MS  40U
 
@@ -30,6 +32,7 @@ typedef struct {
     const uint8_t              *init_seq;
     bool                        irq_enabled;
     bool                        te_sync;
+    SEM_HANDLE                  te_edge;
     uint32_t                    te_sync_count;
     uint32_t                    flush_seq;
     uint32_t                    last_te_wait_ms;
@@ -192,6 +195,50 @@ static OPERATE_RET __disp_qspi_send_cmd(DISP_QSPI_BASE_CFG_T *cfg, uint8_t cmd,
     return rt == OPRT_OK ? release_rt : rt;
 }
 
+static void __disp_qspi_te_edge(void *arg)
+{
+    DISP_QSPI_DEV_T *dev = arg;
+    if (dev->te_edge != NULL) (void)tal_semaphore_post(dev->te_edge);
+}
+
+static OPERATE_RET __disp_qspi_enable_refresh_te(DISP_QSPI_DEV_T *dev)
+{
+    const TUYA_GPIO_IRQ_T irq = {
+        .mode = dev->cfg.te_active_level == TUYA_GPIO_LEVEL_HIGH ? TUYA_GPIO_IRQ_RISE : TUYA_GPIO_IRQ_FALL,
+        .cb = __disp_qspi_te_edge,
+        .arg = dev,
+    };
+    uint8_t mode = 0U; /* DCS vertical blanking only. */
+    OPERATE_RET rt = tal_semaphore_create_init(&dev->te_edge, 0U, 1U);
+    if (rt != OPRT_OK) return rt;
+    rt = __disp_qspi_send_cmd(&dev->cfg, DISP_QSPI_CMD_TEON, &mode, sizeof(mode));
+    if (rt == OPRT_OK) rt = tkl_gpio_irq_init(dev->cfg.te_pin, &irq);
+    if (rt != OPRT_OK) {
+        tal_semaphore_release(dev->te_edge);
+        dev->te_edge = NULL;
+    }
+    return rt;
+}
+
+static void __disp_qspi_wait_refresh_edge(DISP_QSPI_DEV_T *dev)
+{
+    uint32_t start = (uint32_t)tal_system_get_millisecond();
+    /* Discard a late edge from the previous wait before arming the IRQ. */
+    (void)tal_semaphore_wait(dev->te_edge, 0U);
+    OPERATE_RET rt = tkl_gpio_irq_enable(dev->cfg.te_pin);
+    if (rt == OPRT_OK) {
+        rt = tal_semaphore_wait(dev->te_edge, DISP_QSPI_TE_IRQ_TIMEOUT_MS);
+        (void)tkl_gpio_irq_disable(dev->cfg.te_pin);
+    }
+    dev->last_te_wait_ms = (uint32_t)tal_system_get_millisecond() - start;
+    if (rt != OPRT_OK) {
+        dev->te_sync = false;
+        PR_WARN("QSPI TE edge unavailable on pin %d (%d), continuing without sync", (int)dev->cfg.te_pin, rt);
+    } else if (dev->te_sync_count++ == 0U) {
+        PR_NOTICE("QSPI refresh synchronized on TE pin %d", (int)dev->cfg.te_pin);
+    }
+}
+
 static void __disp_qspi_wait_te(DISP_QSPI_DEV_T *dev,
                                 const TDL_DISP_FRAME_BUFF_T *fb)
 {
@@ -199,11 +246,15 @@ static void __disp_qspi_wait_te(DISP_QSPI_DEV_T *dev,
     uint32_t wait_div = dev->cfg.te_wait_div ? dev->cfg.te_wait_div : 1U;
     TUYA_GPIO_LEVEL_E level;
 
-    if (!dev->cfg.te_sync_enable || !dev->te_sync || fb == NULL ||
-        (dev->flush_seq++ % wait_div) != 0U) {
-        dev->last_te_wait_ms = 0U;
+    dev->last_te_wait_ms = 0U;
+    if (!dev->te_sync || fb == NULL) return;
+    if (dev->cfg.te_sync_on_refresh) {
+        if (!fb->is_partial || fb->is_first_region) {
+            __disp_qspi_wait_refresh_edge(dev);
+        }
         return;
     }
+    if ((dev->flush_seq++ % wait_div) != 0U) return;
 
     uint32_t wait_start_ms = (uint32_t)tal_system_get_millisecond();
     start_ms = wait_start_ms;
@@ -542,10 +593,18 @@ static OPERATE_RET __tdd_display_qspi_open(TDD_DISP_DEV_HANDLE_T device)
         TUYA_CALL_ERR_RETURN(tal_mutex_create_init(&dev->mutex));
     }
 
+    rt = __disp_qspi_sync_init(dev->cfg.port, device, dev->cfg.has_vram ? 0U : 1U, dev->irq_enabled);
+    if (rt != OPRT_OK) return rt;
+    dev->te_sync_count = 0U;
     dev->te_sync = dev->cfg.te_sync_enable;
-    return __disp_qspi_sync_init(dev->cfg.port, device,
-                                 dev->cfg.has_vram ? 0U : 1U,
-                                 dev->irq_enabled);
+    if (dev->te_sync && dev->cfg.te_sync_on_refresh) {
+        rt = __disp_qspi_enable_refresh_te(dev);
+        if (rt != OPRT_OK) {
+            dev->te_sync = false;
+            PR_WARN("QSPI TE setup failed (%d), continuing without sync", rt);
+        }
+    }
+    return OPRT_OK;
 }
 
 static OPERATE_RET __tdd_display_qspi_flush(TDD_DISP_DEV_HANDLE_T device,
@@ -589,6 +648,12 @@ static OPERATE_RET __tdd_display_qspi_close(TDD_DISP_DEV_HANDLE_T device)
         }
     }
 
+    dev->te_sync = false;
+    if (dev->te_edge != NULL) {
+        (void)tkl_gpio_irq_disable(dev->cfg.te_pin);
+        tal_semaphore_release(dev->te_edge);
+        dev->te_edge = NULL;
+    }
     return tkl_qspi_deinit(dev->cfg.port);
 }
 
@@ -618,6 +683,7 @@ OPERATE_RET tdd_disp_qspi_panel_register(char *name,
     cfg.cfg.te_active_level = dev_cfg->te_active_level;
     cfg.cfg.use_dma = dev_cfg->use_dma;
     cfg.cfg.te_sync_enable = dev_cfg->te_sync_enable;
+    cfg.cfg.te_sync_on_refresh = dev_cfg->te_sync_on_refresh;
     cfg.cfg.te_wait_div = dev_cfg->te_wait_div;
     cfg.cfg.reset_timing = dev_cfg->reset_timing;
     cfg.rotation = dev_cfg->rotation;
