@@ -6,7 +6,7 @@ run-name: >-
   ${{ github.event_name == 'issue_comment' &&
       (github.event.comment.user.type == 'Bot' &&
        format('Skipped comment - #{0}: bot comments are ignored', github.event.issue.number) ||
-       (startsWith(github.event.comment.body, '/build ') &&
+       ((github.event.comment.body == '/build' || startsWith(github.event.comment.body, '/build ')) &&
         !contains(github.event.comment.body, fromJSON('"\n"')) &&
         !contains(github.event.comment.body, fromJSON('"\r"'))) &&
        format('Build request - PR #{0}', github.event.issue.number) ||
