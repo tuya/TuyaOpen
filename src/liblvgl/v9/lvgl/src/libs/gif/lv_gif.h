@@ -28,10 +28,22 @@ extern "C" {
  **********************/
 
 typedef struct {
+    uint32_t (*clock_ticks)(void);
+    uint32_t ticks_per_us;
+    uint32_t frames, decode_us, convert_us, errors;
+} lv_gif_profile_t;
+
+typedef struct {
     lv_image_t img;
+    lv_gif_profile_t * profile;
+    bool partial_refresh;
     gd_GIF * gif;
     lv_timer_t * timer;
     lv_draw_buf_t imgdsc;
+    lv_draw_buf_t external_canvas;
+    void * display_data;
+    uint32_t display_data_size;
+    bool external_draw_buf;
     uint32_t last_call;
 } lv_gif_t;
 
@@ -55,6 +67,24 @@ lv_obj_t * lv_gif_create(lv_obj_t * parent);
  *                  2) path to a gif file (e.g. "S:/dir/anim.gif")
  */
 void lv_gif_set_src(lv_obj_t * obj, const void * src);
+
+/**
+ * Set a caller-owned draw buffer to use as the GIF decoding canvas.
+ * The buffer must use LV_COLOR_FORMAT_ARGB8888 and remain valid while this
+ * object uses it. Call this before lv_gif_set_src(). Pass NULL to restore the
+ * decoder-owned canvas.
+ * @param obj       pointer to a gif object
+ * @param draw_buf  caller-owned ARGB8888 draw buffer, or NULL
+ * @return          LV_RESULT_OK on success, LV_RESULT_INVALID otherwise
+ */
+lv_result_t lv_gif_set_draw_buf(lv_obj_t * obj, const lv_draw_buf_t * draw_buf);
+
+/**
+ * Enable RGB565 change tracking before loading an external-canvas GIF.
+ * Assumes untransformed 1:1 display. Optional profile storage is caller-owned
+ * for the lifetime of the widget. Supply a monotonic wrapping tick counter.
+ */
+lv_result_t lv_gif_set_partial_refresh(lv_obj_t * obj, bool enabled, lv_gif_profile_t * profile);
 
 /**
  * Restart a gif animation.

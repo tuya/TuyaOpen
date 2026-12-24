@@ -29,6 +29,7 @@ typedef struct _gd_GIF {
     lv_fs_file_t fd;
     const char * data;
     uint8_t is_file;
+    uint8_t io_error;
     uint32_t f_rw_p;
     int32_t anim_start;
     uint16_t width, height;
@@ -47,6 +48,8 @@ typedef struct _gd_GIF {
     uint16_t fx, fy, fw, fh;
     uint8_t bgindex;
     uint8_t * canvas, * frame;
+    uint32_t canvas_stride; /* Pixels per row when an external canvas is used. */
+    uint8_t canvas_external;
     #if LV_GIF_CACHE_DECODE_DATA
     uint8_t *lzw_cache;
     #endif

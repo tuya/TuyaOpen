@@ -1,4 +1,5 @@
 #include "gifdec.h"
+#include "gifdec_private.h"
 #include "../../misc/lv_log.h"
 #include "../../stdlib/lv_mem.h"
 #include "../../misc/lv_color.h"
@@ -32,11 +33,13 @@ typedef struct Table {
 #define LZW_CACHE_SIZE              (LZW_TABLE_SIZE * 4)
 #endif
 
-static gd_GIF  * gif_open(gd_GIF * gif);
+static gd_GIF  * gif_open(gd_GIF * gif, const gifdec_canvas_t * external_canvas);
 static bool f_gif_open(gd_GIF * gif, const void * path, bool is_file);
 static void f_gif_read(gd_GIF * gif, void * buf, size_t len);
 static int f_gif_seek(gd_GIF * gif, size_t pos, int k);
 static void f_gif_close(gd_GIF * gif);
+static void fill_external_canvas(gd_GIF * gif, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+                                 const uint8_t * color, uint8_t opacity);
 
 #if LV_USE_DRAW_SW_ASM == LV_DRAW_SW_ASM_HELIUM
     #include "gifdec_mve.h"
@@ -60,7 +63,7 @@ gd_open_gif_file(const char * fname)
     bool res = f_gif_open(&gif_base, fname, true);
     if(!res) return NULL;
 
-    return gif_open(&gif_base);
+    return gif_open(&gif_base, NULL);
 }
 
 gd_GIF *
@@ -72,10 +75,50 @@ gd_open_gif_data(const void * data)
     bool res = f_gif_open(&gif_base, data, false);
     if(!res) return NULL;
 
-    return gif_open(&gif_base);
+    return gif_open(&gif_base, NULL);
 }
 
-static gd_GIF * gif_open(gd_GIF * gif_base)
+gd_GIF * gifdec_open_data_with_canvas(const void * data, const gifdec_canvas_t * canvas)
+{
+    if(data == NULL || canvas == NULL || canvas->data == NULL || canvas->stride == 0U) return NULL;
+
+    gd_GIF gif_base;
+    memset(&gif_base, 0, sizeof(gif_base));
+    if(!f_gif_open(&gif_base, data, false)) return NULL;
+
+    return gif_open(&gif_base, canvas);
+}
+
+gd_GIF * gifdec_open_file_with_canvas(const char * fname, const gifdec_canvas_t * canvas)
+{
+    if(fname == NULL || canvas == NULL || canvas->data == NULL || canvas->stride == 0U) return NULL;
+
+    gd_GIF gif_base;
+    memset(&gif_base, 0, sizeof(gif_base));
+    if(!f_gif_open(&gif_base, fname, true)) return NULL;
+
+    return gif_open(&gif_base, canvas);
+}
+
+static uint32_t canvas_pixel(const uint8_t * color, uint8_t opacity)
+{
+    return ((uint32_t)opacity << 24) | ((uint32_t)color[0] << 16) |
+           ((uint32_t)color[1] << 8) | color[2];
+}
+
+static void fill_external_canvas(gd_GIF * gif, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+                                 const uint8_t * color, uint8_t opacity)
+{
+    volatile uint32_t * canvas = (volatile uint32_t *)gif->canvas;
+    const uint32_t pixel = canvas_pixel(color, opacity);
+
+    for(uint32_t row = 0; row < height; ++row) {
+        volatile uint32_t * dest = canvas + (y + row) * gif->canvas_stride + x;
+        for(uint32_t col = 0; col < width; ++col) dest[col] = pixel;
+    }
+}
+
+static gd_GIF * gif_open(gd_GIF * gif_base, const gifdec_canvas_t * external_canvas)
 {
     uint8_t sigver[3];
     uint16_t width, height, depth;
@@ -99,6 +142,14 @@ static gd_GIF * gif_open(gd_GIF * gif_base)
     /* Width x Height */
     width  = read_num(gif_base);
     height = read_num(gif_base);
+    const size_t pixel_count = (size_t)width * height;
+    if(width == 0U || height == 0U || pixel_count / width != height) goto fail;
+    if(external_canvas != NULL) {
+        if(((uintptr_t)external_canvas->data & 3U) != 0U ||
+           external_canvas->stride < (uint32_t)width * sizeof(uint32_t) ||
+           (external_canvas->stride & 3U) != 0U ||
+           external_canvas->stride > external_canvas->size / height) goto fail;
+    }
     /* FDSZ */
     f_gif_read(gif_base, &fdsz, 1);
     /* Presence of GCT */
@@ -115,12 +166,19 @@ static gd_GIF * gif_open(gd_GIF * gif_base)
     f_gif_read(gif_base, &bgidx, 1);
     /* Aspect Ratio */
     f_gif_read(gif_base, &aspect, 1);
-    /* Create gd_GIF Structure. */
+    /* Keep the original allocation for internal canvases. External canvases only
+     * need the frame indices and LZW state in the decoder allocation. */
+    size_t available = SIZE_MAX - sizeof(gd_GIF);
 #if LV_GIF_CACHE_DECODE_DATA
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height + LZW_CACHE_SIZE);
-    #else
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height);
-    #endif
+    available -= LZW_CACHE_SIZE + 1U;
+#endif
+    if(gif_base->io_error || bgidx >= gct_sz || pixel_count > available / 5U) goto fail;
+    size_t extra_size = external_canvas == NULL ? 5U * pixel_count : pixel_count;
+#if LV_GIF_CACHE_DECODE_DATA
+    if(extra_size & 1U) extra_size++;
+    extra_size += LZW_CACHE_SIZE;
+#endif
+    gif = lv_malloc(sizeof(gd_GIF) + extra_size);
     if(!gif) goto fail;
     memcpy(gif, gif_base, sizeof(gd_GIF));
     gif->width  = width;
@@ -131,33 +189,46 @@ static gd_GIF * gif_open(gd_GIF * gif_base)
     f_gif_read(gif, gif->gct.colors, 3 * gif->gct.size);
     gif->palette = &gif->gct;
     gif->bgindex = bgidx;
-    gif->canvas = (uint8_t *) &gif[1];
-    gif->frame = &gif->canvas[4 * width * height];
+    gif->frame = (uint8_t *) &gif[1];
+    if(external_canvas != NULL) {
+        gif->canvas = external_canvas->data;
+        gif->canvas_stride = external_canvas->stride / sizeof(uint32_t);
+        gif->canvas_external = 1U;
+    }
+    else {
+        gif->canvas = gif->frame;
+        gif->frame += 4U * pixel_count;
+    }
     if(gif->bgindex) {
         memset(gif->frame, gif->bgindex, gif->width * gif->height);
     }
     bgcolor = &gif->palette->colors[gif->bgindex * 3];
     #if LV_GIF_CACHE_DECODE_DATA
-    gif->lzw_cache = gif->frame + width * height;
+    gif->lzw_cache = (uint8_t *)&gif[1] + extra_size - LZW_CACHE_SIZE;
     #endif
 
-#ifdef GIFDEC_FILL_BG
-    GIFDEC_FILL_BG(gif->canvas, gif->width * gif->height, 1, gif->width * gif->height, bgcolor, 0xff);
-#else
-    for(int i = 0; i < gif->width * gif->height; i++) {
-        gif->canvas[i * 4 + 0] = *(bgcolor + 2);
-        gif->canvas[i * 4 + 1] = *(bgcolor + 1);
-        gif->canvas[i * 4 + 2] = *(bgcolor + 0);
-        gif->canvas[i * 4 + 3] = 0xff;
+    if(gif->canvas_external) {
+        fill_external_canvas(gif, 0, 0, width, height, bgcolor, 0xff);
     }
+    else {
+#ifdef GIFDEC_FILL_BG
+        GIFDEC_FILL_BG(gif->canvas, gif->width * gif->height, 1, gif->width * gif->height, bgcolor, 0xff);
+#else
+        for(int i = 0; i < gif->width * gif->height; i++) {
+            gif->canvas[i * 4 + 0] = *(bgcolor + 2);
+            gif->canvas[i * 4 + 1] = *(bgcolor + 1);
+            gif->canvas[i * 4 + 2] = *(bgcolor + 0);
+            gif->canvas[i * 4 + 3] = 0xff;
+        }
 #endif
+    }
     gif->anim_start = f_gif_seek(gif, 0, LV_FS_SEEK_CUR);
     gif->loop_count = -1;
-    goto ok;
+    if(!gif->io_error) return gif;
+    lv_free(gif);
 fail:
     f_gif_close(gif_base);
-ok:
-    return gif;
+    return NULL;
 }
 
 static void
@@ -167,8 +238,8 @@ discard_sub_blocks(gd_GIF * gif)
 
     do {
         f_gif_read(gif, &size, 1);
-        f_gif_seek(gif, size, LV_FS_SEEK_CUR);
-    } while(size);
+        if(size) f_gif_seek(gif, size, LV_FS_SEEK_CUR);
+    } while(size && !gif->io_error);
 }
 
 static void
@@ -291,6 +362,110 @@ read_ext(gd_GIF * gif)
     }
 }
 
+#if LV_GIF_CACHE_DECODE_DATA
+/* GIF codes can span sub-blocks. Keep the partial code in bits while fetching
+ * the next payload. The file cursor is always at the next length byte. */
+typedef struct {
+    uint32_t bits;
+    unsigned available;
+    uint8_t payload[255];
+    unsigned pos, size;
+} lzw_input_t;
+
+static int next_code(gd_GIF * gif, lzw_input_t * input, unsigned width)
+{
+    while(input->available < width) {
+        if(input->pos == input->size) {
+            uint8_t size;
+            f_gif_read(gif, &size, 1);
+            if(!size || gif->io_error) return -1;
+            f_gif_read(gif, input->payload, size);
+            if(gif->io_error) return -1;
+            input->pos = 0;
+            input->size = size;
+        }
+        input->bits |= (uint32_t)input->payload[input->pos++] << input->available;
+        input->available += 8;
+    }
+    int code = input->bits & ((1U << width) - 1U);
+    input->bits >>= width;
+    input->available -= width;
+    return code;
+}
+
+static int read_image_data(gd_GIF * gif, int interlace)
+{
+    uint8_t minimum;
+    f_gif_read(gif, &minimum, 1);
+    if(gif->io_error || minimum < 2 || minimum > 8) return -1;
+
+    lzw_input_t input = {0};
+    const int clear = 1 << minimum;
+    const int stop = clear + 1;
+    unsigned width = minimum + 1;
+    int next = stop + 1, previous = -1;
+    uint8_t first = 0;
+    uint8_t * stack = gif->lzw_cache;
+    uint8_t * suffix = stack + LZW_TABLE_SIZE;
+    uint16_t * prefix = (uint16_t *)(suffix + LZW_TABLE_SIZE);
+    uint32_t remaining = (uint32_t)gif->fw * gif->fh;
+    unsigned x = 0, y = 0, pass = 0;
+    uint8_t * base = gif->frame + (size_t)gif->fy * gif->width + gif->fx;
+    uint8_t * row = base;
+
+    while(remaining) {
+        int code = next_code(gif, &input, width);
+        if(code == clear) {
+            next = stop + 1;
+            width = minimum + 1;
+            previous = -1;
+            continue;
+        }
+        if(code < 0 || code == stop || code > next) return -1;
+        int key = code;
+        unsigned n = 0;
+        if(key == next) {
+            if(previous < 0) return -1;
+            stack[n++] = first;
+            key = previous;
+        }
+        /* Every prefix names an older entry, so chains are strictly decreasing. */
+        while(key > stop) {
+            stack[n++] = suffix[key];
+            key = prefix[key];
+        }
+        first = (uint8_t)key;
+        stack[n++] = first;
+        if(n > remaining) return -1;
+        if(previous >= 0 && next < LZW_TABLE_SIZE) {
+            prefix[next] = (uint16_t)previous;
+            suffix[next++] = first;
+            if(next == (1 << width) && width < LZW_MAXBITS) ++width;
+        }
+        previous = code;
+        while(n) {
+            row[x++] = stack[--n];
+            if(--remaining == 0) break;
+            if(x != gif->fw) continue;
+            x = 0;
+            if(interlace) {
+                static const unsigned step[] = {8, 8, 4, 2};
+                y += step[pass];
+                while(y >= gif->fh) {
+                    if(pass == 3) return -1;
+                    y = 4U >> pass++;
+                }
+            }
+            else ++y;
+            row = base + (size_t)y * gif->width;
+        }
+    }
+    /* Skip any payloads after the last pixel, including the zero terminator.
+     * Do not pre-scan the frame and seek back through the flash cache. */
+    discard_sub_blocks(gif);
+    return gif->io_error ? -1 : 0;
+}
+#else
 static uint16_t
 get_key(gd_GIF *gif, int key_size, uint8_t *sub_len, uint8_t *shift, uint8_t *byte)
 {
@@ -320,150 +495,6 @@ get_key(gd_GIF *gif, int key_size, uint8_t *sub_len, uint8_t *shift, uint8_t *by
     return key;
 }
 
-#if LV_GIF_CACHE_DECODE_DATA
-static int
-read_image_data(gd_GIF *gif, int interlace)
-{
-    uint8_t sub_len, shift, byte;
-    int ret = 0;
-    int key_size;
-    int y, pass, linesize;
-    uint8_t *ptr = NULL;
-    uint8_t *ptr_row_start = NULL;
-    uint8_t *ptr_base = NULL;
-    size_t start, end;
-    uint16_t key, clear_code, stop_code, curr_code;
-    int frm_off, frm_size,curr_size,top_slot,new_codes,slot;
-    /* The first value of the value sequence corresponding to key */
-    int first_value;
-    int last_key;
-    uint8_t *sp = NULL;
-    uint8_t *p_stack = NULL;
-    uint8_t *p_suffix = NULL;
-    uint16_t *p_prefix = NULL;
-
-    /* get initial key size and clear code, stop code */
-    f_gif_read(gif, &byte, 1);
-    key_size = (int) byte;
-    clear_code = 1 << key_size;
-    stop_code = clear_code + 1;
-    key = 0;
-
-    start = f_gif_seek(gif, 0, LV_FS_SEEK_CUR);
-    discard_sub_blocks(gif);
-    end = f_gif_seek(gif, 0, LV_FS_SEEK_CUR);
-    f_gif_seek(gif, start, LV_FS_SEEK_SET);
-
-    linesize = gif->width;
-    ptr_base = &gif->frame[gif->fy * linesize + gif->fx];
-    ptr_row_start = ptr_base;
-    ptr = ptr_row_start;
-    sub_len = shift = 0;
-    /* decoder */
-    pass = 0;
-    y = 0;
-    p_stack = gif->lzw_cache;
-    p_suffix = gif->lzw_cache + LZW_TABLE_SIZE;
-    p_prefix = (uint16_t*)(gif->lzw_cache + LZW_TABLE_SIZE * 2);
-    frm_off = 0;
-    frm_size = gif->fw * gif->fh;
-    curr_size = key_size + 1;
-    top_slot = 1 << curr_size;
-    new_codes = clear_code + 2;
-    slot = new_codes;
-    first_value = -1;
-    last_key = -1;
-    sp = p_stack;
-
-    while (frm_off < frm_size) {
-        /* copy data to frame buffer */
-        while (sp > p_stack) {
-            *ptr++ = *(--sp);
-            frm_off += 1;
-            /* read one line */
-            if ((ptr - ptr_row_start) == gif->fw) {
-                if (interlace) {
-                    switch(pass) {
-                    case 0:
-                    case 1:
-                        y += 8;
-                        ptr_row_start += linesize * 8;
-                        break;
-                    case 2:
-                        y += 4;
-                        ptr_row_start += linesize * 4;
-                        break;
-                    case 3:
-                        y += 2;
-                        ptr_row_start += linesize * 2;
-                        break;
-                    default:
-                        break;
-                    }
-                    while (y >= gif->fh) {
-                        y  = 4 >> pass;
-                        ptr_row_start = ptr_base + linesize * y;
-                        pass++;
-                    }
-                } else {
-                    ptr_row_start += linesize;
-                }
-                ptr = ptr_row_start;
-            }
-        }
-
-        key = get_key(gif, curr_size, &sub_len, &shift, &byte);
-
-        if (key == stop_code || key >= LZW_TABLE_SIZE)
-            break;
-
-        if (key == clear_code) {
-            curr_size = key_size + 1;
-            slot = new_codes;
-            top_slot = 1 << curr_size;
-            first_value = last_key = -1;
-            sp = p_stack;
-            continue;
-        }
-
-        curr_code = key;
-        /*
-         * If the current code is a code that will be added to the decoding
-         * dictionary, it is composed of the data list corresponding to the
-         * previous key and its first data.
-         * */
-        if (curr_code == slot && first_value >= 0) {
-            *sp++ = first_value;
-            curr_code = last_key;
-        }else if(curr_code >= slot)
-            break;
-
-        while (curr_code >= new_codes) {
-            *sp++ = p_suffix[curr_code];
-            curr_code = p_prefix[curr_code];
-        }
-        *sp++ = curr_code;
-
-        /* Add code to decoding dictionary */
-        if (slot < top_slot && last_key >= 0) {
-            p_suffix[slot] = curr_code;
-            p_prefix[slot++] = last_key;
-        }
-        first_value = curr_code;
-        last_key = key;
-        if (slot >= top_slot) {
-            if (curr_size < LZW_MAXBITS) {
-                top_slot <<= 1;
-                curr_size += 1;
-            }
-        }
-    }
-
-    if (key == stop_code) f_gif_read(gif, &sub_len, 1); /* Must be zero! */
-    f_gif_seek(gif, end, LV_FS_SEEK_SET);
-    return ret;
-}
-#else
 static Table *
 new_table(int key_size)
 {
@@ -543,6 +574,7 @@ read_image_data(gd_GIF * gif, int interlace)
     size_t start, end;
 
     f_gif_read(gif, &byte, 1);
+    if(gif->io_error || byte < 2 || byte > 8) return -1;
     key_size = (int) byte;
     start = f_gif_seek(gif, 0, LV_FS_SEEK_CUR);
     discard_sub_blocks(gif);
@@ -618,6 +650,8 @@ read_image(gd_GIF * gif)
     gif->fy = read_num(gif);
     gif->fw = read_num(gif);
     gif->fh = read_num(gif);
+    if(!gif->fw || !gif->fh || (uint32_t)gif->fx + gif->fw > gif->width ||
+       (uint32_t)gif->fy + gif->fh > gif->height) return -1;
     f_gif_read(gif, &fisrz, 1);
     interlace = fisrz & 0x40;
     /* Ignore Sort Flag. */
@@ -637,6 +671,22 @@ read_image(gd_GIF * gif)
 static void
 render_frame_rect(gd_GIF * gif, uint8_t * buffer)
 {
+    if(gif->canvas_external && buffer == gif->canvas) {
+        volatile uint32_t * canvas = (volatile uint32_t *)gif->canvas;
+        for(uint32_t row = 0; row < gif->fh; ++row) {
+            uint32_t y = (uint32_t)gif->fy + row;
+            for(uint32_t col = 0; col < gif->fw; ++col) {
+                uint32_t x = (uint32_t)gif->fx + col;
+                uint8_t index = gif->frame[y * gif->width + x];
+                if(!gif->gce.transparency || index != gif->gce.tindex) {
+                    const uint8_t * color = &gif->palette->colors[index * 3U];
+                    canvas[y * gif->canvas_stride + x] = canvas_pixel(color, 0xff);
+                }
+            }
+        }
+        return;
+    }
+
     int i = gif->fy * gif->width + gif->fx;
 #ifdef GIFDEC_RENDER_FRAME
     GIFDEC_RENDER_FRAME(&buffer[i * 4], gif->fw, gif->fh, gif->width,
@@ -674,6 +724,11 @@ dispose(gd_GIF * gif)
             uint8_t opa = 0xff;
             if(gif->gce.transparency) opa = 0x00;
 
+            if(gif->canvas_external) {
+                fill_external_canvas(gif, gif->fx, gif->fy, gif->fw, gif->fh, bgcolor, opa);
+                break;
+            }
+
             i = gif->fy * gif->width + gif->fx;
 #ifdef GIFDEC_FILL_BG
             GIFDEC_FILL_BG(&(gif->canvas[i * 4]), gif->fw, gif->fh, gif->width, bgcolor, opa);
@@ -708,7 +763,7 @@ gd_get_frame(gd_GIF * gif)
     f_gif_read(gif, &sep, 1);
     while(sep != ',') {
         if(sep == ';') {
-            f_gif_seek(gif, gif->anim_start, LV_FS_SEEK_SET);
+            if(f_gif_seek(gif, gif->anim_start, LV_FS_SEEK_SET) < 0) return -1;
             if(gif->loop_count == 1 || gif->loop_count < 0) {
                 return 0;
             }
@@ -721,7 +776,7 @@ gd_get_frame(gd_GIF * gif)
         else return -1;
         f_gif_read(gif, &sep, 1);
     }
-    if(read_image(gif) == -1)
+    if(gif->io_error || read_image(gif) == -1 || gif->io_error)
         return -1;
     return 1;
 }
@@ -735,6 +790,12 @@ gd_render_frame(gd_GIF * gif, uint8_t * buffer)
 void
 gd_rewind(gd_GIF * gif)
 {
+    if(gif->canvas_external) {
+        const uint8_t * bgcolor = &gif->gct.colors[gif->bgindex * 3U];
+        fill_external_canvas(gif, 0, 0, gif->width, gif->height, bgcolor, 0xff);
+        gif->fw = gif->fh = 0;
+        gif->gce = (gd_GCE){0};
+    }
     gif->loop_count = -1;
     f_gif_seek(gif, gif->anim_start, LV_FS_SEEK_SET);
 }
@@ -766,7 +827,11 @@ static bool f_gif_open(gd_GIF * gif, const void * path, bool is_file)
 static void f_gif_read(gd_GIF * gif, void * buf, size_t len)
 {
     if(gif->is_file) {
-        lv_fs_read(&gif->fd, buf, len, NULL);
+        uint32_t count = 0;
+        if(gif->io_error || lv_fs_read(&gif->fd, buf, len, &count) != LV_FS_RES_OK || count != len) {
+            gif->io_error = 1;
+            memset(buf, 0, len);
+        }
     }
     else {
         memcpy(buf, &gif->data[gif->f_rw_p], len);
@@ -777,10 +842,13 @@ static void f_gif_read(gd_GIF * gif, void * buf, size_t len)
 static int f_gif_seek(gd_GIF * gif, size_t pos, int k)
 {
     if(gif->is_file) {
-        lv_fs_seek(&gif->fd, pos, k);
         uint32_t x;
-        lv_fs_tell(&gif->fd, &x);
-        return x;
+        if(gif->io_error || lv_fs_seek(&gif->fd, pos, k) != LV_FS_RES_OK ||
+           lv_fs_tell(&gif->fd, &x) != LV_FS_RES_OK) {
+            gif->io_error = 1;
+            return -1;
+        }
+        return (int)x;
     }
     else {
         if(k == LV_FS_SEEK_CUR) gif->f_rw_p += pos;
