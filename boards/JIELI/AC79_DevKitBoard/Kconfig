@@ -197,8 +197,8 @@ if JIELI_BOARD_CAMERA_GC2145 || JIELI_BOARD_CAMERA_GC0310
 endif
 
 # TKL UART1 is the SDK's uart2 block, which has one fixed pin group on this
-# chip: PH2 (TX) / PH3 (RX). PH2 is also the PWM0 timer output, so a project
-# uses one or the other, not both.
+# chip: PH2 (TX) / PH3 (RX). PH2 is also the default PWM0 timer output, so a
+# project uses one or the other unless PWM0 is remapped via tkl_io_pinmux_config().
 #
 # Off by default because opening uart2 on this SDK stops the vendor debug
 # console: output stops on PB3 and does not move to the uart2 pins either. That
@@ -219,12 +219,6 @@ config JIELI_BOARD_UART1_RX_PIN
     range 0 127
     default 115
 endif
-
-# TKL PWM0 is the TIMER2 output, which takes a single pin (no H/L pair).
-config JIELI_BOARD_PWM0_PIN
-    int "PWM0 (TIMER2 output) pin (flat GPIO number)"
-    range 0 127
-    default 114
 
 # TKL IIC pins. IIC0 is the software (bit-banged) port on this chip and IIC1
 # the hardware one; both take their pins from platform data.

@@ -72,6 +72,10 @@ config ENABLE_TIMER
     bool
     default y
 
+config ENABLE_WATCHDOG
+    bool "Compile Jieli TKL watchdog adapter"
+    default y
+
 config ENABLE_AUDIO
     bool "Compile the TAL audio algorithms (RNN VAD, keyword spotting)"
     default y if BOARD_CHOICE_AC79_DEVKITBOARD
