@@ -110,3 +110,14 @@ if (CONFIG_ENABLE_CAMERA)
         "${COMMON_PATH}/camera"
     )
 endif()
+# IDF-dependent sources are built by the ESP32 adapter, not the portable BSP target.
+if (CONFIG_BOARD_CHOICE STREQUAL "M5STACK_STACKCHAN")
+    list(APPEND BOARD_SRC
+        "${COMMON_PATH}/../M5STACK_STACKCHAN/idf/display.c"
+        "${COMMON_PATH}/../M5STACK_STACKCHAN/idf/servo.c"
+        "${COMMON_PATH}/../M5STACK_STACKCHAN/idf/infrared.c"
+        "${COMMON_PATH}/../M5STACK_STACKCHAN/idf/nfc.c"
+        "${COMMON_PATH}/../M5STACK_STACKCHAN/idf/wifi_probe.c"
+        "${COMMON_PATH}/../M5STACK_STACKCHAN/idf/audio.c")
+    list(APPEND BOARD_INC "${COMMON_PATH}/../M5STACK_STACKCHAN")
+endif()

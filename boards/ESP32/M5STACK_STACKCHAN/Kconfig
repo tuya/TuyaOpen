@@ -1,0 +1,35 @@
+config CHIP_CHOICE
+    string
+    default "esp32s3"
+
+config BOARD_CHOICE
+    string
+    default "M5STACK_STACKCHAN"
+
+config BOARD_CONFIG
+    bool
+    default y
+    select ENABLE_EXT_RAM
+    select ENABLE_IMU
+    select ENABLE_IMU_BMI270
+    select PLATFORM_FLASHSIZE_16M
+    select ENABLE_ESP32S3_USB_JTAG_ONLY
+    select ENABLE_DISPLAY
+    select ENABLE_TP
+    select ENABLE_CAMERA
+    select ENABLE_AUDIO
+    select ENABLE_AUDIO_CODECS
+
+config UART_NUM0_TX_PIN
+    int "UART_NUM0_TX_PIN"
+    range 0 44
+    default 43
+    ---help---
+        esp32-s3 default 43
+
+config UART_NUM0_RX_PIN
+    int "UART_NUM0_RX_PIN"
+    range 0 44
+    default 44
+    ---help---
+        esp32-s3 default 44
