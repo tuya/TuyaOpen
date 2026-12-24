@@ -1,0 +1,23 @@
+menu "TKL filesystem example"
+config EXAMPLE_FS_SD
+    bool "Also check SD card while external flash is mounted"
+    default n
+config EXAMPLE_FS_WRITE
+    bool "Enable isolated filesystem write tests"
+    default n
+choice
+    prompt "Filesystem write test phase"
+    depends on EXAMPLE_FS_WRITE
+    default EXAMPLE_FS_ROUND_TRIP
+config EXAMPLE_FS_ROUND_TRIP
+    bool "Write, verify and remove in one boot"
+config EXAMPLE_FS_PREPARE
+    bool "Write and keep the test file for the next boot"
+config EXAMPLE_FS_VERIFY
+    bool "Verify the previous boot's file and remove the test tree"
+endchoice
+config EXAMPLE_FS_GD32_NOR_PROBE
+    bool "Read-only GD32 SPI NOR scan after mount failure"
+    depends on BOARD_CHOICE_GD32H77X
+    default n
+endmenu
