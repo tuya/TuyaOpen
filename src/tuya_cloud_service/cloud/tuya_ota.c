@@ -244,7 +244,17 @@ int tuya_ota_start(cJSON *upgrade)
 
     tuya_ota_t *ota = s_ota_ctx;
 
-    ota->channel = cJSON_GetObjectItem(upgrade, "type")->valueint;
+    const cJSON *channel = cJSON_GetObjectItem(upgrade, "type");
+    const cJSON *size = cJSON_GetObjectItem(upgrade, "size");
+    const cJSON *url = cJSON_GetObjectItem(upgrade, "httpsUrl");
+    const cJSON *hmac = cJSON_GetObjectItem(upgrade, "hmac");
+    const cJSON *md5 = cJSON_GetObjectItem(upgrade, "md5");
+    if (ota == NULL || !cJSON_IsNumber(channel) || channel->valueint < 0 || channel->valueint > 255 ||
+        channel->valuedouble != channel->valueint || !cJSON_IsString(size) || !cJSON_IsString(url) ||
+        !cJSON_IsString(hmac) || !cJSON_IsString(md5)) {
+        return OPRT_INVALID_PARM;
+    }
+    ota->channel = (uint8_t)channel->valueint;
     ota->msg.channel = ota->channel;
     cJSON *version = cJSON_GetObjectItem(upgrade, "version");
     ota->msg.sw_ver[0] = '\0';
@@ -252,12 +262,12 @@ int tuya_ota_start(cJSON *upgrade)
         strncpy(ota->msg.sw_ver, version->valuestring, sizeof(ota->msg.sw_ver) - 1U);
         ota->msg.sw_ver[sizeof(ota->msg.sw_ver) - 1U] = '\0';
     }
-    ota->msg.file_size = atol(cJSON_GetObjectItem(upgrade, "size")->valuestring);
-    strncpy(ota->msg.fw_url, cJSON_GetObjectItem(upgrade, "httpsUrl")->valuestring, sizeof(ota->msg.fw_url) - 1);
+    ota->msg.file_size = atol(size->valuestring);
+    strncpy(ota->msg.fw_url, url->valuestring, sizeof(ota->msg.fw_url) - 1);
     ota->msg.fw_url[sizeof(ota->msg.fw_url) - 1] = '\0';
-    strncpy(ota->msg.fw_hmac, cJSON_GetObjectItem(upgrade, "hmac")->valuestring, sizeof(ota->msg.fw_hmac) - 1);
+    strncpy(ota->msg.fw_hmac, hmac->valuestring, sizeof(ota->msg.fw_hmac) - 1);
     ota->msg.fw_hmac[sizeof(ota->msg.fw_hmac) - 1] = '\0';
-    strncpy(ota->msg.fw_md5, cJSON_GetObjectItem(upgrade, "md5")->valuestring, sizeof(ota->msg.fw_md5) - 1);
+    strncpy(ota->msg.fw_md5, md5->valuestring, sizeof(ota->msg.fw_md5) - 1);
     ota->msg.fw_md5[sizeof(ota->msg.fw_md5) - 1] = '\0';
 
     THREAD_CFG_T thrd_param = {0};

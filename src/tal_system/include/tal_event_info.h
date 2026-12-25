@@ -41,6 +41,12 @@ event name max length is 16, EVENT_NAME_MAX_LEN is defined in tal_event.h
 #define EVENT_TIME_SYNC         "time.sync"     // time sync
 #define EVENT_LINK_ACTIVATE     "link.activate" // linkage got activate info
 
+/* Provisioning milestones. No credentials are included in these notifications. */
+#define EVENT_BLE_PAIR_BEGIN    "ble.pair.begin" // unbound peer paired
+#define EVENT_BLE_PAIR_END      "ble.pair.end"   // unbound peer disconnected
+#define EVENT_WIFI_JOIN_FAILED  "wifi.join.fail" // station association or DHCP failed
+#define EVENT_ACTIVATE_FAILED   "activate.fail"  // activation attempt failed, SDK may retry
+
 #define EVENT_DEVICE_META_REPORT  "dev.meta.rpt" // device meta report success
 #define EVENT_AI_CLIENT_RUN   "ai.client.run"   // ai client run
 #define EVENT_AI_CLIENT_CLOSE "ai.client.close" // ai client close

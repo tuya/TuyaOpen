@@ -161,6 +161,8 @@ static void __netconn_wifi_event(WF_EVENT_E event, void *arg)
     /* ULP: STA connect attempt resolved (up or down) -> release keep-awake */
     tuya_dev_evt_notify(DEV_EVT_STA_CONNECT, ACTION_AFTER, NULL);
 
+    if (event == WFE_CONNECT_FAILED) tal_event_publish(EVENT_WIFI_JOIN_FAILED, NULL);
+
     // notify netmgr the wifi connection status changed
     if (wifi->base.event_cb) {
         wifi->base.event_cb(NETCONN_WIFI, wifi->base.status);

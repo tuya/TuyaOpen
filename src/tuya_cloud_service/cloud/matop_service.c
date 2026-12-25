@@ -73,9 +73,10 @@ static int matop_service_data_receive_cb(void *context, const uint8_t *input, si
         result = cJSON_GetObjectItem(result, "result");
     }
 
+    const cJSON *timestamp = cJSON_GetObjectItem(data, "t");
     atop_base_response_t response = {.success = success,
                                      .result = result,
-                                     .t = success ? cJSON_GetObjectItem(data, "t")->valueint : 0,
+                                     .t = success && cJSON_IsNumber(timestamp) ? timestamp->valueint : 0,
                                      .user_data = target_message->user_data};
 
 #if defined(ENABLE_RTC) && (ENABLE_RTC == 1)

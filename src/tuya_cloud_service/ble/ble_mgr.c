@@ -748,7 +748,9 @@ static int ble_pair_req(ble_packet_t *req, void *priv_data)
         } else {
             result = 0;
         }
+        bool begin = !*ble->is_bound && !ble->is_paired;
         ble->is_paired = true;
+        if (begin) tal_event_publish(EVENT_BLE_PAIR_BEGIN, NULL);
         PR_NOTICE("Ble is paired");
     } else {
         result = 1;
@@ -1010,6 +1012,7 @@ static void tal_ble_event_callback(void *data)
     } break;
 
     case TAL_BLE_EVT_DISCONNECT: {
+        if (ble->is_paired && !*ble->is_bound) tal_event_publish(EVENT_BLE_PAIR_END, NULL);
         memset(&ble->peer_info, 0x00, sizeof(TAL_BLE_PEER_INFO_T));
         memset(ble->pair_rand, 0x00, sizeof(ble->pair_rand));
         tal_sw_timer_stop(ble->pair_timer);

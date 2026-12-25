@@ -437,20 +437,17 @@ static void matop_upgrade_info_on(atop_base_response_t *response, void *user_dat
         return;
     }
 
-    /* timestamp sync */
-    tal_time_set_posix(response->t, 1);
-
-    /* Send timestamp sync event*/
-    client->event.id = TUYA_EVENT_TIMESTAMP_SYNC;
-    client->event.type = TUYA_DATE_TYPE_INTEGER;
-    client->event.value.asInteger = response->t;
-    iot_dispatch_event(client);
-
-    /* Send timestamp sync event*/
-    tal_event_publish(EVENT_TIME_SYNC, (void *)client);
+    if (response->t > 0) {
+        tal_time_set_posix(response->t, 1);
+        client->event.id = TUYA_EVENT_TIMESTAMP_SYNC;
+        client->event.type = TUYA_DATE_TYPE_INTEGER;
+        client->event.value.asInteger = response->t;
+        iot_dispatch_event(client);
+        tal_event_publish(EVENT_TIME_SYNC, (void *)client);
+    }
 
     /* Param verify */
-    if (response->result == NULL) {
+    if (response->result == NULL || cJSON_IsNull(response->result)) {
         tal_sw_timer_start(client->check_upgrade_timer, AUTO_UPGRADE_CHECK_INTERVAL, TAL_TIMER_ONCE);
         return;
     }
@@ -461,9 +458,12 @@ static void matop_upgrade_info_on(atop_base_response_t *response, void *user_dat
     client->event.value.asJSON = response->result;
     iot_dispatch_event(client);
 
-
-
-    TUYA_CALL_ERR_LOG(tuya_ota_start(response->result));
+    rt = tuya_ota_start(response->result);
+    if (rt != OPRT_OK) {
+        PR_WARN("OTA start failed: %d", rt);
+        tal_sw_timer_start(client->check_upgrade_timer, AUTO_UPGRADE_RETRY_INTERVAL, TAL_TIMER_ONCE);
+        return;
+    }
     tal_sw_timer_start(client->check_upgrade_timer, AUTO_UPGRADE_EXEC_INTERVAL, TAL_TIMER_ONCE);
 }
 
@@ -1132,6 +1132,7 @@ int tuya_iot_yield(tuya_iot_client_t *client)
     case STATE_ACTIVATING:
         rt = client_activate_process(client, client->binding->token);
         if (rt != OPRT_OK) {
+            tal_event_publish(EVENT_ACTIVATE_FAILED, NULL);
             tal_system_sleep(1000);
             break;
         }
