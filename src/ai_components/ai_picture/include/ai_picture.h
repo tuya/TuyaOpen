@@ -50,6 +50,12 @@ extern "C" {
  */
 OPERATE_RET ai_picture_init(void);
 
+/** Use registered album instances for saving and recovery. NULL uses the legacy defaults. */
+OPERATE_RET ai_picture_init_with_storage(const IMAGE_ALBUM_INIT_CFG_T *cfg);
+
+/** Active selection for reads, scans, thumbnails and recognition. */
+IMAGE_ALBUM_STORAGE_TP_E ai_picture_get_storage_mask(void);
+
 /**
  * @brief Save a JPEG picture to the album
  * @param[in] picture JPEG data buffer

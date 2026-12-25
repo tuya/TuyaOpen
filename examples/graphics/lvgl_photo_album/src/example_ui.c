@@ -11,6 +11,14 @@
 #include "lv_vendor.h"
 #include "example_ui.h"
 #include "tal_image.h"
+#if defined(ENABLE_DMA2D) && ENABLE_DMA2D
+#include "tal_dma2d.h"
+#define CANVAS_ALIGN  LV_MAX(LV_DRAW_BUF_ALIGN, DMA2D_DST_ADDR_ALIGN)
+#define CANVAS_STRIDE LV_MAX(LV_DRAW_BUF_STRIDE_ALIGN, DMA2D_DST_STRIDE_ALIGN)
+#else
+#define CANVAS_ALIGN  LV_DRAW_BUF_ALIGN
+#define CANVAS_STRIDE LV_DRAW_BUF_STRIDE_ALIGN
+#endif
 
 /***********************************************************
 ************************macro define************************
@@ -56,7 +64,8 @@ static EXAMPLE_UI_ACTION_CB sg_action_cb;
 static QUEUE_HANDLE         sg_action_queue_hdl;
 static THREAD_HANDLE        sg_action_thrd_hdl;
 
-static uint8_t             *sg_camera_canvas_buf = NULL;
+static void                *sg_camera_alloc;
+static lv_draw_buf_t        sg_camera_draw;
 
 static lv_image_dsc_t       sg_viewer_dsc;
 static uint8_t             *sg_viewer_rgb565_buf = NULL;
@@ -431,21 +440,35 @@ OPERATE_RET example_ui_init(EXAMPLE_UI_ACTION_CB action_cb)
 
 void example_ui_video_start(uint16_t width, uint16_t height)
 {
-    uint32_t buf_size = (uint32_t)width * height * 2;
-
+    uint32_t alignment = LV_MAX(CANVAS_ALIGN, 2U);
+    uint32_t pitch = LV_MAX(CANVAS_STRIDE, 2U);
+    uint32_t stride = (width * 2U + pitch - 1U) & ~(pitch - 1U);
+    if (!width || !height || (width & 1U) || stride > UINT16_MAX ||
+        stride > (UINT32_MAX - alignment + 1U) / height) {
+        return;
+    }
+    uint32_t size = stride * height;
     lv_vendor_disp_lock();
-
-    sg_camera_canvas_buf = (uint8_t *)Malloc(buf_size);
-    if (sg_camera_canvas_buf != NULL) {
-        memset(sg_camera_canvas_buf, 0, buf_size);
-        lv_canvas_set_buffer( sg_ui_obj.camera_canvas, sg_camera_canvas_buf, width, height,
-                             LV_COLOR_FORMAT_RGB565);
-        lv_obj_clear_flag(sg_ui_obj.camera_canvas, LV_OBJ_FLAG_HIDDEN);
-    }else {
-        PR_ERR("malloc failed");
+    if (sg_camera_alloc) {
         lv_vendor_disp_unlock();
         return;
     }
+    sg_camera_alloc = Malloc(size + alignment - 1U);
+    if (!sg_camera_alloc) {
+        PR_ERR("Camera canvas allocation failed");
+        lv_vendor_disp_unlock();
+        return;
+    }
+    uint8_t *data = (uint8_t *)(((uintptr_t)sg_camera_alloc + alignment - 1U) & ~(uintptr_t)(alignment - 1U));
+    if (lv_draw_buf_init(&sg_camera_draw, width, height, LV_COLOR_FORMAT_RGB565, stride, data, size) != LV_RESULT_OK) {
+        Free(sg_camera_alloc);
+        sg_camera_alloc = NULL;
+        lv_vendor_disp_unlock();
+        return;
+    }
+    memset(data, 0, size);
+    lv_canvas_set_draw_buf(sg_ui_obj.camera_canvas, &sg_camera_draw);
+    lv_obj_clear_flag(sg_ui_obj.camera_canvas, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_add_flag(sg_ui_obj.lbl_camera_status, LV_OBJ_FLAG_HIDDEN);
     lv_screen_load(sg_ui_obj.camera);
@@ -455,8 +478,9 @@ void example_ui_video_start(uint16_t width, uint16_t height)
 
 void example_ui_video_flush(uint16_t width, uint16_t height, uint8_t *data)
 {
-    if(NULL == sg_camera_canvas_buf) {
-        PR_ERR("open video first");
+    lv_vendor_disp_lock();
+    if (!sg_camera_alloc || width != sg_camera_draw.header.w || height != sg_camera_draw.header.h) {
+        lv_vendor_disp_unlock();
         return;
     }
 
@@ -464,14 +488,17 @@ void example_ui_video_flush(uint16_t width, uint16_t height, uint8_t *data)
         .in_buf     = data,
         .in_width   = width,
         .in_height  = height,
-        .out_buf    = sg_camera_canvas_buf,
+        .out_buf    = sg_camera_draw.data,
         .out_width  = width,
         .out_height = height,
     };
 
-    tal_image_convert_yuv422_to_rgb565(&conv_cfg);
-
-    lv_vendor_disp_lock();
+    OPERATE_RET rt = tal_image_convert_yuv422_region_to_rgb565(&conv_cfg, 0, 0, sg_camera_draw.header.stride);
+    if (rt != OPRT_OK) {
+        lv_vendor_disp_unlock();
+        PR_ERR("Camera conversion failed, rt=%d", rt);
+        return;
+    }
 
     lv_area_t inv_area;
     lv_area_set(&inv_area, 0, 0, (int32_t)width - 1, (int32_t)height - 1);
@@ -497,9 +524,10 @@ void example_ui_video_end(void)
 
     lv_obj_add_flag(sg_ui_obj.camera_canvas, LV_OBJ_FLAG_HIDDEN);
 
-    if(sg_camera_canvas_buf) {
-        Free(sg_camera_canvas_buf);
-        sg_camera_canvas_buf = NULL;
+    if (sg_camera_alloc) {
+        Free(sg_camera_alloc);
+        sg_camera_alloc = NULL;
+        sg_camera_draw.data = NULL;
     }
 
     lv_vendor_disp_unlock();

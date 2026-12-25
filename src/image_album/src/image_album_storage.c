@@ -33,7 +33,46 @@ typedef struct {
 /***********************************************************
 ***********************variable define**********************
 ***********************************************************/
+static const IMAGE_ALBUM_STORAGE_INTFS_T *const sg_builtins[] = {
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_MEM) && (ENABLE_IMAGE_ALBUM_STORAGE_MEM)
+    &g_album_storage_mem,
+#endif
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_SD) && (ENABLE_IMAGE_ALBUM_STORAGE_SD)
+    &g_album_storage_fs,
+#endif
+    NULL,
+};
+
+#define ALBUM_BUILTIN_COUNT (sizeof(sg_builtins) / sizeof(sg_builtins[0]) - 1U)
+
+static IMAGE_ALBUM_STORAGE_INTFS_T sg_custom[ALBUM_STORAGE_ENTRY_MAX_COUNT - ALBUM_BUILTIN_COUNT];
+static uint32_t sg_custom_count;
+static uint32_t sg_slot_count;
 static const IMAGE_ALBUM_STORAGE_INTFS_T *sg_album_storage_intfs[ALBUM_STORAGE_ENTRY_MAX_COUNT];
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_FS) && ENABLE_IMAGE_ALBUM_STORAGE_FS
+static char sg_fs_roots[ALBUM_STORAGE_ENTRY_MAX_COUNT][ALBUM_FS_ROOT_MAX_LEN + 1];
+#endif
+
+static OPERATE_RET register_builtin(IMAGE_ALBUM_STORAGE_TP_E type)
+{
+    for (uint32_t i = 0; i < sg_slot_count; i++) {
+        if (sg_album_storage_intfs[i]->type == type) {
+            return OPRT_INIT_MORE_THAN_ONCE;
+        }
+    }
+    for (uint32_t i = 0; sg_builtins[i] != NULL; i++) {
+        if (sg_builtins[i]->type == type) {
+            sg_album_storage_intfs[sg_slot_count++] = sg_builtins[i];
+            return OPRT_OK;
+        }
+    }
+    return OPRT_NOT_SUPPORTED;
+}
+
+OPERATE_RET image_album_storage_mem_register(void)
+{
+    return register_builtin(IMAGE_ALBUM_STORAGE_TP_MEMORY);
+}
 
 /***********************************************************
 ***********************function define**********************
@@ -57,19 +96,6 @@ static void __album_storage_rollback_inits(ALBUM_STORAGE_CTX_T *ctx, uint32_t up
     }
 }
 
-static void __album_storage_rollback_registers(void)
-{
-#if defined(ENABLE_IMAGE_ALBUM_STORAGE_MEM) && (ENABLE_IMAGE_ALBUM_STORAGE_MEM)
-    image_album_storage_mem_register();
-#endif
-
-#if defined(ENABLE_IMAGE_ALBUM_STORAGE_SD) && (ENABLE_IMAGE_ALBUM_STORAGE_SD)
-    image_album_storage_sd_register();
-#endif
-}
-
-
-
 /**
  * @brief Initialize storage backends selected by @a storage_mask
  * @param[in] album_name Album name
@@ -83,15 +109,14 @@ OPERATE_RET album_storage_init(char *album_name, IMAGE_ALBUM_STORAGE_TP_E storag
     ALBUM_STORAGE_CTX_T *ctx = NULL;
     uint32_t i;
     uint32_t activated;
-    static bool_t is_registered = false;
-
-    if (false == is_registered) {
-        __album_storage_rollback_registers();
-        is_registered = true;
-    }
 
     if (handle == NULL || storage_mask == 0) {
         return OPRT_INVALID_PARM;
+    }
+
+    /* Preserve registration order and keep existing slot indices stable. */
+    for (i = 0; sg_builtins[i] != NULL; i++) {
+        (void)register_builtin(sg_builtins[i]->type);
     }
 
     ctx = (ALBUM_STORAGE_CTX_T *)tal_malloc(sizeof(ALBUM_STORAGE_CTX_T));
@@ -109,12 +134,19 @@ OPERATE_RET album_storage_init(char *album_name, IMAGE_ALBUM_STORAGE_TP_E storag
             continue;
         }
 
-        rt = sg_album_storage_intfs[i]->init(album_name, &ctx->priv[i]);
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_FS) && ENABLE_IMAGE_ALBUM_STORAGE_FS
+        if (sg_fs_roots[i][0]) {
+            rt = album_storage_fs_init(sg_fs_roots[i], album_name, &ctx->priv[i]);
+        } else
+#endif
+        {
+            rt = sg_album_storage_intfs[i]->init(album_name, &ctx->priv[i]);
+        }
         if (rt != OPRT_OK) {
             PR_ERR("album:%s storage tp:0x%x init failed, rt=%d", album_name,
                    (unsigned)sg_album_storage_intfs[i]->type, rt);
             __album_storage_rollback_inits(ctx, i);
-            Free(ctx);
+            tal_free(ctx);
             return rt;
         }
         ctx->inited[i] = TRUE;
@@ -123,7 +155,7 @@ OPERATE_RET album_storage_init(char *album_name, IMAGE_ALBUM_STORAGE_TP_E storag
 
     if (activated == 0) {
         PR_ERR("album:%s no storage backend for mask 0x%x", album_name, (unsigned)storage_mask);
-        Free(ctx);
+        tal_free(ctx);
         return OPRT_NOT_FOUND;
     }
 
@@ -190,7 +222,15 @@ OPERATE_RET album_storage_save(void *handle, const char *filename,
             for (uint32_t j = 0; j < i; j++) {
                 const IMAGE_ALBUM_STORAGE_INTFS_T *pj = sg_album_storage_intfs[j];
                 if (ctx->inited[j] && path_slots[j] != NULL && pj != NULL && pj->remove != NULL) {
-                    pj->remove(ctx->priv[j], path_slots[j]);
+                    OPERATE_RET cleanup = pj->remove(ctx->priv[j], path_slots[j]);
+                    if (cleanup != OPRT_OK) {
+                        PR_ERR("Album save rollback failed: %d", cleanup);
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_FS) && ENABLE_IMAGE_ALBUM_STORAGE_FS
+                        if (sg_fs_roots[j][0] || pj == &g_album_storage_fs) {
+                            album_storage_fs_release(path_slots[j]);
+                        }
+#endif
+                    }
                     path_slots[j] = NULL;
                 }
             }
@@ -291,18 +331,19 @@ OPERATE_RET album_storage_get_path_for_type(void *handle, void **path_slots,
 }
 
 /**
- * @brief Remove picture data from all initialized backends for this handle
+ * @brief Release picture handles, preserving filesystem data unless explicitly deleted
  * @param[in] handle Dispatch handle
  * @param[in,out] path_slots Per-slot opaque handles (cleared after remove)
- * @return none
+ * @return First backend error or OPRT_OK
  */
-void album_storage_remove(void *handle, void **path_slots)
+OPERATE_RET album_storage_release(void *handle, void **path_slots, bool_t delete_files)
 {
     ALBUM_STORAGE_CTX_T *ctx = (ALBUM_STORAGE_CTX_T *)handle;
     uint32_t i;
+    OPERATE_RET result = OPRT_OK;
 
     if (handle == NULL || path_slots == NULL) {
-        return;
+        return OPRT_INVALID_PARM;
     }
 
     for (i = 0; i < ALBUM_STORAGE_ENTRY_MAX_COUNT; i++) {
@@ -313,10 +354,35 @@ void album_storage_remove(void *handle, void **path_slots)
         }
 
         if (path_slots[i] != NULL) {
-            intfs->remove(ctx->priv[i], path_slots[i]);
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_FS) && ENABLE_IMAGE_ALBUM_STORAGE_FS
+            if (!delete_files && (sg_fs_roots[i][0] || intfs == &g_album_storage_fs)) {
+                album_storage_fs_release(path_slots[i]);
+                path_slots[i] = NULL;
+                continue;
+            }
+#endif
+            OPERATE_RET rt = intfs->remove(ctx->priv[i], path_slots[i]);
+            if (rt != OPRT_OK) {
+                if (delete_files) return rt;
+                /* A failing custom backend must not prevent cleanup of the remaining slots. */
+                if (result == OPRT_OK) result = rt;
+                continue;
+            }
             path_slots[i] = NULL;
         }
     }
+    return result;
+}
+
+bool_t album_storage_needs_sync(void *handle, void **path_slots)
+{
+    const ALBUM_STORAGE_CTX_T *ctx = handle;
+    for (uint32_t i = 0; i < sg_slot_count; i++) {
+        if (ctx->inited[i] && !path_slots[i] && sg_album_storage_intfs[i]->save) {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /**
@@ -437,25 +503,67 @@ OPERATE_RET album_storage_recover(void *handle, IMAGE_ALBUM_STORAGE_TP_E recover
     return OPRT_OK;
 }
 
-/**
- * @brief Register a storage backend to the global slot table
- * @param[in] intfs Backend interface ( @a type must be non-zero )
- * @return OPRT_OK on success
- */
 OPERATE_RET image_album_register_storage(const IMAGE_ALBUM_STORAGE_INTFS_T *intfs)
 {
-    uint32_t i;
-
-    if (intfs == NULL || intfs->type == 0) {
+    if (intfs == NULL || intfs->init == NULL || intfs->type < IMAGE_ALBUM_STORAGE_TP_CUSTOM ||
+        (intfs->type & (intfs->type - 1U)) != 0) {
         return OPRT_INVALID_PARM;
     }
 
-    for (i = 0; i < ALBUM_STORAGE_ENTRY_MAX_COUNT; i++) {
-        if (sg_album_storage_intfs[i] == NULL) {
-            sg_album_storage_intfs[i] = intfs;
-            return OPRT_OK;
+    for (uint32_t i = 0; i < sg_custom_count; i++) {
+        if (sg_custom[i].type == intfs->type) {
+            return OPRT_INIT_MORE_THAN_ONCE;
         }
     }
 
-    return OPRT_EXCEED_UPPER_LIMIT;
+    if (sg_custom_count >= ALBUM_STORAGE_ENTRY_MAX_COUNT - ALBUM_BUILTIN_COUNT) {
+        return OPRT_EXCEED_UPPER_LIMIT;
+    }
+
+    sg_custom[sg_custom_count] = *intfs;
+    sg_album_storage_intfs[sg_slot_count++] = &sg_custom[sg_custom_count++];
+    return OPRT_OK;
+}
+
+OPERATE_RET image_album_storage_fs_register(IMAGE_ALBUM_STORAGE_TP_E type, const char *root_path)
+{
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_FS) && ENABLE_IMAGE_ALBUM_STORAGE_FS
+    const char *root = root_path ? root_path : ALBUM_FS_DEFAULT_ROOT;
+    size_t len = strlen(root);
+    if (len < 2 || len > ALBUM_FS_ROOT_MAX_LEN || root[0] != '/' || root[len - 1] == '/' ||
+        strpbrk(root, "\\:") || strstr(root, "//")) {
+        return OPRT_INVALID_PARM;
+    }
+    for (const char *p = root; p != NULL; p = strchr(p + 1, '/')) {
+        size_t n = strcspn(p + 1, "/");
+        if ((n == 1 && p[1] == '.') || (n == 2 && p[1] == '.' && p[2] == '.')) {
+            return OPRT_INVALID_PARM;
+        }
+    }
+    if (type == IMAGE_ALBUM_STORAGE_TP_SD) {
+        return strcmp(root, ALBUM_FS_DEFAULT_ROOT) == 0 ? register_builtin(type) : OPRT_INVALID_PARM;
+    }
+#if defined(ENABLE_IMAGE_ALBUM_STORAGE_SD) && ENABLE_IMAGE_ALBUM_STORAGE_SD
+    if (strcmp(root, ALBUM_FS_DEFAULT_ROOT) == 0) {
+        return OPRT_INIT_MORE_THAN_ONCE;
+    }
+#endif
+    for (uint32_t i = 0; i < sg_slot_count; i++) {
+        if (strcmp(root, sg_fs_roots[i]) == 0) {
+            return OPRT_INIT_MORE_THAN_ONCE;
+        }
+    }
+    IMAGE_ALBUM_STORAGE_INTFS_T fs = g_album_storage_fs;
+    fs.type = type;
+    uint32_t slot = sg_slot_count;
+    OPERATE_RET rt = image_album_register_storage(&fs);
+    if (rt == OPRT_OK) {
+        memcpy(sg_fs_roots[slot], root, len + 1);
+    }
+    return rt;
+#else
+    (void)type;
+    (void)root_path;
+    return OPRT_NOT_SUPPORTED;
+#endif
 }

@@ -18,8 +18,8 @@ if (CONFIG_ENABLE_IMAGE_ALBUM_STORAGE_MEM STREQUAL "y")
     list(APPEND LIB_SRCS ${MODULE_PATH}/src/storage/image_album_storage_mem.c)
 endif()
 
-if (CONFIG_ENABLE_IMAGE_ALBUM_STORAGE_SD STREQUAL "y")
-    list(APPEND LIB_SRCS ${MODULE_PATH}/src/storage/image_album_storage_sd.c)
+if (CONFIG_ENABLE_IMAGE_ALBUM_STORAGE_FS STREQUAL "y" OR CONFIG_ENABLE_IMAGE_ALBUM_STORAGE_SD STREQUAL "y")
+    list(APPEND LIB_SRCS ${MODULE_PATH}/src/storage/image_album_storage_fs.c)
 endif()
 
 # LIB_PUBLIC_INC

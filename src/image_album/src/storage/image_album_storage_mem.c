@@ -21,11 +21,6 @@
 ***********************************************************/
 
 /***********************************************************
-***********************variable define**********************
-***********************************************************/
-static IMAGE_ALBUM_STORAGE_INTFS_T sg_album_storage_mem;
-
-/***********************************************************
 ***********************function define**********************
 ***********************************************************/
 static OPERATE_RET __mem_init(char *album_name, void **handle)
@@ -122,19 +117,11 @@ static OPERATE_RET __mem_remove(void *handle, void *path)
     return OPRT_OK;
 }
 
-/**
- * @brief Register memory storage backend
- * @return OPRT_OK on success
- */
-OPERATE_RET image_album_storage_mem_register(void)
-{
-    memset(&sg_album_storage_mem, 0, sizeof(sg_album_storage_mem));
-    sg_album_storage_mem.type   = IMAGE_ALBUM_STORAGE_TP_MEMORY;
-    sg_album_storage_mem.init   = __mem_init;
-    sg_album_storage_mem.deinit = __mem_deinit;
-    sg_album_storage_mem.save   = __mem_save;
-    sg_album_storage_mem.read   = __mem_read;
-    sg_album_storage_mem.remove = __mem_remove;
-
-    return image_album_register_storage(&sg_album_storage_mem);
-}
+const IMAGE_ALBUM_STORAGE_INTFS_T g_album_storage_mem = {
+    .type    = IMAGE_ALBUM_STORAGE_TP_MEMORY,
+    .init    = __mem_init,
+    .deinit  = __mem_deinit,
+    .save    = __mem_save,
+    .read    = __mem_read,
+    .remove  = __mem_remove,
+};

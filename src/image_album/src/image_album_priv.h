@@ -44,22 +44,11 @@ extern "C" {
  */
 const IMAGE_ALBUM_MEM_OPS_T *image_album_mem_ops_get(void);
 
-/**
- * @brief Register built-in RAM storage backend
- * @return OPRT_OK on success
- */
- OPERATE_RET image_album_storage_mem_register(void);
-
- /**
-  * @brief Register built-in SD card storage backend
-  *
-  * Mounts SD (non-Linux targets), creates @c ALBUM_SD_MOUNT_PATH/<album_name>,
-  * then registers this backend with the album. Call before image_album_init()
-  * or follow project init order as required.
-  *
-  * @return OPRT_OK on success
-  */
- OPERATE_RET image_album_storage_sd_register(void);
+extern const IMAGE_ALBUM_STORAGE_INTFS_T g_album_storage_mem;
+extern const IMAGE_ALBUM_STORAGE_INTFS_T g_album_storage_fs;
+#define ALBUM_FS_DEFAULT_ROOT "/sdcard"
+#define ALBUM_FS_ROOT_MAX_LEN 64
+OPERATE_RET album_storage_fs_init(const char *root, const char *album_name, void **handle);
 
 /**
  * @brief Initialize storage backends selected by @a storage_mask
@@ -116,12 +105,14 @@ OPERATE_RET album_storage_get_path_for_type(void *handle, void **path_slots,
                                             IMAGE_ALBUM_STORAGE_TP_E storage_tp, void **out_path);
 
 /**
- * @brief Remove picture data from every slot that has a non-NULL path
+ * @brief Release picture handles, deleting persistent files only when delete_files is true
  * @param[in] handle Storage dispatch handle
  * @param[in,out] path_slots Per-slot paths (nulled after remove)
- * @return none
+ * @return First removal failure, leaving failed and unvisited slots intact for retry
  */
-void album_storage_remove(void *handle, void **path_slots);
+OPERATE_RET album_storage_release(void *handle, void **path_slots, bool_t delete_files);
+void album_storage_fs_release(void *path);
+bool_t album_storage_needs_sync(void *handle, void **path_slots);
 
 /**
  * @brief Recovered entry with storage slot index (dispatch → album core)

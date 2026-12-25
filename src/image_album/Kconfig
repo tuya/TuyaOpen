@@ -10,8 +10,16 @@ menuconfig ENABLE_IMAGE_ALBUM
               Store pictures in RAM for fast access.
               Pictures are lost on power cycle.
 
+        config ENABLE_IMAGE_ALBUM_STORAGE_FS
+            bool "Enable application-registered filesystem storage"
+            default n
+            help
+              Register one or more mounted roots through image_album_storage_fs_register().
+              Uses tkl_fs directly without changing the system KV backend.
+
         config ENABLE_IMAGE_ALBUM_STORAGE_SD
-            bool "ENABLE_IMAGE_ALBUM_STORAGE_SD: Enable filesystem storage backend"
+            bool "ENABLE_IMAGE_ALBUM_STORAGE_SD: Enable legacy SD storage with RAM fallback"
+            select ENABLE_IMAGE_ALBUM_STORAGE_FS
             default n
             help
               Store pictures on the platform SD-card filesystem for persistent

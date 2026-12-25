@@ -61,7 +61,7 @@ OPERATE_RET ai_picture_input_add_from_album(char *filename, char *text)
     IMAGE_ALBUM_HANDLE hdl = ai_picture_get_album_handle();
     ALBUM_IMAGE_ITEM_T item;
     memset(&item, 0x00, sizeof(ALBUM_IMAGE_ITEM_T));
-    TUYA_CALL_ERR_RETURN(image_album_item_retain_locked(hdl, filename, AI_PICTURE_GET_STORAGE_TP, &item));
+    TUYA_CALL_ERR_RETURN(image_album_item_retain_locked(hdl, filename, ai_picture_get_storage_mask(), &item));
     PR_DEBUG("add pic width:%d height:%d name:%s", item.attr.width, item.attr.height, item.filename);
 
     AI_PICTURE_INPUT_T *slot = &sg_pic_input[sg_pic_num];
@@ -145,7 +145,7 @@ OPERATE_RET ai_picture_input_from_album(void)
         uint8_t           *file_data = NULL;
         size_t             file_size = 0;
         IMAGE_ALBUM_HANDLE hdl       = ai_picture_get_album_handle();
-        rt = image_album_read(hdl, slot->pic.filename, AI_PICTURE_GET_STORAGE_TP, &file_data, &file_size);
+        rt = image_album_read(hdl, slot->pic.filename, ai_picture_get_storage_mask(), &file_data, &file_size);
         if (rt != OPRT_OK || file_data == NULL) {
             PR_ERR("ai_picture_input_send read failed: %s, rt=%d", slot->pic.filename, rt);
             TUYA_CALL_ERR_LOG(image_album_item_release_locked(hdl, slot->pic.filename));

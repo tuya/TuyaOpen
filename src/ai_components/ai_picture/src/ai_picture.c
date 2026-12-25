@@ -7,6 +7,7 @@
  * @copyright Copyright (c) 2021-2026 Tuya Inc. All Rights Reserved.
  */
 
+#include <stdlib.h>
 #include "tal_api.h"
 #include "ai_picture.h"
 #include "ai_user_event.h"
@@ -37,6 +38,14 @@ typedef struct {
 ***********************************************************/
 static AI_PICTURE_CTX_T sg_picture_ctx;
 static uint64_t         sg_save_seq;
+static uint64_t         sg_last_file_id;
+static bool_t           sg_persistent_names;
+static IMAGE_ALBUM_STORAGE_TP_E sg_storage_mask = AI_PICTURE_ALBUM_STORAGE_MASK;
+
+IMAGE_ALBUM_STORAGE_TP_E ai_picture_get_storage_mask(void)
+{
+    return sg_storage_mask;
+}
 
 /***********************************************************
 ***********************function define**********************
@@ -72,12 +81,32 @@ static void __album_trim_oldest(IMAGE_ALBUM_HANDLE album_handle, uint32_t max_cn
     while (count > max_cnt) {
         ALBUM_IMAGE_ITEM_T oldest;
         memset(&oldest, 0x00, sizeof(ALBUM_IMAGE_ITEM_T));
-        if (OPRT_OK != image_album_get_next_item(album_handle, NULL, AI_PICTURE_GET_STORAGE_TP, &oldest)) {
+        if (OPRT_OK != image_album_get_next_item(album_handle, NULL, ai_picture_get_storage_mask(), &oldest)) {
             break;
         }
         PR_DEBUG("album full(%d/%d), delete oldest: %s", count, max_cnt, oldest.filename);
         image_album_delete(album_handle, oldest.filename);
         count--;
+    }
+}
+
+/* Keep generated names ordered even when the clock restarts before network time sync. */
+static void restore_file_ids(void)
+{
+    ALBUM_IMAGE_ITEM_T item;
+    const char *prev = NULL;
+    while (image_album_get_next_item(sg_picture_ctx.album_hdl, prev, sg_storage_mask, &item) == OPRT_OK) {
+        prev = item.filename;
+        if (item.attr.seq > sg_save_seq) {
+            sg_save_seq = item.attr.seq;
+        }
+        if (strncmp(prev, "ai_pic_", 7) == 0 && prev[7] >= '0' && prev[7] <= '9') {
+            char *end = NULL;
+            uint64_t id = strtoull(prev + 7, &end, 10);
+            if (id > sg_last_file_id && id < UINT64_MAX && strcmp(end, ".jpg") == 0) {
+                sg_last_file_id = id;
+            }
+        }
     }
 }
 
@@ -87,16 +116,26 @@ static void __album_trim_oldest(IMAGE_ALBUM_HANDLE album_handle, uint32_t max_cn
  */
 OPERATE_RET ai_picture_init(void)
 {
-    OPERATE_RET rt = OPRT_OK;
+    return ai_picture_init_with_storage(NULL);
+}
 
-    IMAGE_ALBUM_INIT_CFG_T album_init = {
+OPERATE_RET ai_picture_init_with_storage(const IMAGE_ALBUM_INIT_CFG_T *cfg)
+{
+    OPERATE_RET rt = OPRT_OK;
+    const IMAGE_ALBUM_INIT_CFG_T defaults = {
         .storage_mask = AI_PICTURE_ALBUM_STORAGE_MASK,
         .recover_tp   = AI_PICTURE_ALBUM_RECOVER_TP,
     };
 
-    TUYA_CALL_ERR_RETURN(image_album_init(COMP_AI_PICTURE_ALBUM_NAME, 
-                                          &album_init, 
-                                          &sg_picture_ctx.album_hdl));
+    const IMAGE_ALBUM_INIT_CFG_T album_init = cfg ? *cfg : defaults;
+    TUYA_CALL_ERR_RETURN(image_album_init(COMP_AI_PICTURE_ALBUM_NAME, &album_init, &sg_picture_ctx.album_hdl));
+    sg_storage_mask = album_init.storage_mask ? album_init.storage_mask : IMAGE_ALBUM_STORAGE_TP_ALL;
+    sg_persistent_names = cfg != NULL && cfg->recover_tp != 0;
+    sg_save_seq = 0;
+    sg_last_file_id = 0;
+    if (album_init.recover_tp) {
+        restore_file_ids();
+    }
 
     TUYA_CALL_ERR_LOG(ai_picture_output_set_size(COMP_AI_PICTURE_DEF_OUTPIUT_WIDTH,
                                                  COMP_AI_PICTURE_DEF_OUTPIUT_HEIGHT));
@@ -145,8 +184,14 @@ OPERATE_RET ai_picture_save_to_album(uint8_t *picture, uint32_t len, const char 
     if (in_name && in_name[0] != '\0') {
         strncpy(filename, in_name, AI_PICTURE_NAME_MAX_LEN);
         __ensure_jpeg_extension(filename, sizeof(filename));
+    } else if (sg_persistent_names) {
+        if (sg_last_file_id == UINT64_MAX) {
+            return OPRT_EXCEED_UPPER_LIMIT;
+        }
+        sg_last_file_id = timestamp > sg_last_file_id ? timestamp : sg_last_file_id + 1;
+        snprintf(filename, sizeof(filename), "ai_pic_%020llu.jpg", (unsigned long long)sg_last_file_id);
     } else {
-        snprintf(filename, sizeof(filename), "ai_pic_%llu.jpg", timestamp);
+        snprintf(filename, sizeof(filename), "ai_pic_%llu.jpg", (unsigned long long)timestamp);
     }
 
     ALBUM_IMAGE_SAVE_INFO_T info = {

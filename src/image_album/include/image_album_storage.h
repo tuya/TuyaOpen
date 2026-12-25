@@ -27,13 +27,25 @@ extern "C" {
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
+/**
+ * @brief Storage instance identifiers and selection masks.
+ *
+ * Bits 0 through 7 are reserved for built-in backends.
+ * Bits 8 through 31 are available for application-defined instances.
+ * IMAGE_ALBUM_STORAGE_TP_CUSTOM names the first available bit (bit 8).
+ *
+ * Assign each registered instance one unique bit, even when instances share
+ * an implementation. Combine bits with | in storage_mask or recover_tp to
+ * select multiple instances. ALBUM_STORAGE_ENTRY_MAX_COUNT limits the total
+ * number of registered instances.
+ */
 typedef uint32_t IMAGE_ALBUM_STORAGE_TP_E;
 #define IMAGE_ALBUM_STORAGE_TP_MEMORY       (BIT(0))
 #define IMAGE_ALBUM_STORAGE_TP_SD           (BIT(1))
 #define IMAGE_ALBUM_STORAGE_TP_CUSTOM       (BIT(8))
 
 /**
- * @brief Bitmask of all built-in type bits (extend when adding backends)
+ * @brief Select all registered instances, including application-defined ones.
  */
 #define IMAGE_ALBUM_STORAGE_TP_ALL          0xFFFFFFFF
 
@@ -62,7 +74,7 @@ typedef OPERATE_RET (*ALBUM_STORAGE_RECOVER_CB)(const ALBUM_STORAGE_RECOVER_ITEM
  * Set @ref type to the matching @ref IMAGE_ALBUM_STORAGE_TP_* for @ref album_storage_init mask.
  */
 typedef struct {
-    /** Backend kind; used with @c storage_mask in @ref IMAGE_ALBUM_INIT_CFG_T */
+    /** Unique single-bit identifier for this storage instance. */
     IMAGE_ALBUM_STORAGE_TP_E type;
 
     /**
@@ -105,6 +117,7 @@ typedef struct {
 
     /**
      * @brief Remove picture data from this backend
+     * @param[in] path Consumed on success. On failure keep it valid for reads and retries.
      * @param[in] handle Backend context handle
      * @return OPRT_OK on success
      */
@@ -124,12 +137,26 @@ typedef struct {
 /***********************************************************
 ********************function declaration********************
 ***********************************************************/
+/** Register the built-in memory backend early. Enabled built-ins otherwise register at first use. */
+OPERATE_RET image_album_storage_mem_register(void);
+
 /**
- * @brief Register a storage backend to the album
+ * @brief Register filesystem storage at <root_path>/<album_name> during serial startup.
+ * @param[in] type Unique application bit (8..31), or IMAGE_ALBUM_STORAGE_TP_SD for legacy SD.
+ * @param[in] root_path Absolute, already mounted root, copied on registration. NULL defaults to /sdcard.
+ * The legacy SD instance mounts /sdcard and retains its RAM fallback. Application instances
+ * return file errors directly. Each root must be distinct. Enable ENABLE_IMAGE_ALBUM_STORAGE_FS.
+ */
+OPERATE_RET image_album_storage_fs_register(IMAGE_ALBUM_STORAGE_TP_E type, const char *root_path);
+
+/**
+ * @brief Register an application-defined storage instance during serial startup.
  *
- * @param[in] intfs Backend interface vtable 
- *
- * @return OPRT_OK on success, error code otherwise
+ * @param[in] intfs Interface copied on success. Supply init and one bit from bits 8 through 31.
+ * @retval OPRT_OK Registered successfully.
+ * @retval OPRT_INVALID_PARM Missing interface or init callback, reserved bit or invalid identifier.
+ * @retval OPRT_INIT_MORE_THAN_ONCE The identifier is already registered.
+ * @retval OPRT_EXCEED_UPPER_LIMIT All slots are in use or reserved for enabled built-ins.
  */
 OPERATE_RET image_album_register_storage(const IMAGE_ALBUM_STORAGE_INTFS_T *intfs);
 

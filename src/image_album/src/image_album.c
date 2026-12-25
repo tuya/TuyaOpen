@@ -274,14 +274,20 @@ static OPERATE_RET __album_resolve_image_node_for_write(IMAGE_ALBUM_NODE_T *albu
  * @brief Remove backend object and free one image list node
  * @param[in] storage_handle Storage handle
  * @param[in] img Node to destroy
- * @return none
+ * @return Backend error if the image must remain available for retry
  */
-static void __album_release_image_list_node(void *storage_handle, ALBUM_IMAGE_NODE_T *img)
+static OPERATE_RET __album_release_image_list_node(void *storage_handle, ALBUM_IMAGE_NODE_T *img)
 {
     PR_NOTICE("release image list node, filename:%s", img->filename);
-    album_storage_remove(storage_handle, (void **)img->path_slot);
+    OPERATE_RET rt = album_storage_release(storage_handle, img->path_slot, TRUE);
+    if (rt != OPRT_OK) {
+        img->pending_delete = FALSE;
+        PR_ERR("Album delete failed for %s: %d", img->filename, rt);
+        return rt;
+    }
     tuya_list_del(&img->node);
     Free(img);
+    return OPRT_OK;
 }
 
 /**
@@ -551,19 +557,7 @@ static void __album_recover_sync_backends(IMAGE_ALBUM_NODE_T *album)
 
     tuya_list_for_each(pos, &album->image_list) {
         ALBUM_IMAGE_NODE_T *img = tuya_list_entry(pos, ALBUM_IMAGE_NODE_T, node);
-        BOOL_T has_empty = FALSE;
-        BOOL_T has_data = FALSE;
-        uint32_t i;
-
-        for (i = 0; i < ALBUM_STORAGE_ENTRY_MAX_COUNT; i++) {
-            if (img->path_slot[i] != NULL) {
-                has_data = TRUE;
-            } else {
-                has_empty = TRUE;
-            }
-        }
-
-        if (!has_empty || !has_data) {
+        if (!album_storage_needs_sync(album->storage_handle, img->path_slot)) {
             continue;
         }
 
@@ -637,6 +631,21 @@ const IMAGE_ALBUM_MEM_OPS_T *image_album_mem_ops_get(void)
     return &sg_album_mem_ops;
 }
 
+static void release_album_entries(IMAGE_ALBUM_NODE_T *album)
+{
+    struct tuya_list_head *pos, *next;
+    tuya_list_for_each_safe(pos, next, &album->image_list) {
+        ALBUM_IMAGE_NODE_T *img = tuya_list_entry(pos, ALBUM_IMAGE_NODE_T, node);
+        if (album_storage_release(album->storage_handle, img->path_slot, img->pending_delete) != OPRT_OK &&
+            img->pending_delete) {
+            /* Drop remaining file handles on shutdown without retrying the unlink. */
+            album_storage_release(album->storage_handle, img->path_slot, FALSE);
+        }
+        tuya_list_del(&img->node);
+        Free(img);
+    }
+}
+
 OPERATE_RET image_album_init(char *name, const IMAGE_ALBUM_INIT_CFG_T *cfg, IMAGE_ALBUM_HANDLE *album_handle)
 {
     if (name == NULL || album_handle == NULL) {
@@ -681,14 +690,23 @@ OPERATE_RET image_album_init(char *name, const IMAGE_ALBUM_INIT_CFG_T *cfg, IMAG
     }
 
     if (recover_tp != 0) {
-        album_storage_recover(album->storage_handle, recover_tp, __album_recover_entry_cb, album);
+        rt = album_storage_recover(album->storage_handle, recover_tp, __album_recover_entry_cb, album);
+        if (rt != OPRT_OK) {
+            release_album_entries(album);
+            album_storage_deinit(album->storage_handle);
+            tal_mutex_release(album->mutex);
+            Free(album);
+            return rt;
+        }
         __album_recover_parse_attrs(album);
         __album_recover_sync_backends(album);
 
         uint32_t recovered = 0;
         struct tuya_list_head *pos;
         tuya_list_for_each(pos, &album->image_list) {
-            recovered++;
+            /* Use recovery order when the backend has no persistent sequence metadata. */
+            ALBUM_IMAGE_NODE_T *img = tuya_list_entry(pos, ALBUM_IMAGE_NODE_T, node);
+            img->attr.seq = ++recovered;
         }
         if (recovered > 0) {
             PR_NOTICE("album '%s' recovered %u images from storage", name, recovered);
@@ -705,7 +723,7 @@ OPERATE_RET image_album_init(char *name, const IMAGE_ALBUM_INIT_CFG_T *cfg, IMAG
 /**
  * @brief Deinitializes the album manager and releases all resources
  *
- * Removes all pictures from every backend, deinitializes all backends, and releases the mutex.
+ * Release runtime state while preserving files on registered filesystem instances.
  *
  * @param[in] album_handle Handle to the album manager
  * @return OPRT_OK on success, OPRT_INVALID_PARM if handle is NULL
@@ -727,7 +745,6 @@ OPERATE_RET image_album_deinit(IMAGE_ALBUM_HANDLE album_handle)
     }
 
     struct tuya_list_head *pos;
-    struct tuya_list_head *n;
 
     tuya_list_for_each(pos, &album->image_list) {
         ALBUM_IMAGE_NODE_T *img = tuya_list_entry(pos, ALBUM_IMAGE_NODE_T, node);
@@ -737,10 +754,7 @@ OPERATE_RET image_album_deinit(IMAGE_ALBUM_HANDLE album_handle)
         }
     }
 
-    tuya_list_for_each_safe(pos, n, &album->image_list) {
-        ALBUM_IMAGE_NODE_T *img = tuya_list_entry(pos, ALBUM_IMAGE_NODE_T, node);
-        __album_release_image_list_node(album->storage_handle, img);
-    }
+    release_album_entries(album);
 
     tuya_list_del(&album->node);
 
@@ -937,10 +951,10 @@ OPERATE_RET image_album_delete(IMAGE_ALBUM_HANDLE album_handle, const char *file
         return OPRT_OK;
     }
 
-    __album_release_image_list_node(album->storage_handle, img);
+    rt = __album_release_image_list_node(album->storage_handle, img);
 
     tal_mutex_unlock(album->mutex);
-    return OPRT_OK;
+    return rt;
 }
 
 
