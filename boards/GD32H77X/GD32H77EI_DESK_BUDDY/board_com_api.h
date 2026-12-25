@@ -18,6 +18,7 @@ extern "C" {
 #endif
 
 OPERATE_RET board_register_hardware(void);
+OPERATE_RET board_power_start(void);
 
 #ifdef __cplusplus
 }

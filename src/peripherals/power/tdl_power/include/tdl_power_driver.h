@@ -37,6 +37,8 @@ typedef struct {
     OPERATE_RET (*charger_get_state)(TDD_POWER_DEV_HANDLE_T ctx, TDL_CHG_STATE_E *st);
     OPERATE_RET (*charger_arm_event)(TDD_POWER_DEV_HANDLE_T ctx); // set up HW IRQ -> notify on fire
     OPERATE_RET (*enter_deepsleep)(TDD_POWER_DEV_HANDLE_T ctx, uint32_t timer_wake_ms);
+    /* Optional snapshot from one backend. Append new capabilities for existing initializers. */
+    OPERATE_RET (*battery_get_status)(TDD_POWER_DEV_HANDLE_T ctx, TDL_POWER_BATTERY_STATUS_T *status);
 } TDL_POWER_INTFS_T;
 
 /**

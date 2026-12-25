@@ -215,6 +215,26 @@ static POWER_CONTRIB_T *__battery_contrib(POWER_DEV_T *dev)
     return NULL;
 }
 
+OPERATE_RET tdl_power_battery_get_status(TDL_POWER_HANDLE h, TDL_POWER_BATTERY_STATUS_T *status)
+{
+    POWER_DEV_T *dev = (POWER_DEV_T *)h;
+    LIST_HEAD *pos = NULL;
+
+    if (NULL == dev || NULL == status) {
+        return OPRT_INVALID_PARM;
+    }
+    tuya_list_for_each(pos, &dev->contribs) {
+        POWER_CONTRIB_T *c = tuya_list_entry(pos, POWER_CONTRIB_T, node);
+        if (NULL != c->intfs.battery_get_status) {
+            OPERATE_RET rt = c->intfs.battery_get_status(c->ctx, status);
+            if (rt != OPRT_NOT_SUPPORTED) {
+                return rt;
+            }
+        }
+    }
+    return OPRT_NOT_SUPPORTED;
+}
+
 OPERATE_RET tdl_power_battery_get_voltage(TDL_POWER_HANDLE h, uint32_t *mv)
 {
     POWER_DEV_T     *dev = (POWER_DEV_T *)h;

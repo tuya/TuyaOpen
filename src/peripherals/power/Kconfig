@@ -3,6 +3,12 @@ config ENABLE_POWER
     default n
 
 if (ENABLE_POWER)
+    config ENABLE_POWER_ADC_DIAGNOSTICS
+        bool
+        default n
+        help
+          Include optional ADC diagnostics in the cached battery sample.
+
     config POWER_NAME
         string "the name of the power device"
         default "power"

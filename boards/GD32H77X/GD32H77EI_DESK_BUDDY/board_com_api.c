@@ -6,6 +6,7 @@
  */
 
 #include "board_com_api.h"
+#include <stdbool.h>
 #include "tdd_power_deskbuddy.h"
 #include "tal_api.h"
 #include "gd32h77x_78x.h"
@@ -43,6 +44,9 @@
 #define BOARD_AUDIO_UART_TX_PIN        TUYA_GPIO_NUM_49 /* PD1 */
 #define BOARD_AUDIO_SPK_FLOW_PIN       TUYA_GPIO_NUM_15 /* PA15 */
 #define BOARD_AUDIO_BAUDRATE           1000000U
+
+#define BOARD_POWER_HOLD_PIN            TUYA_GPIO_NUM_45 /* PC13, active high */
+#define BOARD_POWER_KEY_PIN             TUYA_GPIO_NUM_0  /* PA0, active high */
 
 #if defined(ENABLE_BUTTON) && (ENABLE_BUTTON == 1)
 #define BOARD_BUTTON_PIN                TUYA_GPIO_NUM_0   /* PA0 */
@@ -420,6 +424,13 @@ static OPERATE_RET __board_register_power(void)
         .divider_ratio = 2.0f,
         .charge_pin = TUYA_GPIO_NUM_68, /* PE4 */
         .charge_active = TUYA_GPIO_LEVEL_LOW,
+#if defined(ENABLE_DESK_BUDDY_POWER_CONTROL) && ENABLE_DESK_BUDDY_POWER_CONTROL
+        .power_hold_pin = BOARD_POWER_HOLD_PIN,
+        .power_hold_on_level = TUYA_GPIO_LEVEL_HIGH,
+        .power_hold_off_level = TUYA_GPIO_LEVEL_LOW,
+#else
+        .power_hold_pin = TUYA_GPIO_NUM_MAX,
+#endif
         .info = {
             .battery = {
                 .v_full_mv = 4200U,
@@ -470,6 +481,97 @@ static OPERATE_RET __board_register_ws2812(void)
     rt = tdd_led_ws2812_gpio_register(chain, BOARD_FLASH_LED_NAME, &pixel0_cfg);
     if (rt != OPRT_OK) return rt;
     return tdd_led_ws2812_gpio_register(chain, BOARD_FLASH_LED_NAME_2, &pixel1_cfg);
+}
+
+#if defined(ENABLE_DESK_BUDDY_POWER_CONTROL) && ENABLE_DESK_BUDDY_POWER_CONTROL
+enum {
+    BOARD_POWER_KEY_DEBOUNCE_MS = 20,
+    BOARD_POWER_ON_HOLD_MS = 5000,
+};
+
+static bool __board_power_key_pressed(void)
+{
+    TUYA_GPIO_LEVEL_E level;
+    return tkl_gpio_read(BOARD_POWER_KEY_PIN, &level) == OPRT_OK &&
+           level == TUYA_GPIO_LEVEL_HIGH;
+}
+
+static bool __board_power_key_held(uint32_t now_ms, bool sampled)
+{
+    static bool raw_pressed;
+    static bool pressed;
+    static uint32_t changed_at;
+    static uint32_t pressed_at;
+
+    if (sampled != raw_pressed) {
+        raw_pressed = sampled;
+        changed_at = now_ms;
+    }
+    if (sampled != pressed && now_ms - changed_at >= BOARD_POWER_KEY_DEBOUNCE_MS) {
+        pressed = sampled;
+        if (pressed) {
+            pressed_at = changed_at;
+            PR_NOTICE("[POWER] PA0 debounced press");
+        } else {
+            PR_NOTICE("[POWER] PA0 debounced release after %u ms",
+                      (unsigned)(now_ms - pressed_at));
+        }
+    }
+    return pressed && raw_pressed && now_ms - pressed_at >= BOARD_POWER_ON_HOLD_MS;
+}
+#endif
+
+OPERATE_RET board_power_start(void)
+{
+#if defined(ENABLE_DESK_BUDDY_POWER_CONTROL) && ENABLE_DESK_BUDDY_POWER_CONTROL
+    const TUYA_RESET_REASON_E reason = tal_system_get_reset_reason(NULL);
+    const bool wait_for_press = reason != TUYA_RESET_REASON_SOFTWARE &&
+                                reason != TUYA_RESET_REASON_HW_WDOG;
+    const TUYA_GPIO_BASE_CFG_T hold_cfg = {
+        .mode = TUYA_GPIO_PUSH_PULL,
+        .direct = TUYA_GPIO_OUTPUT,
+        .level = wait_for_press ? TUYA_GPIO_LEVEL_LOW : TUYA_GPIO_LEVEL_HIGH,
+    };
+    const TUYA_GPIO_BASE_CFG_T key_cfg = {
+        .mode = TUYA_GPIO_PULLDOWN,
+        .direct = TUYA_GPIO_INPUT,
+        .level = TUYA_GPIO_LEVEL_NONE,
+    };
+    OPERATE_RET rt = tkl_gpio_init(BOARD_POWER_HOLD_PIN, &hold_cfg);
+    if (rt != OPRT_OK) return rt;
+    rt = tkl_gpio_init(BOARD_POWER_KEY_PIN, &key_cfg);
+    if (rt != OPRT_OK) return rt;
+
+    if (!wait_for_press) {
+        PR_NOTICE("[POWER] Reset reason %d bypasses 5 s power-on gate", (int)reason);
+        return OPRT_OK;
+    }
+
+    PR_NOTICE("[POWER] reset=%d PA0=%u; hold encoder for 5 s to start",
+              (int)reason, (unsigned)__board_power_key_pressed());
+    bool last_level = false;
+    uint32_t last_level_log = (uint32_t)tal_system_get_millisecond();
+    for (;;) {
+        uint32_t now = (uint32_t)tal_system_get_millisecond();
+        bool level = __board_power_key_pressed();
+        if (level != last_level) {
+            last_level = level;
+            last_level_log = now;
+            PR_NOTICE("[POWER] PA0 level changed: %u", (unsigned)level);
+        } else if (now - last_level_log >= 1000U) {
+            last_level_log = now;
+            PR_NOTICE("[POWER] wait: PA0=%u", (unsigned)level);
+        }
+        if (__board_power_key_held(now, level)) break;
+        tal_system_sleep(10U);
+    }
+    rt = tkl_gpio_write(BOARD_POWER_HOLD_PIN, TUYA_GPIO_LEVEL_HIGH);
+    if (rt != OPRT_OK) return rt;
+    PR_NOTICE("[POWER] PC13 high; release encoder to arm shutdown");
+    return OPRT_OK;
+#else
+    return OPRT_OK;
+#endif
 }
 
 OPERATE_RET board_register_hardware(void)

@@ -34,6 +34,11 @@ TDL_POWER_HANDLE tdl_power_find(const char *name);
  * @param[in] domain_mask OR of TDL_POWER_DOMAIN_E roles; roles absent on this board are skipped.
  * @param[in] on          TRUE to enable, FALSE to disable.
  *
+ * @note TDL_PWR_DOMAIN_MAIN controls the board main power latch. Setting it FALSE
+ *       releases the latch; battery-powered boards may lose MCU power immediately,
+ *       while external power (such as USB) can keep the MCU alive. Setting it TRUE
+ *       re-latches the supply.
+ *
  * @return OPRT_OK on success, or an appropriate error code on failure.
  */
 OPERATE_RET tdl_power_domain_set(TDL_POWER_HANDLE h, uint32_t domain_mask, BOOL_T on);
@@ -50,6 +55,15 @@ OPERATE_RET tdl_power_domain_set(TDL_POWER_HANDLE h, uint32_t domain_mask, BOOL_
 OPERATE_RET tdl_power_domain_get(TDL_POWER_HANDLE h, TDL_POWER_DOMAIN_E domain, BOOL_T *on);
 
 /* ---- battery ---- */
+
+/**
+ * @brief Read a coherent battery/charger snapshot in task context.
+ *
+ * A backend may start periodic sampling on first use. Check sample_id before
+ * counting consecutive readings. Neither inferred supply state is a safety input.
+ * Returns OPRT_NOT_SUPPORTED if no contributor implements this capability.
+ */
+OPERATE_RET tdl_power_battery_get_status(TDL_POWER_HANDLE h, TDL_POWER_BATTERY_STATUS_T *status);
 
 /**
  * @brief Read the raw battery voltage.
