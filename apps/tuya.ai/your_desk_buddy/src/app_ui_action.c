@@ -15,6 +15,7 @@
 
 #ifdef ENABLE_DESK_BUDDY_CAMERA
 #include "desk_buddy_camera.h"
+#include "tkl_memory.h"
 #endif
 
 static void app_settings_action(UI_SETTINGS_ACTION_T action)
@@ -44,26 +45,64 @@ static void app_settings_action(UI_SETTINGS_ACTION_T action)
 }
 
 #ifdef ENABLE_DESK_BUDDY_CAMERA
-static void app_camera_preview(const lv_image_dsc_t *image)
+static bool copy_camera_preview(const lv_image_dsc_t *image, const uint16_t *source, uint32_t stride, bool rotate_cw)
+{
+    uint16_t *dst = (uint16_t *)image->data;
+    uint32_t width = image->header.w;
+    if (stride < (rotate_cw ? image->header.h : width) * 2U) return false;
+    if (!rotate_cw) {
+        /* CN3 needs a horizontal mirror. Swap pixels only in SRAM. */
+        bool packed = stride == width * 2U;
+        if (packed && !tkl_system_memcpy(dst, source, image->data_size)) return false;
+        for (uint32_t y = 0; y < image->header.h; ++y) {
+            uint16_t *line = dst + y * width;
+            if (!packed && !tkl_system_memcpy(line, (const uint8_t *)source + y * stride, width * 2U)) return false;
+            for (uint32_t x = 0; x < width / 2U; ++x) {
+                uint32_t opposite = width - 1U - x;
+                uint16_t pixel = line[x];
+                line[x] = line[opposite];
+                line[opposite] = pixel;
+            }
+        }
+        return true;
+    }
+
+    /* Combine vertical flip and transpose. Only the SRAM destination gets halfword writes. */
+    uint16_t row[DESK_BUDDY_PREVIEW_HEIGHT];
+    if (image->header.h != DESK_BUDDY_PREVIEW_HEIGHT) return false;
+    for (uint32_t y = 0; y < width; ++y) {
+        if (!tkl_system_memcpy(row, (const uint8_t *)source + y * stride, sizeof(row))) return false;
+        for (uint32_t x = 0; x < DESK_BUDDY_PREVIEW_HEIGHT; ++x) {
+            dst[x * width + (width - 1U - y)] = row[x];
+        }
+    }
+    return true;
+}
+
+static bool app_camera_preview(unsigned session, const lv_image_dsc_t *image, const void *source, uint32_t stride, bool rotate_cw)
+{
+    /* LVGL may still reference the single SRAM buffer from the previous frame. */
+    lv_vendor_disp_lock();
+    bool publish = !image || (desk_buddy_camera_session_current(session) &&
+                              copy_camera_preview(image, source, stride, rotate_cw));
+    if (publish) ui_takephoto_set_preview(image);
+    lv_vendor_disp_unlock();
+    if (publish) lv_vendor_wake();
+    return publish;
+}
+
+static void app_camera_message(unsigned session, const char *text)
 {
     lv_vendor_disp_lock();
-    ui_takephoto_set_preview(image);
+    if (desk_buddy_camera_session_current(session)) ui_takephoto_set_message(text);
     lv_vendor_disp_unlock();
     lv_vendor_wake();
 }
 
-static void app_camera_message(const char *text)
+static void app_camera_append_message(unsigned session, const char *text, size_t length)
 {
     lv_vendor_disp_lock();
-    ui_takephoto_set_message(text);
-    lv_vendor_disp_unlock();
-    lv_vendor_wake();
-}
-
-static void app_camera_append_message(const char *text, size_t length)
-{
-    lv_vendor_disp_lock();
-    ui_takephoto_append_message(text, length);
+    if (desk_buddy_camera_session_current(session)) ui_takephoto_append_message(text, length);
     lv_vendor_disp_unlock();
     lv_vendor_wake();
 }
@@ -80,6 +119,8 @@ static void app_camera_connector_changed(unsigned connector)
 
 static void app_camera_visibility(bool visible)
 {
+    /* LVGL publishes desired page state only. watch_io owns all camera
+     * open/stop/cleanup transitions and consumes this request asynchronously. */
     desk_buddy_camera_set_page_visible(visible);
 }
 

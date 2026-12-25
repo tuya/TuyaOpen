@@ -9,6 +9,7 @@ typedef enum {
     UI_STATUS_BATTERY_QUARTER,
     UI_STATUS_BATTERY_HALF,
     UI_STATUS_BATTERY_FULL,
+    UI_STATUS_BATTERY_EXTERNAL,
 } UI_STATUS_BATTERY_LEVEL_T;
 
 void ui_status_bar_show(void);

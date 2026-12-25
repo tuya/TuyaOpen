@@ -26,15 +26,50 @@ static UI_OTA_STATE_T state = UI_OTA_CHECKING;
 static uint8_t progress;
 static char current_version[VERSION_CAPACITY] = "V1.0.0";
 static char available_version[VERSION_CAPACITY] = "V1.0.0";
-static bool update_available;
+static uint32_t sequence;
+static uint32_t active_check;
 static UI_OTA_CHECK_CB check_cb;
 
-static void finish_version_check(lv_timer_t *timer)
+static void cancel_check(void)
 {
-    lv_timer_pause(timer);
-    if (state == UI_OTA_CHECKING) {
-        ui_ota_set_state(update_available ? UI_OTA_AVAILABLE : UI_OTA_IDLE);
+    if (active_check == 0U) return;
+    active_check = 0U;
+    lv_timer_pause(page.version_timer);
+    if (check_cb != NULL) check_cb(0U);
+}
+
+void ui_ota_check_complete(uint32_t request, UI_OTA_STATE_T result, const char *version)
+{
+    if (request == 0U || request != active_check) return;
+    cancel_check();
+    if (result == UI_OTA_AVAILABLE && version != NULL && ui_ota_set_versions(NULL, version)) {
+        ui_ota_set_state(UI_OTA_AVAILABLE);
+    } else {
+        ui_ota_set_state(result == UI_OTA_IDLE ? UI_OTA_IDLE : UI_OTA_CHECK_FAILED);
     }
+}
+
+void ui_ota_check_disconnected(void)
+{
+    ui_ota_check_complete(active_check, UI_OTA_CHECK_FAILED, NULL);
+}
+
+static void check_timeout(lv_timer_t *timer)
+{
+    (void)timer;
+    ui_ota_check_complete(active_check, UI_OTA_CHECK_FAILED, NULL);
+}
+
+static void start_check(void)
+{
+    cancel_check();
+    ui_ota_set_state(UI_OTA_CHECKING);
+    if (++sequence == 0U) ++sequence;
+    active_check = sequence;
+    lv_timer_reset(page.version_timer);
+    lv_timer_resume(page.version_timer);
+    if (check_cb != NULL) check_cb(active_check);
+    else ui_ota_check_disconnected();
 }
 
 static void set_visible(lv_obj_t *obj, bool visible)
@@ -55,7 +90,7 @@ static void render_state(void)
     if (page.root == NULL) return;
     bool updating = state == UI_OTA_UPDATING;
     bool preparing = updating && progress == 0U;
-    bool failed = state == UI_OTA_FAILED;
+    bool failed = state == UI_OTA_FAILED || state == UI_OTA_CHECK_FAILED;
     bool checking = state == UI_OTA_CHECKING;
     const UI_ICON_GLYPH_T *icon = &ui_icon_glyphs[failed ? UI_ICON_OTA_ERROR : UI_ICON_OTA];
     lv_obj_set_style_text_font(page.icon, icon->font, 0);
@@ -68,7 +103,7 @@ static void render_state(void)
     set_visible(page.bar, updating && !preparing);
     set_visible(page.percent, updating && !preparing);
     set_visible(page.later_button, failed);
-    set_visible(page.hint, !checking);
+    set_visible(page.hint, !checking && state != UI_OTA_CHECK_FAILED);
     lv_obj_set_style_text_font(page.heading, preparing ? &ui_font_ota_status_32 : &ui_font_zh_32, 0);
     lv_obj_set_style_text_color(page.hint, lv_color_hex(updating ? 0xFBBF24 : 0x5C6C83), 0);
     lv_obj_set_style_text_color(page.heading, lv_color_hex(failed ? 0xF87171 : 0xFFFFFF), 0);
@@ -92,6 +127,9 @@ static void render_state(void)
             lv_label_set_text_static(page.hint, preparing ? "请勿关机!" : "升级中,请勿关机!");
             render_progress();
             break;
+        case UI_OTA_CHECK_FAILED:
+            lv_label_set_text_static(page.heading, "检测失败");
+            break;
         case UI_OTA_FAILED:
             lv_label_set_text_static(page.heading, "升级失败");
             lv_label_set_text_static(page.hint, "版本并未变更");
@@ -102,6 +140,7 @@ static void render_state(void)
 static void page_deleted(lv_event_t *event)
 {
     (void)event;
+    cancel_check();
     lv_timer_delete(page.version_timer);
     ui_page_input_destroy(&page.input);
     page.root = NULL;
@@ -119,7 +158,8 @@ static lv_obj_t *create_label(const lv_font_t *font, lv_align_t align, int y)
 static void later_clicked(lv_event_t *event)
 {
     (void)event;
-    ui_app_show_settings();
+    if (state == UI_OTA_CHECK_FAILED) start_check();
+    else ui_app_show_settings();
 }
 
 static void create_later_button(void)
@@ -150,7 +190,7 @@ static void create_page(void)
 {
     page.root = ui_page_create_root();
     lv_obj_add_event_cb(page.root, page_deleted, LV_EVENT_DELETE, NULL);
-    page.version_timer = lv_timer_create(finish_version_check, 1000, NULL);
+    page.version_timer = lv_timer_create(check_timeout, 15000, NULL);
     lv_timer_pause(page.version_timer);
     ui_page_input_init(&page.input);
     lv_group_add_obj(page.input.group, page.root);
@@ -184,35 +224,34 @@ void ui_ota_page_set_check_cb(UI_OTA_CHECK_CB callback)
     check_cb = callback;
 }
 
-void ui_ota_page_show(void)
+lv_obj_t *ui_ota_page_show(void)
 {
     if (page.root == NULL) {
         create_page();
     } else {
         lv_obj_remove_flag(page.root, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(page.root);
     }
     ui_page_input_activate(&page.input, false);
     ui_status_bar_show();
     if (state != UI_OTA_UPDATING && state != UI_OTA_FAILED) {
-        ui_ota_set_state(UI_OTA_CHECKING);
-        if (check_cb != NULL) check_cb();
-        lv_timer_reset(page.version_timer);
-        lv_timer_resume(page.version_timer);
+        start_check();
     }
+    return page.root;
 }
 
 void ui_ota_page_hide(void)
 {
     if (page.root == NULL) return;
-    lv_timer_pause(page.version_timer);
+    cancel_check();
+    if (state == UI_OTA_FAILED) ui_ota_set_state(UI_OTA_CHECKING);
     ui_page_input_deactivate(&page.input);
     lv_obj_add_flag(page.root, LV_OBJ_FLAG_HIDDEN);
 }
 
 void ui_ota_set_state(UI_OTA_STATE_T next)
 {
-    if ((unsigned)next > UI_OTA_CHECKING || next == state) return;
+    if ((unsigned)next > UI_OTA_CHECK_FAILED || next == state) return;
+    if (next != UI_OTA_CHECKING) cancel_check();
     if (next == UI_OTA_UPDATING) progress = 0U;
     state = next;
     render_state();
@@ -243,15 +282,15 @@ bool ui_ota_set_versions(const char *current, const char *available)
     if (current != NULL) strcpy(current_version, next_current);
     if (available != NULL) {
         strcpy(available_version, next_available);
-        update_available = true;
     }
-    if (state == UI_OTA_IDLE && update_available) ui_ota_set_state(UI_OTA_AVAILABLE);
+    if (state == UI_OTA_IDLE && available != NULL) ui_ota_set_state(UI_OTA_AVAILABLE);
     else if (state == UI_OTA_IDLE || state == UI_OTA_AVAILABLE) render_state();
     return true;
 }
 
 void ui_ota_set_progress(uint8_t value)
 {
+    cancel_check();
     uint8_t next = value > 100U ? 100U : value;
     if (state == UI_OTA_UPDATING) {
         if (progress == next) return;
@@ -269,4 +308,9 @@ void ui_ota_set_progress(uint8_t value)
 uint8_t ui_ota_get_progress(void)
 {
     return progress;
+}
+
+bool ui_ota_is_updating(void)
+{
+    return state == UI_OTA_UPDATING;
 }

@@ -44,7 +44,7 @@ static void state_elapsed(lv_timer_t *timer)
     if (ui_app_get_page() != UI_APP_NET_CONFIG) return;
     if (state == UI_NET_CONFIG_PAIRING) {
         ui_net_config_set_state(UI_NET_CONFIG_TIMEOUT);
-    } else if (state == UI_NET_CONFIG_SUCCESS || state == UI_NET_CONFIG_TIMEOUT) {
+    } else if (state == UI_NET_CONFIG_SUCCESS || state == UI_NET_CONFIG_TIMEOUT || state == UI_NET_CONFIG_FAILED) {
         ui_app_show_page(return_page);
     }
 }
@@ -84,7 +84,7 @@ static void render(void)
     };
     static const char *const prompts[] = {
         [UI_NET_CONFIG_PAIRING] = "稍等片刻，马上就好",
-        [UI_NET_CONFIG_SUCCESS] = "正在检测固件版本...",
+        [UI_NET_CONFIG_SUCCESS] = "",
         [UI_NET_CONFIG_NEW_VERSION] = "请在涂鸦APP上进行更新",
         [UI_NET_CONFIG_FAILED] = "请重新配一下网",
         [UI_NET_CONFIG_QR] = "请使用涂鸦APP扫描配网或直接扫描配网",
@@ -95,7 +95,7 @@ static void render(void)
     bool available = state == UI_NET_CONFIG_NEW_VERSION;
     bool failed = state == UI_NET_CONFIG_FAILED || state == UI_NET_CONFIG_TIMEOUT;
     bool qr = state == UI_NET_CONFIG_QR;
-    bool loading = pairing || success;
+    bool loading = pairing;
     bool can_confirm = available || failed;
 
 #if LV_USE_QRCODE
@@ -142,7 +142,7 @@ static void render(void)
     }
     lv_timer_pause(page.state_timer);
     if (!lv_obj_has_flag(page.root, LV_OBJ_FLAG_HIDDEN) &&
-        (pairing || success || state == UI_NET_CONFIG_TIMEOUT)) {
+        (pairing || success || failed)) {
         uint32_t delay = pairing ? PAIRING_TIMEOUT_MS : success ? 1000U : TIMEOUT_NOTICE_MS;
         lv_timer_set_period(page.state_timer, delay);
         lv_timer_reset(page.state_timer);
@@ -276,16 +276,16 @@ static void create_page(void)
     lv_obj_add_event_cb(page.root, deleted, LV_EVENT_DELETE, NULL);
 }
 
-void ui_net_config_show(void)
+lv_obj_t *ui_net_config_show(void)
 {
     if (page.root == NULL) create_page();
     else {
         visible(page.root, true);
-        lv_obj_move_foreground(page.root);
     }
     ui_page_input_activate(&page.input, false);
     ui_status_bar_hide();
     render();
+    return page.root;
 }
 
 void ui_net_config_hide(void)
@@ -318,9 +318,14 @@ void ui_net_config_start(void)
     }
 }
 
+bool ui_net_config_waiting(void)
+{
+    return state == UI_NET_CONFIG_PAIRING || state == UI_NET_CONFIG_FAILED;
+}
+
 void ui_net_config_connected(void)
 {
-    if (state == UI_NET_CONFIG_PAIRING) ui_net_config_set_state(UI_NET_CONFIG_SUCCESS);
+    if (ui_net_config_waiting()) ui_net_config_set_state(UI_NET_CONFIG_SUCCESS);
 }
 
 void ui_net_config_set_state(UI_NET_CONFIG_STATE_T next)

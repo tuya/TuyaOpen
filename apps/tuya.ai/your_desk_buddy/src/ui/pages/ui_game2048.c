@@ -1,9 +1,15 @@
 #include "ui_game2048.h"
 #include "ui_app.h"
 #include "components/ui_status_bar.h"
-#include "tal_api.h"
+#include "components/ui_page_input.h"
 
-enum { GRID_SIDE = 4, TILE_COUNT = GRID_SIDE * GRID_SIDE };
+enum {
+    GRID_SIDE = 4, TILE_COUNT = GRID_SIDE * GRID_SIDE,
+    TILE_SIZE = 44, TILE_PITCH = 48, BOARD_SIZE = (GRID_SIDE - 1) * TILE_PITCH + TILE_SIZE,
+    SWIPE_MIN_DISTANCE = 28
+};
+
+static UI_PAGE_INPUT_T controls;
 
 static lv_obj_t *root;
 static lv_obj_t *tiles[TILE_COUNT];
@@ -101,15 +107,17 @@ static void gesture(lv_event_t *event)
 {
     lv_obj_t *object = lv_event_get_current_target(event);
     if (lv_event_get_target(event) != object) return;
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESS_LOST || code == LV_EVENT_INDEV_RESET) {
+        pressed_input = NULL;
+        return;
+    }
     lv_indev_t *input = lv_indev_active();
     if (input == NULL || lv_indev_get_type(input) != LV_INDEV_TYPE_POINTER) return;
 
-    lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_PRESSED) {
         pressed_input = input;
         lv_indev_get_point(input, &press_point);
-    } else if (code == LV_EVENT_PRESS_LOST) {
-        pressed_input = NULL;
     } else if (code == LV_EVENT_RELEASED && pressed_input == input) {
         lv_point_t point;
         lv_indev_get_point(input, &point);
@@ -117,7 +125,7 @@ static void gesture(lv_event_t *event)
 
         int32_t dx = point.x - press_point.x;
         int32_t dy = point.y - press_point.y;
-        if (LV_ABS(dx) < 36 && LV_ABS(dy) < 36) return;
+        if (LV_MAX(LV_ABS(dx), LV_ABS(dy)) < SWIPE_MIN_DISTANCE) return;
 
         lv_dir_t direction;
         if (LV_ABS(dx) > LV_ABS(dy)) direction = dx > 0 ? LV_DIR_RIGHT : LV_DIR_LEFT;
@@ -144,58 +152,89 @@ static void back(lv_event_t *event)
     ui_app_show_home();
 }
 
-static void button(const char *text, int x, lv_event_cb_t callback)
+static void direction_clicked(lv_event_t *event)
+{
+    move((lv_dir_t)(uintptr_t)lv_event_get_user_data(event));
+}
+
+static void button(const char *text, int x, int y, lv_event_cb_t callback, lv_dir_t direction)
 {
     lv_obj_t *obj = lv_button_create(root);
-    lv_obj_set_size(obj, 73, 34);
-    lv_obj_align(obj, LV_ALIGN_BOTTOM_MID, x, -27);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(0x164E63), 0);
-    lv_obj_add_event_cb(obj, callback, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_set_size(obj, 38, 38);
+    lv_obj_align(obj, LV_ALIGN_TOP_MID, x, y);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_set_style_radius(obj, 12, 0);
+    lv_obj_set_style_pad_all(obj, 0, 0);
+    lv_obj_set_style_shadow_width(obj, 0, 0);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(0x182B45), 0);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(0x176C69), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_color(obj, lv_color_hex(0x5EEAD4), LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_width(obj, 2, LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_pad(obj, 0, LV_STATE_FOCUS_KEY);
+    lv_obj_add_event_cb(obj, callback, LV_EVENT_SHORT_CLICKED, (void *)(uintptr_t)direction);
+    lv_group_add_obj(controls.group, obj);
     lv_obj_t *label = lv_label_create(obj);
+    lv_obj_remove_flag(label, LV_OBJ_FLAG_CLICKABLE);
     lv_label_set_text_static(label, text);
     lv_obj_center(label);
 }
 
-void ui_game2048_show(void)
+lv_obj_t *ui_game2048_show(void)
 {
     if (root == NULL) {
-        root = lv_obj_create(lv_screen_active());
+        root = lv_obj_create(NULL);
         lv_obj_remove_style_all(root);
         lv_obj_set_size(root, 360, 360);
         lv_obj_center(root);
         lv_obj_set_style_bg_color(root, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
         lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
-        lv_obj_add_flag(root, LV_OBJ_FLAG_PRESS_LOCK);
-        lv_obj_add_event_cb(root, gesture, LV_EVENT_PRESSED, NULL);
-        lv_obj_add_event_cb(root, gesture, LV_EVENT_RELEASED, NULL);
-        lv_obj_add_event_cb(root, gesture, LV_EVENT_PRESS_LOST, NULL);
+        /* Lock a swipe to the board even when the release lands on a button. */
+        lv_obj_t *board = lv_obj_create(root);
+        lv_obj_remove_style_all(board);
+        lv_obj_set_size(board, BOARD_SIZE, BOARD_SIZE);
+        lv_obj_align(board, LV_ALIGN_TOP_MID, 0, 99);
+        lv_obj_remove_flag(board, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_flag(board, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
+        lv_obj_add_event_cb(board, gesture, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(board, gesture, LV_EVENT_RELEASED, NULL);
+        lv_obj_add_event_cb(board, gesture, LV_EVENT_PRESS_LOST, NULL);
+        lv_obj_add_event_cb(board, gesture, LV_EVENT_INDEV_RESET, NULL);
         score_label = lv_label_create(root);
         lv_obj_set_style_text_color(score_label, lv_color_white(), 0);
-        lv_obj_align(score_label, LV_ALIGN_TOP_MID, 0, 62);
+        lv_obj_align(score_label, LV_ALIGN_TOP_MID, 0, 70);
         for (unsigned i = 0; i < TILE_COUNT; ++i) {
-            lv_obj_t *tile = lv_obj_create(root);
+            lv_obj_t *tile = lv_obj_create(board);
             lv_obj_remove_style_all(tile);
             lv_obj_remove_flag(tile, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_size(tile, 49, 49);
-            lv_obj_set_pos(tile, 75 + (i % GRID_SIDE) * 54, 83 + (i / GRID_SIDE) * 54);
+            lv_obj_set_size(tile, TILE_SIZE, TILE_SIZE);
+            lv_obj_set_pos(tile, (i % GRID_SIDE) * TILE_PITCH, (i / GRID_SIDE) * TILE_PITCH);
             lv_obj_set_style_radius(tile, 7, 0);
             lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
             tiles[i] = tile;
             labels[i] = lv_label_create(tile);
+            lv_obj_remove_flag(labels[i], LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_text_color(labels[i], lv_color_white(), 0);
             lv_obj_center(labels[i]);
         }
-        button(LV_SYMBOL_LEFT, -48, back);
-        button(LV_SYMBOL_REFRESH, 48, new_game);
+        ui_page_input_init(&controls);
+        button(LV_SYMBOL_LEFT, -63, 293, direction_clicked, LV_DIR_LEFT);
+        button(LV_SYMBOL_UP, -21, 293, direction_clicked, LV_DIR_TOP);
+        button(LV_SYMBOL_DOWN, 21, 293, direction_clicked, LV_DIR_BOTTOM);
+        button(LV_SYMBOL_RIGHT, 63, 293, direction_clicked, LV_DIR_RIGHT);
+        button(LV_SYMBOL_HOME, -103, 61, back, LV_DIR_NONE);
+        button(LV_SYMBOL_REFRESH, 103, 61, new_game, LV_DIR_NONE);
     }
     lv_obj_remove_flag(root, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(root);
+    ui_page_input_activate(&controls, false);
     ui_status_bar_show();
     if (!initialized) new_game(NULL);
+    return root;
 }
 
 void ui_game2048_hide(void)
 {
+    pressed_input = NULL;
+    ui_page_input_deactivate(&controls);
     if (root != NULL) lv_obj_add_flag(root, LV_OBJ_FLAG_HIDDEN);
 }

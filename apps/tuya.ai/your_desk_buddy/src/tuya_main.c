@@ -44,6 +44,11 @@
 #include "desk_buddy_ui.h"
 
 #include "desk_buddy_chat.h"
+#include "desk_buddy_storage.h"
+#ifdef ENABLE_DESK_BUDDY_FACTORY_TEST
+#include "desk_buddy_factory.h"
+#endif
+#include "tkl_fs.h"
 #include "ai_audio_player.h"
 #include "reset_netcfg.h"
 #if defined(ENABLE_COMP_AI_DISPLAY) && (ENABLE_COMP_AI_DISPLAY == 1)
@@ -95,18 +100,10 @@ void user_upgrade_notify_on(tuya_iot_client_t *client, cJSON *upgrade)
     cJSON *type_item    = cJSON_GetObjectItem(upgrade, "type");
     cJSON *version_item = cJSON_GetObjectItem(upgrade, "version");
     cJSON *size_item    = cJSON_GetObjectItem(upgrade, "size");
-    cJSON *md5_item     = cJSON_GetObjectItem(upgrade, "md5");
-    cJSON *hmac_item    = cJSON_GetObjectItem(upgrade, "hmac");
-    cJSON *url_item     = cJSON_GetObjectItem(upgrade, "url");
-    cJSON *https_item   = cJSON_GetObjectItem(upgrade, "httpsUrl");
 
     PR_INFO("OTA Channel: %d", cJSON_IsNumber(type_item) ? type_item->valueint : -1);
     PR_INFO("Version: %s", cJSON_IsString(version_item) ? version_item->valuestring : "N/A");
     PR_INFO("Size: %s", cJSON_IsString(size_item) ? size_item->valuestring : "N/A");
-    PR_INFO("MD5: %s", cJSON_IsString(md5_item) ? md5_item->valuestring : "N/A");
-    PR_INFO("HMAC: %s", cJSON_IsString(hmac_item) ? hmac_item->valuestring : "N/A");
-    PR_INFO("URL: %s", cJSON_IsString(url_item) ? url_item->valuestring : "N/A");
-    PR_INFO("HTTPS URL: %s", cJSON_IsString(https_item) ? https_item->valuestring : "N/A");
 }
 
 OPERATE_RET audio_dp_obj_proc(dp_obj_recv_t *dpobj)
@@ -118,7 +115,8 @@ OPERATE_RET audio_dp_obj_proc(dp_obj_recv_t *dpobj)
 
         switch (dp->id) {
         case DPID_VOLUME: {
-            uint8_t volume = dp->value.dp_value;
+            if (dp->type != PROP_VALUE || dp->value.dp_value < 0 || dp->value.dp_value > 100) break;
+            uint8_t volume = (uint8_t)dp->value.dp_value;
             PR_DEBUG("volume:%d", volume);
             if (desk_buddy_chat_set_volume(volume) == OPRT_OK) {
                 desk_buddy_ui_sync_volume();
@@ -169,6 +167,7 @@ void user_event_handler_on(tuya_iot_client_t *client, tuya_event_msg_t *event)
     switch (event->id) {
     case TUYA_EVENT_BIND_START:
         PR_INFO("Device Bind Start!");
+        desk_buddy_ui_pairing_listen();
 
 #if defined(ENABLE_COMP_AI_DISPLAY) && (ENABLE_COMP_AI_DISPLAY == 1)
         ai_ui_disp_msg(AI_UI_DISP_NETCFG_BEGIN, NULL, 0);
@@ -227,10 +226,7 @@ void user_event_handler_on(tuya_iot_client_t *client, tuya_event_msg_t *event)
     case TUYA_EVENT_UPGRADE_NOTIFY: {
         cJSON *upgrade = event->value.asJSON;
         user_upgrade_notify_on(client, upgrade);
-        cJSON *version = cJSON_GetObjectItem(upgrade, "version");
-        if (cJSON_IsString(version)) {
-            desk_buddy_ui_ota_started(version->valuestring);
-        }
+        desk_buddy_ui_ota_available(upgrade);
         break;
     }
 
@@ -323,6 +319,11 @@ void user_main(void)
 
     tal_log_init(TAL_LOG_LEVEL_DEBUG, 1024, (TAL_LOG_OUTPUT_CB)tkl_log_output);
 
+    if (desk_buddy_ui_power_start() != OPRT_OK) {
+        PR_ERR("Desk Buddy power initialization failed");
+        return;
+    }
+
     PR_NOTICE("Application information:");
     PR_NOTICE("Project name:        %s", PROJECT_NAME);
     PR_NOTICE("App version:         %s", PROJECT_VERSION);
@@ -333,14 +334,23 @@ void user_main(void)
     PR_NOTICE("Platform board:      %s", PLATFORM_BOARD);
     PR_NOTICE("Platform commit-id:  %s", PLATFORM_COMMIT);
 
-    tal_kv_init(&(tal_kv_cfg_t){
+    ret = tal_kv_init(&(tal_kv_cfg_t){
         .seed = "vmlkasdh93dlvlcy",
         .key  = "dflfuap134ddlduq",
     });
+#ifdef ENABLE_DESK_BUDDY_FACTORY_TEST
+    bool factory_allowed = ret == OPRT_OK;
+#endif
     tal_sw_timer_init();
     tal_workq_init();
     tal_time_service_init();
-    tal_cli_init();
+    ret = tal_cli_init();
+#ifdef ENABLE_DESK_BUDDY_FACTORY_TEST
+    if (ret == OPRT_OK) {
+        ret = desk_buddy_factory_register_cli();
+        if (ret != OPRT_OK) PR_WARN("Factory CLI registration failed: %d", ret);
+    }
+#endif
     tuya_authorize_init();
 
     reset_netconfig_start();
@@ -369,10 +379,21 @@ void user_main(void)
 #endif
 
     PR_DEBUG("tuya_iot_init success");
-    if (desk_buddy_ui_power_start() != OPRT_OK) {
-        PR_ERR("Desk Buddy power initialization failed");
-        return;
+
+    bool hardware_ready = false;
+#ifdef ENABLE_DESK_BUDDY_FACTORY_TEST
+    /* Release fixture Wi-Fi before netmgr owns reconnects. */
+    if (factory_allowed && !tuya_iot_activated(&ai_client) && desk_buddy_factory_connect()) {
+        ret = board_register_hardware();
+        if (ret != OPRT_OK) {
+            tkl_wifi_station_disconnect();
+            PR_ERR("board_register_hardware failed: %d", ret);
+            return;
+        }
+        hardware_ready = true;
+        desk_buddy_factory_run();
     }
+#endif
 
     // network init
     netmgr_type_e type = 0;
@@ -399,10 +420,16 @@ void user_main(void)
     }
 #endif
 
-    ret = board_register_hardware();
-    if (ret != OPRT_OK) {
-        PR_ERR("board_register_hardware failed: %d", ret);
-        return;
+    if (!hardware_ready) {
+        ret = board_register_hardware();
+        if (ret != OPRT_OK) {
+            PR_ERR("board_register_hardware failed: %d", ret);
+            return;
+        }
+    }
+
+    if (tkl_fs_mount(DESK_BUDDY_VOLUME, DEV_EXT_FLASH) != OPRT_OK) {
+        PR_WARN("Desk Buddy volume unavailable: %s", DESK_BUDDY_VOLUME);
     }
 
     ret = desk_buddy_ui_init(TUYA_PRODUCT_ID, license.uuid);
@@ -439,6 +466,7 @@ void user_main(void)
     for (;;) {
         /* Loop to receive packets, and handles client keepalive */
         tuya_iot_yield(&ai_client);
+        desk_buddy_ui_poll_ota();
     }
 }
 

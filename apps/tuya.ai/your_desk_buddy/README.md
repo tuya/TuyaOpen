@@ -8,6 +8,13 @@ OTA、AI 识图、相册、2048、设置、RTC、SC7A20 动作识别和状态栏
 `your_desk_buddy` 外设自测代码已移除。板端只保留实际使用的 Watch UI，不再引入
 桌面模拟器和 `display2` 资源。
 
+## 照片存储
+
+应用挂载一次 `/extflash`，照片保存在 `/extflash/album/`，与动画和图片素材共用一个文件系统。
+启动时从该目录恢复相册。默认最多保留 200 张，保存新照片后清理超出上限的旧照片。
+照片只写片外 Flash，写入失败时界面提示保存失败。PSRAM 可用于图像处理和显示。
+整片重刷资源镜像会覆盖相册，刷写前请备份照片。
+
 ## 目录
 
 | 路径 | 用途 |
@@ -42,6 +49,42 @@ tos.py build
 设备授权通过 CLI 写入，或在本地创建不入库的
 `include/tuya_config_secrets.h`。产品 PID 使用 `CONFIG_TUYA_PRODUCT_ID` 配置。
 
+## 离线工装产测
+
+默认关闭。仅在隔离的工装网络使用。通过应用 Kconfig 配置以下选项。
+
+| 配置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `ENABLE_DESK_BUDDY_FACTORY_TEST` | n | 启用串口查询、产测入口和 UDP 服务，关闭时不编译产测源文件 |
+| `DESK_BUDDY_FACTORY_SSID` | 空 | 工装热点名称，1 至 32 字节 |
+| `DESK_BUDDY_FACTORY_PASSWORD` | 空 | 工装热点密码，8 至 63 字节 |
+
+开启产测后，串口 CLI 初始化成功即可使用以下只读命令。无需配置热点或进入 UDP 产测会话。
+
+| 命令 | 输出 |
+| --- | --- |
+| `factory info` 或 `factory` | 与 UDP 产测相同的固件信息。当前 `flashSize` 为 `0`，表示容量未知。 |
+| `factory mac` | Wi-Fi STA 的 MAC 地址，如 `{"mac":"001122aabbcc"}`。读取失败返回 `{"ret":false}`。 |
+
+在应用目录中使用本地环境变量提供参数。先在受控的构建环境中设置 `FIXTURE_SSID` 和 `FIXTURE_PASSWORD`。配置工具会回显参数，命令参数也可能被本机其他进程看到。避免记录命令及输出。
+
+```sh
+tos.py config set --no-save ENABLE_DESK_BUDDY_FACTORY_TEST=y \
+    "DESK_BUDDY_FACTORY_SSID=${FIXTURE_SSID:?}" \
+    "DESK_BUDDY_FACTORY_PASSWORD=${FIXTURE_PASSWORD:?}" >/dev/null 2>&1 && tos.py build
+```
+
+`--no-save` 保持 `app_default.config` 不变。生成的配置、头文件及产测固件包含工装凭据，须限制访问。产测配置生效期间避免使用菜单保存或导出配置。产测结束后，在同一目录恢复默认值，重新构建普通固件。
+
+```sh
+tos.py config set --no-save -u DESK_BUDDY_FACTORY_SSID -u DESK_BUDDY_FACTORY_PASSWORD \
+    -u ENABLE_DESK_BUDDY_FACTORY_TEST >/dev/null 2>&1 && tos.py build
+```
+
+启动时仅在 KV 可用、设备未激活、无配网记录及无产测完成标记时尝试工装连接。缺少有效配置或未发现匹配热点时继续正常启动。工装凭据只来自构建配置。设备通过 UDP 5565 广播发现信息，在 5560 接收指令。首次进入后限定同一来源地址和端口。协议没有独立身份认证。等待工装 60 秒或会话无有效请求 180 秒后退出。收到已进入会话的工装退出指令后写入 `watch_mf_done`，由工装决定何时确认完成。
+
+支持固件信息、MAC、RSSI、LCD 纯色、双灯、旋钮、按键、充电引脚、电压、电量及麦克风检测。默认 MP3 播放配置仅统计录音字节数和峰值，16 kHz 单声道 16 位 PCM 播放配置可回放录音。发现报文不广播设备 UUID，`flashSize` 为 0 表示未查询到容量。
+
 ## 外置资源
 
 在本应用目录执行。修改素材后，用平台工具重新打包并校验整个目录。
@@ -64,5 +107,4 @@ tos.py flash --external firmware/your_desk_buddy_assets.bin
 
 ## 当前整理范围
 
-本次先建立可继续维护的板端应用基线，保留适配包中的功能。后续再按约定继续统一
-代码分层、命名、事件流、错误处理和 UI 视觉与交互效果。
+新版参考工程与当前应用的差异、板测范围和后续验收条件见[功能迁移清单](docs/MIGRATION_GAP_zh.md)。

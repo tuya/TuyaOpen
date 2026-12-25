@@ -1,7 +1,8 @@
 #include "ui_conversation.h"
+#include "components/ui_icon.h"
 #include "components/ui_page_input.h"
 #include "components/ui_status_bar.h"
-#include "conversation_animation_asset.h"
+#include "components/ui_animation.h"
 #include "home_assets.h"
 #include "tal_api.h"
 #include "ui_app.h"
@@ -12,6 +13,7 @@ static struct {
     lv_obj_t *gif;
     lv_obj_t *state_label;
     lv_obj_t *prompt;
+    lv_obj_t *record_icon;
     UI_PAGE_INPUT_T input;
 } page;
 
@@ -23,20 +25,29 @@ static bool touch_held;
 static const struct {
     const char *name;
     const char *prompt;
+    UI_ANIMATION_ID_T animation;
 } messages[UI_CONVERSATION_STATE_COUNT] = {
-    [UI_CONVERSATION_STANDBY] = {"待命中...", "长按滚轮或按住动画"},
-    [UI_CONVERSATION_LISTEN] = {"聆听中...", "说完松开滚轮"},
-    [UI_CONVERSATION_IDENTIFY] = {"识别中...", "正在快速理解你的话"},
-    [UI_CONVERSATION_THINK] = {"思考中...", "头脑风暴中，马上就好"},
-    [UI_CONVERSATION_SPEAK] = {"回复中...", "单击滚轮可打断对话"},
-    [UI_CONVERSATION_NOT_HEARD] = {"没听清", "长按滚轮或按住动画"},
-    [UI_CONVERSATION_TIMEOUT] = {"先走啦", "期待下次对话"},
+    [UI_CONVERSATION_STANDBY] = {"待命中...", "长按滚轮或按住动画", UI_ANIMATION_IDLE},
+    [UI_CONVERSATION_LISTEN] = {"聆听中...", "说完松开滚轮", UI_ANIMATION_LISTEN_SPEAK},
+    [UI_CONVERSATION_IDENTIFY] = {"识别中...", "正在快速理解你的话", UI_ANIMATION_ASR},
+    [UI_CONVERSATION_THINK] = {"思考中...", "头脑风暴中，马上就好", UI_ANIMATION_THINK},
+    [UI_CONVERSATION_SPEAK] = {"回复中...", "单击滚轮可打断对话", UI_ANIMATION_LISTEN_SPEAK},
+    [UI_CONVERSATION_NOT_HEARD] = {"没听清", "长按滚轮或按住动画", UI_ANIMATION_EMPTY},
+    [UI_CONVERSATION_TIMEOUT] = {"先走啦", "期待下次对话", UI_ANIMATION_BYE},
 };
+
+static void render_animation(void);
 
 static void render_state(void)
 {
+    render_animation();
     lv_label_set_text_static(page.state_label, messages[state].name);
     lv_label_set_text_static(page.prompt, messages[state].prompt);
+    if (state == UI_CONVERSATION_LISTEN) {
+        lv_obj_remove_flag(page.record_icon, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(page.record_icon, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void stop_animation(void)
@@ -46,22 +57,11 @@ static void stop_animation(void)
     page.gif = NULL;
 }
 
-static void start_animation(void)
+static void render_animation(void)
 {
-#if LV_USE_GIF
-    if (page.gif != NULL) return;
-    page.gif = lv_gif_create(page.viewport);
-    if (page.gif == NULL) return;
-    lv_gif_set_src(page.gif, &ui_standby_gif);
-    if (((lv_gif_t *)page.gif)->gif == NULL) {
-        PR_ERR("Cannot decode conversation GIF");
-        stop_animation();
-        return;
-    }
-    /* Keep the artwork above the bottom labels. */
-    lv_obj_remove_flag(page.gif, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_pos(page.gif, UI_STANDBY_CROP_X, UI_STANDBY_CROP_Y - 20);
-#endif
+    stop_animation();
+    page.gif = ui_animation_create(page.viewport, messages[state].animation);
+    if (page.gif) lv_obj_align(page.gif, LV_ALIGN_CENTER, 0, -20);
 }
 
 static void page_deleted(lv_event_t *event)
@@ -74,6 +74,7 @@ static void page_deleted(lv_event_t *event)
     ui_page_input_destroy(&page.input);
     page.root = NULL;
     page.gif = NULL;
+    page.record_icon = NULL;
 }
 
 static void hold_event(lv_event_t *event)
@@ -140,6 +141,12 @@ static void create_page(void)
     lv_obj_set_width(page.prompt, lv_pct(100));
     lv_obj_set_style_text_align(page.prompt, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(page.prompt, LV_LABEL_LONG_WRAP);
+
+    page.record_icon = ui_icon_create(page.root, UI_ICON_RECORD);
+    lv_obj_set_style_transform_scale(page.record_icon, 320, 0);
+    lv_obj_set_style_transform_pivot_x(page.record_icon, lv_pct(50), 0);
+    lv_obj_set_style_transform_pivot_y(page.record_icon, lv_pct(50), 0);
+    lv_obj_align(page.record_icon, LV_ALIGN_BOTTOM_MID, 0, -16);
 }
 
 void ui_conversation_start(void)
@@ -160,23 +167,22 @@ void ui_conversation_set_state(UI_CONVERSATION_STATE_T next)
     if (state == UI_CONVERSATION_TIMEOUT) return;
     state = next;
     state_since = lv_tick_get();
-    if (page.root != NULL) render_state();
+    if (page.root && !lv_obj_has_flag(page.root, LV_OBJ_FLAG_HIDDEN)) render_state();
 }
 
-void ui_conversation_show(void)
+lv_obj_t *ui_conversation_show(void)
 {
     if (page.root == NULL) create_page();
     else {
         lv_obj_remove_flag(page.root, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(page.root);
     }
     render_state();
     ui_page_input_activate(&page.input, false);
     ui_status_bar_show();
-    start_animation();
     state_since = lv_tick_get();
     if (state_timer == NULL) state_timer = lv_timer_create(tick_state, 50U, NULL);
     else lv_timer_resume(state_timer);
+    return page.root;
 }
 
 void ui_conversation_hide(void)

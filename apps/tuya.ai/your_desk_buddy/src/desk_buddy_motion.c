@@ -19,11 +19,25 @@ enum {
     SHAKE_WINDOW_MS = 450,
     IRQ_TIMEOUT_MS = 3000,
     READ_RETRY_MS = 100,
-    SAMPLE_RATE_HZ = 10,
+    SAMPLE_RATE_HZ = 25,
     OPEN_RETRY_MS = 5000,
 };
 
 static atomic_int motion_state;
+static TDL_MOTION_HANDLE sensor;
+static TDL_MOTION_HANDLE pending_close;
+static bool open_attempted;
+
+void desk_buddy_motion_suspend(void)
+{
+    if (sensor != NULL && tdl_motion_close(sensor) != OPRT_OK) {
+        pending_close = sensor;
+        PR_WARN("[MOTION] Close failed, retry before reopening");
+    }
+    sensor = NULL;
+    open_attempted = false;
+    atomic_store(&motion_state, MOTION_NONE);
+}
 
 static void motion_data_ready(TDL_MOTION_HANDLE sensor, TDL_MOTION_EVENT_E event, void *arg)
 {
@@ -35,12 +49,10 @@ static void motion_data_ready(TDL_MOTION_HANDLE sensor, TDL_MOTION_EVENT_E event
 
 void desk_buddy_motion_process(uint32_t now_ms, bool data_ready, SEM_HANDLE ready_event)
 {
-    static TDL_MOTION_HANDLE sensor;
-    static TDL_MOTION_HANDLE pending_close;
     static uint32_t last_sample_ms, last_open_ms, event_ms, last_swing_ms;
-    static bool open_attempted, have_gravity, retry_sample;
+    static bool have_gravity, retry_sample;
     static uint32_t failed_at;
-    static unsigned swings, lift_samples;
+    static unsigned swings, lift_samples, acceleration_samples;
     static float gravity[3], last_swing[3];
     static bool was_flat;
     static int last_tilt;
@@ -72,17 +84,17 @@ void desk_buddy_motion_process(uint32_t now_ms, bool data_ready, SEM_HANDLE read
         retry_sample = false;
         swings = 0U;
         lift_samples = 0U;
+        acceleration_samples = 0U;
         last_sample_ms = (uint32_t)tal_system_get_millisecond();
-        PR_NOTICE("[MOTION] SC7A20 10 Hz, INT1 rising-edge data ready");
+        PR_NOTICE("[MOTION] SC7A20 %u Hz, INT1 rising-edge data ready", (unsigned)SAMPLE_RATE_HZ);
         return;
     }
 
     if (now_ms - last_sample_ms >= IRQ_TIMEOUT_MS) {
         PR_WARN("[MOTION] SC7A20 data-ready recovery timeout");
-        if (tdl_motion_close(sensor) != OPRT_OK) pending_close = sensor;
-        sensor = NULL;
+        desk_buddy_motion_suspend();
+        open_attempted = true;
         last_open_ms = now_ms;
-        atomic_store(&motion_state, MOTION_NONE);
         return;
     }
 
@@ -100,18 +112,21 @@ void desk_buddy_motion_process(uint32_t now_ms, bool data_ready, SEM_HANDLE read
 
     const float acceleration[] = {data.accel_mps2.x, data.accel_mps2.y, data.accel_mps2.z};
     float dynamic[3];
-    float force_squared = 0.0f, swing_alignment = 0.0f;
+    float force_squared = 0.0f, swing_alignment = 0.0f, magnitude_squared = 0.0f;
     for (unsigned axis = 0; axis < 3U; ++axis) {
         if (!have_gravity) gravity[axis] = acceleration[axis];
         dynamic[axis] = acceleration[axis] - gravity[axis];
-        gravity[axis] += dynamic[axis] * 0.12f;
+        gravity[axis] += dynamic[axis] * 0.18f;
         force_squared += dynamic[axis] * dynamic[axis];
         swing_alignment += dynamic[axis] * last_swing[axis];
+        magnitude_squared += acceleration[axis] * acceleration[axis];
     }
 
     const bool flat = gravity[2] > 8.5f || gravity[2] < -8.5f;
     const float lift = gravity[2] < 0.0f ? -dynamic[2] : dynamic[2];
-    const int tilt = gravity[0] < -4.5f ? -1 : gravity[0] > 4.5f ? 1 : 0;
+    /* The Watch display rotates 90 degrees. Map native Y to screen X. */
+    const float sideways = -gravity[1];
+    const int tilt = sideways < -3.2f ? -1 : sideways > 3.2f ? 1 : 0;
     if (!have_gravity) {
         have_gravity = true;
         was_flat = flat;
@@ -121,7 +136,7 @@ void desk_buddy_motion_process(uint32_t now_ms, bool data_ready, SEM_HANDLE read
 
     if (now_ms - last_swing_ms > SHAKE_WINDOW_MS) swings = 0U;
     MOTION_STATE event = MOTION_NONE;
-    if (force_squared >= 25.0f && (swings == 0U || swing_alignment < -16.0f)) {
+    if (force_squared >= 12.25f && (swings == 0U || swing_alignment < -8.0f)) {
         for (unsigned axis = 0; axis < 3U; ++axis) last_swing[axis] = dynamic[axis];
         last_swing_ms = now_ms;
         if (++swings >= 3U) {
@@ -129,6 +144,12 @@ void desk_buddy_motion_process(uint32_t now_ms, bool data_ready, SEM_HANDLE read
             swings = 0U;
         }
     }
+    /* Report the side tilt first when the same motion also lifts the watch. */
+    if (event == MOTION_NONE && tilt != 0 && last_tilt != tilt) {
+        event = tilt < 0 ? MOTION_LEFT : MOTION_RIGHT;
+    }
+    if (tilt != 0 || (sideways > -2.0f && sideways < 2.0f)) last_tilt = tilt;
+
     /* A flat lift adds acceleration along gravity. A tilted lift changes its direction. */
     lift_samples = was_flat && lift >= 2.8f ? lift_samples + 1U : 0U;
     if (event == MOTION_NONE && was_flat && (lift_samples == 2U ||
@@ -138,16 +159,22 @@ void desk_buddy_motion_process(uint32_t now_ms, bool data_ready, SEM_HANDLE read
     }
     if (flat && force_squared < 1.0f) was_flat = true;
 
-    /* Leave the tilt zone before reporting another tilt. */
-    if (event == MOTION_NONE && tilt != 0 && last_tilt != tilt) {
-        event = tilt < 0 ? MOTION_LEFT : MOTION_RIGHT;
+    /* A tilt can change individual axes while the overall magnitude stays near 1 g. */
+    if (force_squared >= 20.25f && (magnitude_squared < 72.25f || magnitude_squared > 121.0f) && swings < 2U) {
+        if (acceleration_samples < 2U) ++acceleration_samples;
+    } else {
+        acceleration_samples = 0U;
     }
-    if (tilt != 0 || (gravity[0] > -3.0f && gravity[0] < 3.0f)) last_tilt = tilt;
-    if (event == MOTION_NONE && force_squared >= 16.0f) event = MOTION_ACCELERATE;
+    if (event == MOTION_NONE && acceleration_samples == 2U) {
+        acceleration_samples = 0U;
+        event = MOTION_ACCELERATE;
+    }
 
     MOTION_STATE shown = atomic_load(&motion_state);
+    bool side_tilt = event == MOTION_LEFT || event == MOTION_RIGHT;
     if (event != MOTION_NONE && (shown == MOTION_NONE || event == MOTION_SHAKE ||
-        (shown == MOTION_ACCELERATE && event != MOTION_ACCELERATE))) {
+        (side_tilt && shown != MOTION_SHAKE) ||
+        (event == MOTION_ACCELERATE && shown != MOTION_SHAKE && shown != MOTION_ACCELERATE))) {
         shown = event;
         event_ms = now_ms;
     }

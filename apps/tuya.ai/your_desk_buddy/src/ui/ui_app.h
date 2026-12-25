@@ -16,13 +16,15 @@ typedef enum {
     UI_APP_HOME, UI_APP_SETTINGS,
     UI_APP_TAKEPHOTO, UI_APP_GAME,
     UI_APP_VOLUME, UI_APP_BRIGHTNESS,
-    UI_APP_NET, UI_APP_OTA, UI_APP_NET_CONFIG, UI_APP_CONVERSATION, UI_APP_ALBUM, UI_APP_PAGE_COUNT,
+    UI_APP_NET, UI_APP_OTA, UI_APP_NET_CONFIG, UI_APP_CONVERSATION, UI_APP_ALBUM,
+    UI_APP_ENCODER_SOUND, UI_APP_ENCODER_TONE, UI_APP_PAGE_COUNT,
 } UI_APP_PAGE_T;
 /* Navigation is queued until the current LVGL input callback has returned. */
 void ui_app_show_page(UI_APP_PAGE_T page);
 UI_APP_PAGE_T ui_app_get_page(void);
 bool ui_app_is_ready(void);
 void ui_app_show_home(void);
+void ui_app_idle_return_home(void);
 void ui_app_show_settings(void);
 /* Selects OTA immediately, or after the boot animation when it is still active. */
 void ui_app_show_ota(void);

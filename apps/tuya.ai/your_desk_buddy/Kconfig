@@ -5,6 +5,7 @@ config APP_CONFIG
     default y
     select ENABLE_AI_COMPONENTS
     select ENABLE_LIBLVGL
+    select ENABLE_IMAGE_ALBUM_STORAGE_FS if ENABLE_COMP_AI_PICTURE
 
 config TUYA_PRODUCT_ID
     string "product ID of project"
@@ -13,5 +14,43 @@ config TUYA_PRODUCT_ID
 config ENABLE_DESK_BUDDY_CAMERA
     def_bool ENABLE_CAMERA && ENABLE_DVP && ENABLE_COMP_AI_VIDEO_PHOTO && ENABLE_COMP_AI_PICTURE
 
+config ENABLE_DESK_BUDDY_POWER_CONTROL
+    bool "Enable 5-second long-press power on/off"
+    default y
+
+config ENABLE_DESK_BUDDY_ADC_CALIBRATION_DISPLAY
+    bool "Show battery ADC calibration readings on home screen"
+    depends on ENABLE_POWER
+    select ENABLE_POWER_ADC_DIAGNOSTICS
+    default n
+    help
+      Display the latest battery ADC readings without changing the sampling
+      rate, filtering or calibration. Disable for normal firmware.
+
+config ENABLE_DESK_BUDDY_FACTORY_TEST
+    bool "Enable offline Wi-Fi factory test"
+    depends on ENABLE_WIFI && ENABLE_LVGL_ENCODER && ENABLE_POWER && ENABLE_AUDIO_CODECS && ENABLE_LED && ENABLE_LED_2
+    default n
+    help
+      Enable the factory info and factory mac serial commands.
+      Listen for a fixture only on unpaired devices. Use a local build configuration
+      for the fixture network. Leave disabled for normal firmware.
+
+if ENABLE_DESK_BUDDY_FACTORY_TEST
+
+config DESK_BUDDY_FACTORY_SSID
+    string "Factory Wi-Fi SSID"
+    default ""
+    help
+      Empty skips factory discovery. Maximum 32 bytes.
+
+config DESK_BUDDY_FACTORY_PASSWORD
+    string "Factory Wi-Fi password"
+    default ""
+    help
+      Set an 8 to 63 byte password for the isolated fixture network.
+      This value is embedded in the factory firmware.
+
+endif
 
 endmenu

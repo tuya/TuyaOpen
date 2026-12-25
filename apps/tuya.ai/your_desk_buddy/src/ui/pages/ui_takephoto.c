@@ -92,6 +92,7 @@ static void page_deleted(lv_event_t *event)
         lv_timer_delete(message_timer);
         message_timer = NULL;
     }
+    ui_takephoto_set_preview(NULL);
     if (visible_cb != NULL) visible_cb(false);
     ui_page_input_destroy(&input);
     root = NULL;
@@ -104,6 +105,7 @@ static void page_deleted(lv_event_t *event)
 }
 
 static void set_drawer_open(bool open);
+static void set_flash_mode(UI_TAKEPHOTO_FLASH_T mode);
 
 static void button_clicked(lv_event_t *event)
 {
@@ -119,6 +121,11 @@ static void button_clicked(lv_event_t *event)
         }
     }
     PR_NOTICE("[TAKEPHOTO] %s requested", action == UI_TAKEPHOTO_CAPTURE ? "capture" : "rotate");
+    if (action == UI_TAKEPHOTO_ROTATE) {
+        /* Stop the old light and its timer before requesting the other camera. */
+        set_flash_mode(UI_TAKEPHOTO_FLASH_OFF);
+        ui_takephoto_set_preview(NULL);
+    }
     if (action_cb != NULL) action_cb(action);
 }
 
@@ -175,7 +182,7 @@ static void album_thumb_refresh(void)
     IMAGE_ALBUM_SCAN_HANDLE scan = NULL;
 
     if (album_handle != NULL &&
-        image_album_scan_init(album_name, AI_PICTURE_GET_STORAGE_TP, &scan) == OPRT_OK) {
+        image_album_scan_init(album_name, ai_picture_get_storage_mask(), &scan) == OPRT_OK) {
         if (image_album_scan_get_count(scan) > 0U) {
             const IMAGE_ALBUM_SORT_OPT_T sort = {IMAGE_ALBUM_SORT_SAVE_SEQ, IMAGE_ALBUM_SORT_DESC};
             ALBUM_IMAGE_ITEM_T item;
@@ -184,7 +191,7 @@ static void album_thumb_refresh(void)
                 const ALBUM_THUMB_CFG_T cfg = {
                     ALBUM_THUMB_SIDE, ALBUM_THUMB_SIDE, ALBUM_THUMB_FMT_RGB565, ALBUM_THUMB_FIT_COVER,
                 };
-                if (album_thumb_get(album_handle, item.filename, AI_PICTURE_GET_STORAGE_TP,
+                if (album_thumb_get(album_handle, item.filename, ai_picture_get_storage_mask(),
                                     &cfg, &thumbnail) == OPRT_OK &&
                     thumbnail.width == ALBUM_THUMB_SIDE && thumbnail.height == ALBUM_THUMB_SIDE &&
                     thumbnail.size <= sizeof(album_pixels) &&
@@ -270,12 +277,17 @@ static void render_flash_mode(void)
                                                        flash_mode == UI_TAKEPHOTO_FLASH_AUTO ? 0x5EEAD4 : 0xFBBF24), 0);
 }
 
-static void select_flash_mode(lv_event_t *event)
+static void set_flash_mode(UI_TAKEPHOTO_FLASH_T mode)
 {
     lv_obj_remove_state(flash_options[flash_mode], LV_STATE_CHECKED);
-    flash_mode = (UI_TAKEPHOTO_FLASH_T)(uintptr_t)lv_event_get_user_data(event);
+    flash_mode = mode;
     apply_flash_output(flash_mode == UI_TAKEPHOTO_FLASH_ON);
     render_flash_mode();
+}
+
+static void select_flash_mode(lv_event_t *event)
+{
+    set_flash_mode((UI_TAKEPHOTO_FLASH_T)(uintptr_t)lv_event_get_user_data(event));
     set_drawer_open(false);
 }
 
@@ -319,19 +331,18 @@ static void create_flash_drawer(void)
     render_flash_mode();
 }
 
-void ui_takephoto_show(void)
+lv_obj_t *ui_takephoto_show(void)
 {
     apply_flash_output(flash_mode == UI_TAKEPHOTO_FLASH_ON);
     if (root != NULL) {
         lv_obj_remove_flag(root, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(root);
         ui_page_input_activate(&input, false);
         ui_status_bar_show();
         if (visible_cb != NULL) visible_cb(true);
 #ifdef ENABLE_DESK_BUDDY_CAMERA
         atomic_store(&album_thumb_dirty, true);
 #endif
-        return;
+        return root;
     }
     root = ui_page_create_root();
     lv_obj_add_event_cb(root, page_deleted, LV_EVENT_DELETE, NULL);
@@ -420,13 +431,14 @@ void ui_takephoto_show(void)
 #ifdef ENABLE_DESK_BUDDY_CAMERA
     atomic_store(&album_thumb_dirty, true);
 #endif
+    return root;
 }
 
 void ui_takephoto_hide(void)
 {
     if (root == NULL || lv_obj_has_flag(root, LV_OBJ_FLAG_HIDDEN)) return;
-    if (visible_cb != NULL) visible_cb(false);
     ui_takephoto_set_preview(NULL);
+    if (visible_cb != NULL) visible_cb(false);
     apply_flash_output(false);
     if (!lv_obj_has_flag(flash_drawer, LV_OBJ_FLAG_HIDDEN)) set_drawer_open(false);
     ui_page_input_deactivate(&input);
@@ -444,14 +456,7 @@ void ui_takephoto_set_preview(const lv_image_dsc_t *image)
         lv_obj_invalidate(preview_image);
     } else if (image->header.w != 0U && image->header.h != 0U) {
         lv_image_set_src(preview_image, image);
-        /* Round up to cover both axes. The viewport clips the centered image. */
-        uint32_t width = image->header.w;
-        uint32_t height = image->header.h;
-        uint32_t sx = (PREVIEW_WIDTH * LV_SCALE_NONE + width - 1U) / width;
-        uint32_t sy = (PREVIEW_HEIGHT * LV_SCALE_NONE + height - 1U) / height;
         lv_obj_set_size(preview_image, image->header.w, image->header.h);
-        lv_image_set_pivot(preview_image, image->header.w / 2U, image->header.h / 2U);
-        lv_image_set_scale(preview_image, LV_MAX(sx, sy));
         lv_obj_center(preview_image);
         lv_obj_remove_flag(preview_image, LV_OBJ_FLAG_HIDDEN);
         lv_obj_invalidate(preview_image);

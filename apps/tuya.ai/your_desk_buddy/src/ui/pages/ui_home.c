@@ -2,88 +2,137 @@
 #include "ui_home.h"
 #include "components/ui_page_input.h"
 #include "components/ui_status_bar.h"
-#include "conversation_animation_asset.h"
+#include "components/ui_animation.h"
 #include "home_assets.h"
+#include "tal_api.h"
 #include "ui_app.h"
 
 LV_FONT_DECLARE(ui_font_sensor_20);
+LV_FONT_DECLARE(ui_font_vision_16);
 
 enum { HOME_IDLE_MS = 30000, MOTION_DISPLAY_MS = 1500 };
 
 static lv_obj_t *home;
 static lv_obj_t *animation;
 static lv_obj_t *caption;
+static lv_obj_t *notice;
+#ifdef ENABLE_DESK_BUDDY_ADC_CALIBRATION_DISPLAY
+static lv_obj_t *adc_label;
+#endif
 static lv_obj_t *clock_label;
 static lv_obj_t *date_label;
 static uint32_t last_activity;
 static uint32_t effect_started;
+static uint32_t notice_since;
 static bool idle_showing;
 static bool motion_showing;
-static bool clock_face = true;
-static unsigned idle_variant;
+static UI_ANIMATION_ID_T idle_face = UI_ANIMATION_COUNT;
+static UI_ANIMATION_ID_T current = UI_ANIMATION_COUNT;
+static UI_ANIMATION_ID_T motion;
+static UI_ANIMATION_ID_T power_hint = UI_ANIMATION_COUNT;
+static bool power_pending, power_showing;
+static uint32_t power_started;
 
-static void show_face(unsigned variant, const char *label)
+static void show_face(const char *label)
 {
-    static const uint32_t backgrounds[] = {0x000000, 0x000000, 0x000000, 0x000000};
-    bool show_clock = clock_face && !idle_showing && !motion_showing;
-    if (show_clock) {
-        lv_obj_remove_flag(clock_label, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
-        if (animation != NULL) {
-            lv_obj_delete(animation);
-            animation = NULL;
-        }
-    } else {
-        lv_obj_add_flag(clock_label, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);
-        if (animation != NULL) {
-            lv_gif_restart(animation);
-        } else {
-            animation = lv_gif_create(home);
-            if (animation != NULL) {
-                lv_gif_set_src(animation, &ui_standby_gif);
-                if (((lv_gif_t *)animation)->gif == NULL) {
-                    lv_obj_delete(animation);
-                    animation = NULL;
-                } else {
-                    lv_obj_remove_flag(animation, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-                    lv_obj_center(animation);
-                    lv_obj_move_foreground(caption);
-                }
+    UI_ANIMATION_ID_T next = UI_ANIMATION_COUNT;
+    if (motion_showing) next = motion;
+    else if (power_showing) next = power_hint;
+    else if (idle_showing) next = idle_face;
+
+    if (current != next) {
+        ui_home_release_animation();
+        if (next != UI_ANIMATION_COUNT) {
+            animation = ui_animation_create(home, next);
+            if (animation) {
+                current = next;
+                lv_obj_center(animation);
+                lv_obj_move_foreground(caption);
+                lv_obj_move_foreground(notice);
+#ifdef ENABLE_DESK_BUDDY_ADC_CALIBRATION_DISPLAY
+                if (adc_label) lv_obj_move_foreground(adc_label);
+#endif
             }
         }
     }
-    lv_obj_set_style_bg_color(home, lv_color_hex(backgrounds[variant]), 0);
+    if (animation) {
+        lv_obj_add_flag(clock_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(clock_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+    }
     lv_label_set_text_static(caption, label);
+}
+
+void ui_home_set_power_hint(bool charging, bool low)
+{
+    UI_ANIMATION_ID_T next = charging ? UI_ANIMATION_CHARGING :
+                             low ? UI_ANIMATION_LOW_POWER : UI_ANIMATION_COUNT;
+    if (next == power_hint) return;
+    power_hint = next;
+    power_pending = next != UI_ANIMATION_COUNT;
+    if (power_showing) {
+        power_showing = false;
+        if (home && !lv_obj_has_flag(home, LV_OBJ_FLAG_HIDDEN)) show_face("");
+    }
+}
+
+static void tick_power_hint(void)
+{
+    if (power_showing) {
+        if (lv_tick_elaps(power_started) >= 3000U) {
+            power_showing = false;
+            show_face("");
+        }
+        return;
+    }
+    if (power_hint == UI_ANIMATION_COUNT || motion_showing || lv_tick_elaps(last_activity) < 2000U) return;
+    uint32_t interval = power_hint == UI_ANIMATION_LOW_POWER ? 60000U : 120000U;
+    if (!power_pending && lv_tick_elaps(power_started) < interval) return;
+    power_pending = false;
+    power_started = lv_tick_get();
+    power_showing = true;
+    show_face("");
 }
 
 bool ui_home_activity(void)
 {
     last_activity = lv_tick_get();
-    if (!idle_showing) return false;
+    if (!idle_showing && !power_showing && !motion_showing) return false;
+    power_showing = false;
     idle_showing = false;
     motion_showing = false;
-    show_face(0, "");
+    show_face("");
     return true;
 }
 
-void ui_home_toggle_face(void)
+void ui_home_show_idle_face(void)
 {
-    if (home == NULL) return;
-    clock_face = !clock_face;
-    idle_showing = false;
+    if (!home || lv_obj_has_flag(home, LV_OBJ_FLAG_HIDDEN)) return;
+
+    /* Pick uniformly from the remaining faces without retrying the previous one. */
+    if (idle_face == UI_ANIMATION_COUNT) {
+        idle_face = lv_rand(UI_ANIMATION_HOME_0, UI_ANIMATION_HOME_3);
+    } else {
+        UI_ANIMATION_ID_T next = lv_rand(UI_ANIMATION_HOME_0, UI_ANIMATION_HOME_3 - 1);
+        idle_face = next >= idle_face ? next + 1 : next;
+    }
+    power_showing = false;
     motion_showing = false;
+    idle_showing = true;
     last_activity = lv_tick_get();
-    show_face(0, "");
+    show_face("");
 }
 
-void ui_home_show(void)
+lv_obj_t *ui_home_show(void)
 {
     if (home == NULL) {
-        home = lv_obj_create(lv_screen_active());
+        home = lv_obj_create(NULL);
         lv_obj_remove_style_all(home);
         lv_obj_set_size(home, 360, 360);
         lv_obj_center(home);
+        lv_obj_set_style_bg_color(home, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(home, LV_OPA_COVER, 0);
         lv_obj_remove_flag(home, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(home, LV_OBJ_FLAG_CLICKABLE);
@@ -103,25 +152,46 @@ void ui_home_show(void)
         lv_obj_set_style_text_color(caption, lv_color_hex(0x5EEAD4), 0);
         lv_obj_align(caption, LV_ALIGN_BOTTOM_MID, 0, -50);
         lv_label_set_text_static(caption, "");
+
+        notice = lv_label_create(home);
+        lv_obj_set_style_text_font(notice, &ui_font_vision_16, 0);
+        lv_obj_set_style_text_color(notice, lv_color_white(), 0);
+        lv_obj_set_style_bg_color(notice, lv_color_hex(0x182B45), 0);
+        lv_obj_set_style_bg_opa(notice, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(notice, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_pad_all(notice, 8, 0);
+        lv_obj_align(notice, LV_ALIGN_BOTTOM_MID, 0, -82);
     }
+    if (notice != NULL) lv_obj_add_flag(notice, LV_OBJ_FLAG_HIDDEN);
+    notice_since = 0U;
     lv_obj_remove_flag(home, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(home);
+    power_showing = false;
     idle_showing = false;
     motion_showing = false;
     last_activity = lv_tick_get();
-    show_face(0, "");
+    show_face("");
     ui_status_bar_show();
+    return home;
+}
+
+void ui_home_release_animation(void)
+{
+    if (animation == NULL) return;
+    lv_obj_delete(animation);
+    animation = NULL;
+    current = UI_ANIMATION_COUNT;
+    if (home != NULL && !lv_obj_has_flag(home, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_remove_flag(clock_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void ui_home_hide(void)
 {
     if (home == NULL || lv_obj_has_flag(home, LV_OBJ_FLAG_HIDDEN)) return;
-    if (animation != NULL) {
-        lv_obj_delete(animation);
-        animation = NULL;
-    }
+    power_showing = false;
+    ui_home_release_animation();
     lv_obj_add_flag(home, LV_OBJ_FLAG_HIDDEN);
-    ui_status_bar_hide();
 }
 
 void ui_home_set_datetime(unsigned hour, unsigned minute, unsigned year,
@@ -134,24 +204,64 @@ void ui_home_set_datetime(unsigned hour, unsigned minute, unsigned year,
     lv_label_set_text_fmt(date_label, "%u年 %u月%u日 星期%s", year, month, day, weekdays[weekday]);
 }
 
+#ifdef ENABLE_DESK_BUDDY_ADC_CALIBRATION_DISPLAY
+void ui_home_show_adc(const char *text)
+{
+    if (!home || lv_obj_has_flag(home, LV_OBJ_FLAG_HIDDEN)) return;
+    if (!adc_label) {
+        adc_label = lv_label_create(home);
+        lv_obj_remove_flag(adc_label, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_text_font(adc_label, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(adc_label, lv_color_white(), 0);
+        lv_obj_set_style_text_align(adc_label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_line_space(adc_label, 1, 0);
+        lv_obj_set_style_bg_color(adc_label, lv_color_hex(0x182B45), 0);
+        lv_obj_set_style_bg_opa(adc_label, LV_OPA_90, 0);
+        lv_obj_set_style_radius(adc_label, 10, 0);
+        lv_obj_set_style_pad_all(adc_label, 5, 0);
+        lv_obj_set_width(adc_label, 264);
+        lv_obj_align(adc_label, LV_ALIGN_TOP_MID, 0, 63);
+    }
+    if (strcmp(lv_label_get_text(adc_label), text) != 0) lv_label_set_text(adc_label, text);
+}
+#endif
+
+void ui_home_show_notice(const char *text)
+{
+    if (notice == NULL || text == NULL) return;
+    notice_since = lv_tick_get();
+    lv_label_set_text_static(notice, text);
+    lv_obj_remove_flag(notice, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(notice);
+}
+
 void ui_home_tick(void)
 {
+    if (notice != NULL && notice_since != 0U && lv_tick_elaps(notice_since) >= 1800U) {
+        notice_since = 0U;
+        lv_obj_add_flag(notice, LV_OBJ_FLAG_HIDDEN);
+    }
     if (motion_showing && lv_tick_elaps(effect_started) >= MOTION_DISPLAY_MS) {
         motion_showing = false;
-        show_face(idle_showing ? idle_variant : 0, "");
+        show_face("");
     }
-    if (!motion_showing && !idle_showing && lv_tick_elaps(last_activity) >= HOME_IDLE_MS) {
-        idle_showing = true;
-        idle_variant = lv_rand(0, 3);
-        show_face(idle_variant, "");
+    tick_power_hint();
+    if (!motion_showing && !power_showing && !idle_showing && lv_tick_elaps(last_activity) >= HOME_IDLE_MS) {
+        ui_home_show_idle_face();
     }
 }
 
 void ui_home_set_motion(const char *label)
 {
-    if (home == NULL || label[0] == '\0' || strcmp(label, "拿起") == 0) return;
-    unsigned variant = strcmp(label, "加速") == 0 ? 1 : strcmp(label, "摇晃") == 0 ? 3 : 2;
+    if (!home || !label || lv_obj_has_flag(home, LV_OBJ_FLAG_HIDDEN)) return;
+    if (lv_display_get_inactive_time(lv_display_get_default()) >= 300000U) return;
+    if (!strcmp(label, "加速")) motion = UI_ANIMATION_ACCELERATE;
+    else if (!strcmp(label, "摇晃")) motion = UI_ANIMATION_SHAKE;
+    else if (!strcmp(label, "左倾")) motion = UI_ANIMATION_TURN_LEFT;
+    else if (!strcmp(label, "右倾")) motion = UI_ANIMATION_TURN_RIGHT;
+    else return;
+    power_showing = false;
     motion_showing = true;
     last_activity = effect_started = lv_tick_get();
-    show_face(variant, label);
+    show_face(label);
 }

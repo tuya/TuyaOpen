@@ -2,6 +2,7 @@
 #define UI_CONVERSATION_H
 
 #include <stdbool.h>
+#include "lvgl.h"
 
 typedef enum {
     UI_CONVERSATION_STANDBY,
@@ -19,7 +20,7 @@ void ui_conversation_start(void);
 bool ui_conversation_can_record(void);
 void ui_conversation_set_hold_cb(bool (*callback)(bool));
 void ui_conversation_set_state(UI_CONVERSATION_STATE_T state);
-void ui_conversation_show(void);
+lv_obj_t *ui_conversation_show(void);
 void ui_conversation_hide(void);
 
 #endif

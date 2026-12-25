@@ -242,7 +242,9 @@ static OPERATE_RET __mode_key(TDL_BUTTON_TOUCH_EVENT_E event, void *arg)
         break;
     case TDL_BUTTON_PRESS_SINGLE_CLICK:
         ai_audio_player_stop(AI_AUDIO_PLAYER_ALL);
+        ai_audio_input_wakeup_set(false);
         ai_audio_input_reset();
+        if (sg_is_wakeup) tuya_ai_input_stop();
         tuya_ai_agent_event(AI_EVENT_CHAT_BREAK, 0);
         sg_is_wakeup = false;
         __mode_set_state(AI_MODE_STATE_IDLE);

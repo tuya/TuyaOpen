@@ -12,7 +12,7 @@ typedef enum {
     UI_TAKEPHOTO_FLASH_ON,
 } UI_TAKEPHOTO_FLASH_T;
 
-void ui_takephoto_show(void);
+lv_obj_t *ui_takephoto_show(void);
 void ui_takephoto_hide(void);
 void ui_takephoto_poll(void);
 void ui_takephoto_photo_saved(void);

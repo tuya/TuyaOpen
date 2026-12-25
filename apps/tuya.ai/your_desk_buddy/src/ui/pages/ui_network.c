@@ -61,6 +61,11 @@ static void wifi_changed(lv_observer_t *observer, lv_subject_t *subject)
     render();
 }
 
+bool ui_network_can_auto_exit(void)
+{
+    return !page.confirming;
+}
+
 static void (*unbind_cb)(void);
 
 void ui_network_set_unbind_cb(void (*callback)(void))
@@ -156,18 +161,18 @@ static void create_page(void)
     lv_subject_add_observer_obj(ui_status_bar_wifi_subject(), wifi_changed, page.root, NULL);
 }
 
-void ui_network_show(void)
+lv_obj_t *ui_network_show(void)
 {
     page.confirming = false;
     if (page.root == NULL) {
         create_page();
     } else {
         lv_obj_remove_flag(page.root, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(page.root);
         render();
     }
     ui_page_input_activate(&page.input, false);
     ui_status_bar_show();
+    return page.root;
 }
 
 void ui_network_hide(void)

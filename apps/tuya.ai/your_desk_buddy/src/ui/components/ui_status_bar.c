@@ -23,6 +23,12 @@ static void render_battery(void)
         [UI_STATUS_BATTERY_HALF] = UI_ICON_BATTERY_HALF,
         [UI_STATUS_BATTERY_FULL] = UI_ICON_BATTERY_FULL,
     };
+    if (!battery_charging && battery_level == UI_STATUS_BATTERY_EXTERNAL) {
+        lv_obj_set_style_text_font(battery, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(battery, lv_color_white(), 0);
+        lv_label_set_text_static(battery, LV_SYMBOL_USB);
+        return;
+    }
     ui_icon_set(battery, battery_charging ? UI_ICON_BATTERY_CHARGING : icons[battery_level]);
     if (battery_charging) {
         lv_obj_set_style_text_color(battery, lv_color_hex(0x5EEAD4), 0);
@@ -91,7 +97,7 @@ lv_subject_t *ui_status_bar_wifi_subject(void)
 
 void ui_status_bar_set_battery_level(UI_STATUS_BATTERY_LEVEL_T level)
 {
-    if ((unsigned)level > UI_STATUS_BATTERY_FULL || battery_level == level) return;
+    if ((unsigned)level > UI_STATUS_BATTERY_EXTERNAL || battery_level == level) return;
     battery_level = level;
     if (battery != NULL && !battery_charging) render_battery();
 }

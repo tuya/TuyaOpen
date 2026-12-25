@@ -29,7 +29,7 @@ typedef enum {
 
 typedef void (*UI_SETTINGS_ACTION_CB)(UI_SETTINGS_ACTION_T action);
 
-void ui_settings_show(void);
+lv_obj_t *ui_settings_show(void);
 void ui_settings_hide(void);
 void ui_settings_set_action_cb(UI_SETTINGS_ACTION_CB callback);
 

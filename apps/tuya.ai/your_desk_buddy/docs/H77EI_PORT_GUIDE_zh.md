@@ -1,5 +1,7 @@
 # H77EI Desk Buddy 适配指南
 
+> 以下步骤仅用于复现早期独立移植包。使用当前仓库时，请按[应用说明](../README.md)构建，跳过旧版检出和补丁导入。
+
 本包对应 `GD32H77EIW`、`GD32H77EI_DESK_BUDDY` 和 `your_desk_buddy 1.0.1`。H77EI 的 Watch UI 使用 `GD32H77EI_DESK_BUDDY` 目录内独立的板级实现。
 
 ## 基线与文件
@@ -78,7 +80,7 @@ tos.py build
 | H77EI 板级 | `boards/GD32H77X/GD32H77EI_DESK_BUDDY/` 管理板型、Flash 分区、PSRAM 和平台参数，Watch 构建使用 H77EI 目录内的板级实现 |
 | 显示与触摸 | ST77916 走 SPI3/QSPI，单线命令、四线像素，360 × 360 RGB565、0°、局部双缓冲。CST816x 走 I²C2，PH4 下降沿唤醒触摸任务 |
 | 共享 I²C2 | PH7 / PH8，100 kHz。CST816x `0x15`、SC7A20 `0x19`、PCF8563 `0x51`。SC7A20 使用 PF12 上升沿、10 Hz、±2 g，编码器 PB12 与 PF12 共用 EXTI12，因此编码器采用轮询 |
-| 摄像头与识图 | OV5640 默认 CN4。320 × 240 YUV422 采集，两块 256 × 192 RGB565 预览缓冲。每次快门生成一张 JPEG，联网时提交云端，PSRAM 相册最多保留 10 张 |
+| 摄像头与识图 | OV5640 默认 CN4。320 × 240 YUV422 采集，两块 248 × 160 RGB565 预览缓冲。快门保存 JPEG，联网后可在相册选择照片发起 AI 识图，相册最多保留 200 张 |
 | PSRAM | 8 MiB 八线 DDR、75 MHz，映射窗口 `0x90000000`，分配池从 `0x90400000` 开始。沿用对齐 32 位访问和安全拷贝接口 |
 | 联网与音频 | VW553 走 SPI1，CI3422 走 UART3。模块固件和校验文件见 H77EI 板目录下的 `firmware/` |
 

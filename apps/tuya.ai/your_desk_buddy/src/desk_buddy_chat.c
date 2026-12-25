@@ -22,6 +22,7 @@
 #include "ai_user_event.h"
 
 #include "desk_buddy_chat.h"
+#include "desk_buddy_storage.h"
 #include "desk_buddy_mode.h"
 #include "desk_buddy_ui.h"
 
@@ -180,20 +181,6 @@ static void __chat_heap_log_cb(TIMER_ID timer_id, void *arg)
 #endif
 }
 
-#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1) && \
-    defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
-static OPERATE_RET __chat_register_image_album_memory(void)
-{
-    const IMAGE_ALBUM_MEM_OPS_T ops = {
-        .alloc = tkl_system_psram_malloc,
-        .free  = tkl_system_psram_free,
-        .copy  = tkl_system_psram_memcpy,
-    };
-
-    return image_album_mem_ops_register(&ops);
-}
-#endif
-
 OPERATE_RET desk_buddy_chat_init(void)
 {
     OPERATE_RET rt;
@@ -227,11 +214,17 @@ OPERATE_RET desk_buddy_chat_init(void)
 #endif
 
 #if defined(ENABLE_COMP_AI_PICTURE) && (ENABLE_COMP_AI_PICTURE == 1)
-#if defined(ENABLE_IMAGE_ALBUM) && (ENABLE_IMAGE_ALBUM == 1) && \
-    defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
-    TUYA_CALL_ERR_RETURN(__chat_register_image_album_memory());
-#endif
-    TUYA_CALL_ERR_RETURN(ai_picture_init());
+    const IMAGE_ALBUM_INIT_CFG_T album = {
+        .storage_mask = DESK_BUDDY_ALBUM_STORAGE,
+        .recover_tp = DESK_BUDDY_ALBUM_STORAGE,
+    };
+    rt = image_album_storage_fs_register(DESK_BUDDY_ALBUM_STORAGE, DESK_BUDDY_VOLUME);
+    if (rt == OPRT_OK) {
+        rt = ai_picture_init_with_storage(&album);
+    }
+    if (rt != OPRT_OK) {
+        PR_ERR("Persistent photo album unavailable: %d", rt);
+    }
 #endif
 #if defined(ENABLE_COMP_AI_MCP) && (ENABLE_COMP_AI_MCP == 1)
     TUYA_CALL_ERR_RETURN(ai_mcp_init());
