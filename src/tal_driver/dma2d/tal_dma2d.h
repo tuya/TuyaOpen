@@ -19,6 +19,14 @@
 
 #include "tkl_dma2d.h"
 
+/* Default to 4-byte alignment when neither Kconfig nor the platform specifies it. */
+#ifndef DMA2D_DST_ADDR_ALIGN
+#define DMA2D_DST_ADDR_ALIGN 4U
+#endif
+#ifndef DMA2D_DST_STRIDE_ALIGN
+#define DMA2D_DST_STRIDE_ALIGN 4U
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

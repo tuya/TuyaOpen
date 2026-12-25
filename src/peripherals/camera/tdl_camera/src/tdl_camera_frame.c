@@ -5,6 +5,7 @@
  */
 #include "tdl_camera_frame_internal.h"
 #include "tal_memory.h"
+#include "tal_image_yuv422_to_rgb.h"
 #include "tkl_memory.h"
 #include <stdint.h>
 #include <string.h>
@@ -62,6 +63,27 @@ OPERATE_RET tdl_camera_frame_get_info(TDL_CAMERA_FRAME_HANDLE_T frame, TDL_CAMER
     }
     *info = frame->info;
     return OPRT_OK;
+}
+
+OPERATE_RET tdl_camera_frame_crop_rgb565(TDL_CAMERA_FRAME_HANDLE_T frame, uint16_t *dst, uint16_t width,
+                                         uint16_t height, uint32_t stride)
+{
+    if (!frame || !frame->data || !dst || !width || !height) {
+        return OPRT_INVALID_PARM;
+    }
+    const TDL_CAMERA_FRAME_INFO_T *info = &frame->info;
+    if (info->fmt != TUYA_FRAME_FMT_YUV422 || width > info->width || height > info->height ||
+        ((info->width - width) & 3U) || info->stride < info->width * 2U || (info->stride & 3U) ||
+        info->stride / 2U > UINT16_MAX || info->data_len > info->capacity ||
+        info->height > info->data_len / info->stride) {
+        return OPRT_INVALID_PARM;
+    }
+    TAL_IMAGE_YUV422_TO_RGB_T cfg = {
+        .in_buf = frame->data, .in_width = info->stride / 2U, .in_height = info->height,
+        .in_order = info->yuv_order, .out_buf = (uint8_t *)dst, .out_width = width, .out_height = height,
+    };
+    return tal_image_convert_yuv422_region_to_rgb565(&cfg, (info->width - width) / 2U,
+                                                     (info->height - height) / 2U, stride);
 }
 
 OPERATE_RET tdl_camera_frame_copy(TDL_CAMERA_FRAME_HANDLE_T dst, TDL_CAMERA_FRAME_HANDLE_T src)

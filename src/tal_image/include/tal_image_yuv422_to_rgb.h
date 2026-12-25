@@ -48,6 +48,12 @@ typedef struct {
  */
 OPERATE_RET tal_image_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *conv_cfg);
 
+/* Convert out_width x out_height pixels from (left, top). The input width
+ * includes source padding in pixels. dst_stride is in bytes, including padding.
+ * The caller owns dst_stride * out_height bytes. YUV422 pairs must be intact. */
+OPERATE_RET tal_image_convert_yuv422_region_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *cfg, uint16_t left,
+                                                      uint16_t top, uint32_t dst_stride);
+
 /**
  * @brief Converts YUV422 format to RGB888 format.
  *

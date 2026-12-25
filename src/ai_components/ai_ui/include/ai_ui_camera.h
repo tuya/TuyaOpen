@@ -28,8 +28,13 @@ extern "C" {
 /***********************************************************
 ********************function declaration********************
 ***********************************************************/
-/* Converts by reading SRAM rows; dst must be byte-addressable SRAM. */
+/* Render in SRAM rows and transfer through tkl_system_memcpy to SRAM or mapped PSRAM. */
 OPERATE_RET ai_ui_camera_render_rgb565(AI_UI_VIDEO_T *video, uint16_t *dst, uint16_t width, uint16_t height);
+/* Center crop without resampling. The output must fit the source and start/end on YUV422 pairs. */
+OPERATE_RET ai_ui_camera_crop_rgb565(AI_UI_VIDEO_T *video, uint16_t *dst, uint16_t width, uint16_t height);
+/* Same crop with an explicit destination stride in bytes. Padding is left untouched. */
+OPERATE_RET ai_ui_camera_crop_rgb565_stride(AI_UI_VIDEO_T *video, uint16_t *dst, uint16_t width,
+                                            uint16_t height, uint32_t stride);
 OPERATE_RET ai_ui_camera_open(void);
 
 OPERATE_RET ai_ui_camera_flush(AI_UI_VIDEO_T *video);

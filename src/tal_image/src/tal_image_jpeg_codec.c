@@ -15,6 +15,7 @@
 #include "turbojpeg.h"
 #else
 #include "tjpgd/tjpgd.h"
+#include "tal_image_jpeg_rows.h"
 #endif
 
 /***********************************************************
@@ -185,34 +186,79 @@ static int tjpgd_outfunc_rgb888(JDEC *jd, void *bitmap, JRECT *rect)
     return 1;
 }
 
+/* TJpgDec supplies packed BGR blocks, including clipped edge blocks. */
+static void __unpack_rgb565(uint16_t *dst, uint32_t stride, const uint8_t *src, const JRECT *rect)
+{
+    for (uint32_t y = rect->top; y <= rect->bottom; ++y) {
+        for (uint32_t x = rect->left; x <= rect->right; ++x) {
+            dst[x] = (uint16_t)(((src[2] & 0xf8U) << 8) | ((src[1] & 0xfcU) << 3) | (src[0] >> 3));
+            src += 3;
+        }
+        dst += stride;
+    }
+}
+
 static int tjpgd_outfunc_rgb565(JDEC *jd, void *bitmap, JRECT *rect)
 {
-    const uint8_t *src;
-    uint16_t      *dst;
-    uint16_t       y, x, w, stride;
-    uint16_t       r, g, b, rgb565;
-
     (void)jd;
-    if (bitmap == NULL || rect == NULL || s_out_ctx.out_buf == NULL) {
-        return 0;
-    }
-    w      = (uint16_t)(rect->right - rect->left + 1);
-    stride = s_out_ctx.out_width;
-    src    = (const uint8_t *)bitmap;
-
-    /* tjpgd outputs pixels in B-G-R order */
-    for (y = rect->top; y <= rect->bottom; y++) {
-        dst = (uint16_t *)(s_out_ctx.out_buf + (uint32_t)y * stride * 2u) + rect->left;
-        for (x = 0; x < w; x++) {
-            b      = (uint16_t)src[0];
-            g      = (uint16_t)src[1];
-            r      = (uint16_t)src[2];
-            src   += 3;
-            rgb565 = (uint16_t)((r & 0xF8u) << 8 | (g & 0xFCu) << 3 | (b >> 3));
-            *dst++ = rgb565;
-        }
-    }
+    if (!bitmap || !rect || !s_out_ctx.out_buf) return 0;
+    uint32_t width = s_out_ctx.out_width;
+    __unpack_rgb565((uint16_t *)s_out_ctx.out_buf + rect->top * width, width, bitmap, rect);
     return 1;
+}
+
+typedef struct {
+    jpeg_mem_stream_t input; /* First member for tjpgd_input_func. */
+    uint16_t *rows;
+    uint16_t width;
+    JPEG_RGB565_ROW_CB emit;
+    void *context;
+    OPERATE_RET status;
+} JPEG_STRIP_T;
+
+static int __jpeg_strip_output(JDEC *jd, void *bitmap, JRECT *rect)
+{
+    JPEG_STRIP_T *strip = jd->device;
+    uint32_t width = strip->width;
+    /* Blocks arrive left to right. Row zero holds the preceding strip's last line. */
+    __unpack_rgb565(strip->rows + width, width, bitmap, rect);
+    if (rect->right + 1U != width) return 1;
+
+    const uint16_t *row = strip->rows;
+    for (uint32_t y = rect->top; y <= rect->bottom; ++y) {
+        row += width;
+        strip->status = strip->emit(strip->context, y, y ? row - width : row, row);
+        if (strip->status != OPRT_OK) return 0;
+    }
+    memcpy(strip->rows, row, width * sizeof(*row));
+    return 1;
+}
+
+OPERATE_RET tal_image_jpeg_rgb565_rows(const uint8_t *data, uint32_t size, uint8_t scale,
+                                      uint16_t width, uint16_t height, JPEG_RGB565_ROW_CB emit, void *context)
+{
+    if (!data || !size || !width || !height || !emit || scale > 3U) return OPRT_INVALID_PARM;
+    JPEG_STRIP_T strip = {.input = {data, size, 0}, .width = width, .emit = emit, .context = context};
+    JDEC jd;
+    void *pool = Malloc(TJPGD_WORKBUF_SIZE);
+    if (!pool) return OPRT_MALLOC_FAILED;
+    if (jd_prepare(&jd, tjpgd_input_func, pool, TJPGD_WORKBUF_SIZE, &strip) != JDR_OK ||
+        (jd.width >> scale) != width || (jd.height >> scale) != height) {
+        Free(pool);
+        return OPRT_COM_ERROR;
+    }
+    uint32_t lines = (jd.msy * 8U) >> scale;
+    strip.rows = Malloc((lines + 1U) * width * sizeof(uint16_t));
+    if (!strip.rows) {
+        Free(pool);
+        return OPRT_MALLOC_FAILED;
+    }
+    /* This path has no shared output state. */
+    JRESULT rc = jd_decomp(&jd, __jpeg_strip_output, scale);
+    Free(strip.rows);
+    Free(pool);
+    if (strip.status != OPRT_OK) return strip.status;
+    return rc == JDR_OK ? OPRT_OK : OPRT_COM_ERROR;
 }
 
 static int tjpgd_outfunc_gray(JDEC *jd, void *bitmap, JRECT *rect)
@@ -255,15 +301,10 @@ OPERATE_RET tal_image_jpeg_get_info(const uint8_t *jpeg_data,
                                     uint32_t       jpeg_size,
                                     TAL_IMAGE_JPEG_INFO_T *info)
 {
-    if (jpeg_data == NULL || info == NULL) {
+    if (jpeg_data == NULL || jpeg_size < 2U || info == NULL) {
         return OPRT_INVALID_PARM;
     }
 
-    // if (jpeg_size < TAL_IMAGE_JPEG_MIN_READ_SIZE) {
-    //     // Just a warning, don't return error. We might have a very small JPEG or just enough header.
-    //     // return OPRT_INVALID_PARM;
-    // }
-    
     if (jpeg_data[0] != 0xFFu || jpeg_data[1] != 0xD8u) {
         return OPRT_INVALID_PARM;
     }

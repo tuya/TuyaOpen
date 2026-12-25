@@ -324,7 +324,9 @@ OPERATE_RET tal_dma2d_convert(TAL_DMA2D_HANDLE_T handle, TKL_DMA2D_FRAME_INFO_T 
 
     rt = tkl_dma2d_convert(src, dst);
     if (OPRT_OK != rt) {
-        PR_ERR("tkl_dma2d_convert failed, rt: %d", rt);
+        if (rt != OPRT_NOT_SUPPORTED) {
+            PR_ERR("tkl_dma2d_convert failed, rt: %d", rt);
+        }
         sg_dma2d.hardware_dma2d.is_busy = false;
         dam2d_obj->is_busy = false;
         goto __ERR;
@@ -382,7 +384,9 @@ OPERATE_RET tal_dma2d_convert_yuv422(TAL_DMA2D_HANDLE_T handle,
 
     rt = tkl_dma2d_convert_yuv422(src, dst, yuv_order);
     if (OPRT_OK != rt) {
-        PR_ERR("tkl_dma2d_convert_yuv422 failed, rt: %d", rt);
+        if (rt != OPRT_NOT_SUPPORTED) {
+            PR_ERR("tkl_dma2d_convert_yuv422 failed, rt: %d", rt);
+        }
         sg_dma2d.hardware_dma2d.is_busy = false;
         dam2d_obj->is_busy = false;
         goto __ERR;
@@ -435,7 +439,9 @@ OPERATE_RET tal_dma2d_memcpy(TAL_DMA2D_HANDLE_T handle, TKL_DMA2D_FRAME_INFO_T *
 
     rt = tkl_dma2d_memcpy(src, dst);
     if (OPRT_OK != rt) {
-        PR_ERR("tkl_dma2d_memcpy failed, rt: %d", rt);
+        if (rt != OPRT_NOT_SUPPORTED) {
+            PR_ERR("tkl_dma2d_memcpy failed, rt: %d", rt);
+        }
         sg_dma2d.hardware_dma2d.is_busy = false;   
         dam2d_obj->is_busy = false;
         goto __ERR;

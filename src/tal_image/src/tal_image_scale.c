@@ -10,6 +10,7 @@
 #include <string.h>
 #include "tal_image_scale.h"
 #include "tal_image_jpeg_codec.h"
+#include "tal_image_jpeg_rows.h"
 #include "tuya_error_code.h"
 #include "tal_memory.h"
 #include "tal_log.h"
@@ -100,15 +101,17 @@ static void __scale_buf_free(uint8_t *buf)
 #endif
 }
 
-static void __store_rgb565_row(uint8_t *dst, const uint16_t *row, uint32_t pixels)
+static OPERATE_RET __store_rgb565_row(uint8_t *dst, const uint16_t *row, uint32_t pixels)
 {
 #if defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1)
     if (tkl_system_psram_memcpy(dst, row, pixels * sizeof(uint16_t)) == NULL) {
         PR_ERR("psram rgb565 row copy failed");
+        return OPRT_COM_ERROR;
     }
 #else
     memcpy(dst, row, pixels * sizeof(uint16_t));
 #endif
+    return OPRT_OK;
 }
 
 /**
@@ -155,23 +158,29 @@ static void __scale_nearest_rgb888(const uint8_t *src, uint16_t sw, uint16_t sh,
     }
 }
 
+static OPERATE_RET __nearest_rgb565_row(const uint16_t *src, uint32_t sw, uint8_t *dst, uint32_t dw)
+{
+    uint16_t row[SCALE_ROW_PIXELS];
+    for (uint32_t x0 = 0; x0 < dw; x0 += SCALE_ROW_PIXELS) {
+        uint32_t count = (dw - x0 > SCALE_ROW_PIXELS) ? SCALE_ROW_PIXELS : (dw - x0);
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t dx = x0 + i;
+            uint32_t sx = (uint32_t)dx * sw / dw;
+            row[i] = src[sx];
+        }
+        if (__store_rgb565_row(dst + x0 * 2U, row, count) != OPRT_OK) return OPRT_COM_ERROR;
+    }
+    return OPRT_OK;
+}
+
 static void __scale_nearest_rgb565(const uint8_t *src, uint16_t sw, uint16_t sh,
                                    uint8_t *dst, uint16_t dw, uint16_t dh)
 {
     const uint16_t *s16 = (const uint16_t *)src;
-    uint16_t row[SCALE_ROW_PIXELS];
 
     for (uint32_t dy = 0; dy < dh; dy++) {
         uint32_t sy = (uint32_t)dy * sh / dh;
-        for (uint32_t x0 = 0; x0 < dw; x0 += SCALE_ROW_PIXELS) {
-            uint32_t count = (dw - x0 > SCALE_ROW_PIXELS) ? SCALE_ROW_PIXELS : (dw - x0);
-            for (uint32_t i = 0; i < count; i++) {
-                uint32_t dx = x0 + i;
-                uint32_t sx = (uint32_t)dx * sw / dw;
-                row[i] = s16[sy * sw + sx];
-            }
-            __store_rgb565_row(dst + ((uint32_t)dy * dw + x0) * 2u, row, count);
-        }
+        (void)__nearest_rgb565_row(s16 + sy * sw, sw, dst + dy * dw * 2U, dw);
     }
 }
 
@@ -246,11 +255,47 @@ static void __scale_bilinear_rgb888(const uint8_t *src, uint16_t sw, uint16_t sh
     }
 }
 
+static OPERATE_RET __bilinear_rgb565_row(const uint16_t *top, const uint16_t *bottom, uint32_t fy,
+                                          uint32_t sw, uint8_t *dst, uint32_t dw)
+{
+    uint16_t row[SCALE_ROW_PIXELS];
+    for (uint32_t x0 = 0; x0 < dw; x0 += SCALE_ROW_PIXELS) {
+        uint32_t count = (dw - x0 > SCALE_ROW_PIXELS) ? SCALE_ROW_PIXELS : (dw - x0);
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t dx = x0 + i;
+            uint32_t sx_fp = (dw > 1) ? (uint32_t)((uint64_t)dx * (sw - 1) * SCALE_FP_ONE / (dw - 1)) : 0;
+            uint32_t sx0   = sx_fp >> SCALE_FP_SHIFT;
+            uint32_t sx1   = (sx0 + 1 < sw) ? sx0 + 1 : sx0;
+            uint32_t fx    = sx_fp & (SCALE_FP_ONE - 1);
+
+            uint16_t p00 = top[sx0];
+            uint16_t p01 = top[sx1];
+            uint16_t p10 = bottom[sx0];
+            uint16_t p11 = bottom[sx1];
+
+            uint32_t r = (((p00 >> 11) & 0x1F) * (SCALE_FP_ONE - fx) + ((p01 >> 11) & 0x1F) * fx) >> SCALE_FP_SHIFT;
+            uint32_t g = (((p00 >>  5) & 0x3F) * (SCALE_FP_ONE - fx) + ((p01 >>  5) & 0x3F) * fx) >> SCALE_FP_SHIFT;
+            uint32_t b = ((( p00      ) & 0x1F) * (SCALE_FP_ONE - fx) + (( p01      ) & 0x1F) * fx) >> SCALE_FP_SHIFT;
+
+            uint32_t r2 = (((p10 >> 11) & 0x1F) * (SCALE_FP_ONE - fx) + ((p11 >> 11) & 0x1F) * fx) >> SCALE_FP_SHIFT;
+            uint32_t g2 = (((p10 >>  5) & 0x3F) * (SCALE_FP_ONE - fx) + ((p11 >>  5) & 0x3F) * fx) >> SCALE_FP_SHIFT;
+            uint32_t b2 = ((( p10      ) & 0x1F) * (SCALE_FP_ONE - fx) + (( p11      ) & 0x1F) * fx) >> SCALE_FP_SHIFT;
+
+            uint32_t ro = (r * (SCALE_FP_ONE - fy) + r2 * fy) >> SCALE_FP_SHIFT;
+            uint32_t go = (g * (SCALE_FP_ONE - fy) + g2 * fy) >> SCALE_FP_SHIFT;
+            uint32_t bo = (b * (SCALE_FP_ONE - fy) + b2 * fy) >> SCALE_FP_SHIFT;
+
+            row[i] = (uint16_t)((ro << 11) | (go << 5) | bo);
+        }
+        if (__store_rgb565_row(dst + x0 * 2U, row, count) != OPRT_OK) return OPRT_COM_ERROR;
+    }
+    return OPRT_OK;
+}
+
 static void __scale_bilinear_rgb565(const uint8_t *src, uint16_t sw, uint16_t sh,
                                     uint8_t *dst, uint16_t dw, uint16_t dh)
 {
     const uint16_t *s16 = (const uint16_t *)src;
-    uint16_t row[SCALE_ROW_PIXELS];
 
     for (uint32_t dy = 0; dy < dh; dy++) {
         uint32_t sy_fp = (dh > 1) ? (uint32_t)((uint64_t)dy * (sh - 1) * SCALE_FP_ONE / (dh - 1)) : 0;
@@ -258,36 +303,7 @@ static void __scale_bilinear_rgb565(const uint8_t *src, uint16_t sw, uint16_t sh
         uint32_t sy1   = (sy0 + 1 < sh) ? sy0 + 1 : sy0;
         uint32_t fy    = sy_fp & (SCALE_FP_ONE - 1);
 
-        for (uint32_t x0 = 0; x0 < dw; x0 += SCALE_ROW_PIXELS) {
-            uint32_t count = (dw - x0 > SCALE_ROW_PIXELS) ? SCALE_ROW_PIXELS : (dw - x0);
-            for (uint32_t i = 0; i < count; i++) {
-                uint32_t dx = x0 + i;
-                uint32_t sx_fp = (dw > 1) ? (uint32_t)((uint64_t)dx * (sw - 1) * SCALE_FP_ONE / (dw - 1)) : 0;
-                uint32_t sx0   = sx_fp >> SCALE_FP_SHIFT;
-                uint32_t sx1   = (sx0 + 1 < sw) ? sx0 + 1 : sx0;
-                uint32_t fx    = sx_fp & (SCALE_FP_ONE - 1);
-
-                uint16_t p00 = s16[sy0 * sw + sx0];
-                uint16_t p01 = s16[sy0 * sw + sx1];
-                uint16_t p10 = s16[sy1 * sw + sx0];
-                uint16_t p11 = s16[sy1 * sw + sx1];
-
-                uint32_t r = (((p00 >> 11) & 0x1F) * (SCALE_FP_ONE - fx) + ((p01 >> 11) & 0x1F) * fx) >> SCALE_FP_SHIFT;
-                uint32_t g = (((p00 >>  5) & 0x3F) * (SCALE_FP_ONE - fx) + ((p01 >>  5) & 0x3F) * fx) >> SCALE_FP_SHIFT;
-                uint32_t b = ((( p00      ) & 0x1F) * (SCALE_FP_ONE - fx) + (( p01      ) & 0x1F) * fx) >> SCALE_FP_SHIFT;
-
-                uint32_t r2 = (((p10 >> 11) & 0x1F) * (SCALE_FP_ONE - fx) + ((p11 >> 11) & 0x1F) * fx) >> SCALE_FP_SHIFT;
-                uint32_t g2 = (((p10 >>  5) & 0x3F) * (SCALE_FP_ONE - fx) + ((p11 >>  5) & 0x3F) * fx) >> SCALE_FP_SHIFT;
-                uint32_t b2 = ((( p10      ) & 0x1F) * (SCALE_FP_ONE - fx) + (( p11      ) & 0x1F) * fx) >> SCALE_FP_SHIFT;
-
-                uint32_t ro = (r * (SCALE_FP_ONE - fy) + r2 * fy) >> SCALE_FP_SHIFT;
-                uint32_t go = (g * (SCALE_FP_ONE - fy) + g2 * fy) >> SCALE_FP_SHIFT;
-                uint32_t bo = (b * (SCALE_FP_ONE - fy) + b2 * fy) >> SCALE_FP_SHIFT;
-
-                row[i] = (uint16_t)((ro << 11) | (go << 5) | bo);
-            }
-            __store_rgb565_row(dst + ((uint32_t)dy * dw + x0) * 2u, row, count);
-        }
+        (void)__bilinear_rgb565_row(s16 + sy0 * sw, s16 + sy1 * sw, fy, sw, dst + dy * dw * 2U, dw);
     }
 }
 
@@ -445,17 +461,53 @@ static OPERATE_RET __resolve_jpeg_out_size(const TAL_IMAGE_JPEG_SCALE_IN_T *in,
     return OPRT_OK;
 }
 
+#if !defined(ENABLE_LIBJPEGTURBO)
+typedef struct {
+    uint32_t sw, sh, dw, dh;
+    uint32_t next_y;
+    uint8_t *dst;
+    bool_t nearest;
+} JPEG_SCALE_ROWS_T;
+
+/* As soon as both source lines are available, emit every destination line
+ * that depends on them. This also covers upscaling and the last image row. */
+static OPERATE_RET __jpeg_scale_row(void *context, uint32_t y, const uint16_t *prev, const uint16_t *row)
+{
+    JPEG_SCALE_ROWS_T *scale = context;
+    while (scale->next_y < scale->dh) {
+        uint32_t dy = scale->next_y;
+        uint8_t *dst = scale->dst + dy * scale->dw * 2U;
+        OPERATE_RET rt;
+        if (scale->nearest) {
+            if (dy * scale->sh / scale->dh > y) break;
+            rt = __nearest_rgb565_row(row, scale->sw, dst, scale->dw);
+        } else {
+            uint32_t sy = scale->dh > 1U ?
+                (uint32_t)((uint64_t)dy * (scale->sh - 1U) * SCALE_FP_ONE / (scale->dh - 1U)) : 0U;
+            uint32_t top = sy >> SCALE_FP_SHIFT;
+            uint32_t fraction = sy & (SCALE_FP_ONE - 1U);
+            if (top + (fraction != 0U) > y) break;
+            rt = __bilinear_rgb565_row(fraction ? prev : row, row, fraction, scale->sw, dst, scale->dw);
+        }
+        if (rt != OPRT_OK) return rt;
+        ++scale->next_y;
+    }
+    return OPRT_OK;
+}
+#endif
+
 /**
  * @brief Common JPEG decode-and-scale path.
  *
- * Decodes the JPEG to a full-resolution raw buffer, then scales to the
- * requested output size. The intermediate buffer is freed before returning.
+ * TJpgDec RGB565 streams rows directly to the scaler. The other paths
+ * use an intermediate decoded image.
  *
  * @param in       JPEG scale input parameters.
  * @param out      Output buffer (allocated internally).
  * @param bpp      Bytes per pixel of the decoded format.
  * @param decode   Function to decode the JPEG to raw pixels.
- * @param scale    Function to scale the raw pixels.
+ * @param fn_nearest  Nearest-neighbor scaler for buffered pixels.
+ * @param fn_bilinear Bilinear scaler for buffered pixels.
  */
 static OPERATE_RET __jpeg_scale(const TAL_IMAGE_JPEG_SCALE_IN_T *in,
                                 TAL_IMAGE_SCALE_OUT_T *out,
@@ -496,6 +548,26 @@ static OPERATE_RET __jpeg_scale(const TAL_IMAGE_JPEG_SCALE_IN_T *in,
         dec_w = (uint16_t)(dec_w >> 1u);
         dec_h = (uint16_t)(dec_h >> 1u);
     }
+
+#if !defined(ENABLE_LIBJPEGTURBO)
+    if (decode == tal_image_jpeg_decode_rgb565) {
+        if ((uint32_t)out_w * out_h > (UINT32_MAX - SCALE_BUF_HDR_SIZE) / 2U) return OPRT_INVALID_PARM;
+        uint32_t size = (uint32_t)out_w * out_h * 2U;
+        JPEG_SCALE_ROWS_T rows = {
+            .sw = dec_w, .sh = dec_h, .dw = out_w, .dh = out_h,
+            .dst = __scale_buf_alloc(size, TRUE),
+            .nearest = in->method == TAL_IMAGE_SCALE_MTH_NEAREST,
+        };
+        if (!rows.dst) return OPRT_MALLOC_FAILED;
+        rt = tal_image_jpeg_rgb565_rows(in->data, in->size, dec_scale, dec_w, dec_h, __jpeg_scale_row, &rows);
+        if (rt != OPRT_OK || rows.next_y != out_h) {
+            __scale_buf_free(rows.dst);
+            return rt != OPRT_OK ? rt : OPRT_COM_ERROR;
+        }
+        *out = (TAL_IMAGE_SCALE_OUT_T){.buf = rows.dst, .size = size, .width = out_w, .height = out_h};
+        return OPRT_OK;
+    }
+#endif
 
     uint32_t decode_size = (uint32_t)dec_w * dec_h * bpp;
     uint8_t *decode_buf = NULL;
@@ -628,8 +700,8 @@ OPERATE_RET tal_image_gray_scale(const TAL_IMAGE_SCALE_IN_T *in, TAL_IMAGE_SCALE
 /**
  * @brief Decodes a JPEG stream and scales it to RGB565 output.
  *
- * Decodes the full JPEG at its native resolution, then scales to the requested
- * size. A temporary full-resolution buffer is allocated and freed internally.
+ * TJpgDec retains one row of JPEG blocks and one line of RGB565 pixels.
+ * The libjpeg-turbo backend continues to use a decoded image buffer.
  * Output buffer is allocated internally; release with tal_image_scale_buf_free().
  *
  * @param[in]  in   JPEG stream, its size, and target dimensions or ratio.

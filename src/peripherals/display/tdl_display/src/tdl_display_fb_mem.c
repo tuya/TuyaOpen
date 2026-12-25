@@ -12,12 +12,26 @@
 
 #include "tdl_display_manage.h"
 #include "tkl_memory.h"
+#if defined(ENABLE_DMA2D) && ENABLE_DMA2D
+#include "tal_dma2d.h"
+#endif
 
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
 
-#define TDL_DISP_DRAW_BUF_ALIGN 64U
+/* LCD transfers and DMA2D may impose different base address requirements. */
+#if defined(DISPLAY_FB_ADDR_ALIGN) && (!defined(DMA2D_DST_ADDR_ALIGN) || DISPLAY_FB_ADDR_ALIGN > DMA2D_DST_ADDR_ALIGN)
+#define TDL_DISP_DRAW_BUF_ALIGN DISPLAY_FB_ADDR_ALIGN
+#elif defined(DMA2D_DST_ADDR_ALIGN)
+#define TDL_DISP_DRAW_BUF_ALIGN DMA2D_DST_ADDR_ALIGN
+#else
+#define TDL_DISP_DRAW_BUF_ALIGN 64U /* Legacy platforms without alignment information. */
+#endif
+
+#if TDL_DISP_DRAW_BUF_ALIGN < 1 || (TDL_DISP_DRAW_BUF_ALIGN & (TDL_DISP_DRAW_BUF_ALIGN - 1)) != 0
+#error "Display framebuffer alignment must be a power of two"
+#endif
 
 #if (defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)) || \
     (defined(ENABLE_PSRAM) && (ENABLE_PSRAM == 1))
@@ -70,7 +84,7 @@ TDL_DISP_FRAME_BUFF_T *tdl_disp_create_frame_buff(DISP_FB_RAM_TP_E type, uint32_
         fb_type = DISP_FB_TP_SRAM;
     }
 
-    frame = frame_alloc + TDL_DISP_DRAW_BUF_ALIGN - 1U;
+    frame = frame_alloc + (TDL_DISP_DRAW_BUF_ALIGN - 1U);
     frame = (uint8_t *)((uintptr_t)frame & ~(uintptr_t)(TDL_DISP_DRAW_BUF_ALIGN - 1U));
 
     if (fb_type == DISP_FB_TP_PSRAM) {

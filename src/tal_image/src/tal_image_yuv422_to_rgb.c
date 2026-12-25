@@ -14,6 +14,7 @@
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
 #include "tal_dma2d.h"
 #endif
+#include "tkl_memory.h"
 
 #include "tal_image_yuv422_to_rgb.h"
 
@@ -38,24 +39,12 @@ static TAL_DMA2D_HANDLE_T sg_disp_dma2d_hdl = NULL;
 ***********************function define**********************
 ***********************************************************/
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
-/**
- * @brief Hardware-accelerated conversion from YUV422 to RGB565 using DMA2D.
- *
- * @param conv_cfg Pointer to the conversion configuration structure.
- * @return OPERATE_RET Operation result code.
- */
-static OPERATE_RET __dma2d_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *conv_cfg)
+static OPERATE_RET __dma2d_convert_yuv422(TAL_IMAGE_YUV422_TO_RGB_T *conv_cfg, bool rgb565,
+                                         uint16_t left, uint16_t top, uint16_t dst_pitch)
 {
     OPERATE_RET rt = OPRT_OK;
     TKL_DMA2D_FRAME_INFO_T in_frame = {0};
     TKL_DMA2D_FRAME_INFO_T out_frame = {0};
-
-    if (conv_cfg == NULL || conv_cfg->in_buf == NULL || conv_cfg->out_buf == NULL) {
-        return OPRT_INVALID_PARM;
-    }
-
-    memset(&in_frame, 0x00, sizeof(TKL_DMA2D_FRAME_INFO_T));
-    memset(&out_frame, 0x00, sizeof(TKL_DMA2D_FRAME_INFO_T));
 
     if (NULL == sg_disp_dma2d_hdl) {
         TUYA_CALL_ERR_RETURN(tal_dma2d_init(&sg_disp_dma2d_hdl));
@@ -65,9 +54,11 @@ static OPERATE_RET __dma2d_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *c
     in_frame.width  = conv_cfg->in_width;
     in_frame.height = conv_cfg->in_height;
     in_frame.pbuf   = conv_cfg->in_buf;
+    in_frame.axis.x_axis = left;
+    in_frame.axis.y_axis = top;
 
-    out_frame.type  = TUYA_FRAME_FMT_RGB565;
-    out_frame.width  = conv_cfg->out_width;
+    out_frame.type  = rgb565 ? TUYA_FRAME_FMT_RGB565 : TUYA_FRAME_FMT_RGB888;
+    out_frame.width  = dst_pitch;
     out_frame.height = conv_cfg->out_height;
     out_frame.pbuf   = conv_cfg->out_buf;
 
@@ -75,61 +66,14 @@ static OPERATE_RET __dma2d_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *c
     in_frame.height_cp =  (conv_cfg->in_height <= conv_cfg->out_height) ? conv_cfg->in_height : conv_cfg->out_height;
 
 #if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
-    TUYA_CALL_ERR_RETURN(tal_dma2d_convert_yuv422(sg_disp_dma2d_hdl, &in_frame, &out_frame, conv_cfg->in_order));
+    rt = tal_dma2d_convert_yuv422(sg_disp_dma2d_hdl, &in_frame, &out_frame, conv_cfg->in_order);
 #else
-    TUYA_CALL_ERR_RETURN(tal_dma2d_convert(sg_disp_dma2d_hdl, &in_frame, &out_frame));
+    rt = tal_dma2d_convert(sg_disp_dma2d_hdl, &in_frame, &out_frame);
 #endif
-
-    TUYA_CALL_ERR_RETURN(tal_dma2d_wait_finish(sg_disp_dma2d_hdl, TAL_IMAGE_DMA2D_TIMEOUT_MS));
-
-    return rt;
-}
-
-/**
- * @brief Hardware-accelerated conversion from YUV422 to RGB888 using DMA2D.
- *
- * @param conv_cfg Pointer to the conversion configuration structure.
- * @return OPERATE_RET Operation result code.
- */
-static OPERATE_RET __dma2d_convert_yuv422_to_rgb888(TAL_IMAGE_YUV422_TO_RGB_T *conv_cfg)
-{
-    OPERATE_RET rt = OPRT_OK;
-    TKL_DMA2D_FRAME_INFO_T in_frame = {0};
-    TKL_DMA2D_FRAME_INFO_T out_frame = {0};
-
-    if (conv_cfg == NULL || conv_cfg->in_buf == NULL || conv_cfg->out_buf == NULL) {
-        return OPRT_INVALID_PARM;
+    if (rt != OPRT_OK) {
+        return rt;
     }
-
-    memset(&in_frame, 0x00, sizeof(TKL_DMA2D_FRAME_INFO_T));
-    memset(&out_frame, 0x00, sizeof(TKL_DMA2D_FRAME_INFO_T));
-
-    if (NULL == sg_disp_dma2d_hdl) {
-        TUYA_CALL_ERR_RETURN(tal_dma2d_init(&sg_disp_dma2d_hdl));
-    }
-
-    in_frame.type  = TUYA_FRAME_FMT_YUV422;
-    in_frame.width  = conv_cfg->in_width;
-    in_frame.height = conv_cfg->in_height;
-    in_frame.pbuf   = conv_cfg->in_buf;
-
-    out_frame.type  = TUYA_FRAME_FMT_RGB888;
-    out_frame.width  = conv_cfg->out_width;
-    out_frame.height = conv_cfg->out_height;
-    out_frame.pbuf   = conv_cfg->out_buf;
-
-    in_frame.width_cp  =  (conv_cfg->in_width <= conv_cfg->out_width) ? conv_cfg->in_width : conv_cfg->out_width;
-    in_frame.height_cp =  (conv_cfg->in_height <= conv_cfg->out_height) ? conv_cfg->in_height : conv_cfg->out_height;
-
-#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
-    TUYA_CALL_ERR_RETURN(tal_dma2d_convert_yuv422(sg_disp_dma2d_hdl, &in_frame, &out_frame, conv_cfg->in_order));
-#else
-    TUYA_CALL_ERR_RETURN(tal_dma2d_convert(sg_disp_dma2d_hdl, &in_frame, &out_frame));
-#endif
-
-    TUYA_CALL_ERR_RETURN(tal_dma2d_wait_finish(sg_disp_dma2d_hdl, TAL_IMAGE_DMA2D_TIMEOUT_MS));
-
-    return rt;
+    return tal_dma2d_wait_finish(sg_disp_dma2d_hdl, TAL_IMAGE_DMA2D_TIMEOUT_MS);
 }
 #endif
 
@@ -298,6 +242,86 @@ static OPERATE_RET __sw_convert_yuv422_to_rgb888(TAL_IMAGE_YUV422_TO_RGB_T *conv
     return OPRT_OK;
 }
 
+#if defined(TKL_SYSTEM_PSRAM_ALIGNMENT)
+/* A rejected layout may reside in memory that requires word accesses.
+ * Keep pixel operations local and let the platform handle buffer access. */
+static OPERATE_RET __convert_buffered(TAL_IMAGE_YUV422_TO_RGB_T *cfg, bool rgb565, uint32_t dst_stride)
+{
+    enum { CHUNK = 32 };
+    uint16_t input[CHUNK], output[CHUNK * 3 / 2];
+    unsigned width = cfg->in_width < cfg->out_width ? cfg->in_width : cfg->out_width;
+    unsigned height = cfg->in_height < cfg->out_height ? cfg->in_height : cfg->out_height;
+    unsigned bpp = rgb565 ? 2U : 3U;
+    TAL_IMAGE_YUV422_TO_RGB_T part = *cfg;
+
+    if ((cfg->in_width & 1U) != 0U) {
+        return OPRT_INVALID_PARM;
+    }
+    part.in_buf = (uint8_t *)input;
+    part.out_buf = (uint8_t *)output;
+    part.in_height = part.out_height = 1;
+    for (unsigned y = 0; y < height; y++) {
+        for (unsigned x = 0; x < width; x += CHUNK) {
+            unsigned n = width - x < CHUNK ? width - x : CHUNK;
+            part.in_width = (n + 1U) & ~1U;
+            part.out_width = n;
+            if (!tkl_system_memcpy(input, cfg->in_buf + (y * cfg->in_width + x) * 2U, part.in_width * 2U)) {
+                return OPRT_COM_ERROR;
+            }
+            OPERATE_RET rt = rgb565 ? __sw_convert_yuv422_to_rgb565(&part) : __sw_convert_yuv422_to_rgb888(&part);
+            if (rt != OPRT_OK) {
+                return rt;
+            }
+            if (!tkl_system_memcpy(cfg->out_buf + y * dst_stride + x * bpp, output, n * bpp)) {
+                return OPRT_COM_ERROR;
+            }
+        }
+    }
+    return OPRT_OK;
+}
+#endif
+
+OPERATE_RET tal_image_convert_yuv422_region_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *cfg, uint16_t left,
+                                                      uint16_t top, uint32_t dst_stride)
+{
+    if (!cfg || !cfg->in_buf || !cfg->out_buf || !cfg->out_width || !cfg->out_height ||
+        ((left | cfg->in_width | cfg->out_width | dst_stride) & 1U) ||
+        left + cfg->out_width > cfg->in_width || top + cfg->out_height > cfg->in_height ||
+        dst_stride < cfg->out_width * 2U || dst_stride / 2U > UINT16_MAX ||
+        dst_stride > UINT32_MAX / cfg->out_height || cfg->in_width * 2U > UINT32_MAX / cfg->in_height ||
+        (cfg->in_order != TUYA_YUV422_UYVY && cfg->in_order != TUYA_YUV422_YUYV)) {
+        return OPRT_INVALID_PARM;
+    }
+#if defined(ENABLE_DMA2D) && ENABLE_DMA2D
+#if !defined(TKL_DMA2D_HAS_CONVERT_YUV422)
+    if (cfg->in_order == TUYA_YUV422_YUYV)
+#endif
+    {
+        OPERATE_RET rt = __dma2d_convert_yuv422(cfg, true, left, top, dst_stride / 2U);
+        if (rt != OPRT_NOT_SUPPORTED) {
+            return rt;
+        }
+    }
+#endif
+    TAL_IMAGE_YUV422_TO_RGB_T part = *cfg;
+    part.in_buf += ((uint32_t)top * cfg->in_width + left) * 2U;
+#if defined(TKL_SYSTEM_PSRAM_ALIGNMENT)
+    return __convert_buffered(&part, true, dst_stride);
+#else
+    part.in_height = part.out_height = 1;
+    part.in_width = part.out_width;
+    for (uint32_t y = 0; y < cfg->out_height; ++y) {
+        part.in_buf = cfg->in_buf + ((top + y) * cfg->in_width + left) * 2U;
+        part.out_buf = cfg->out_buf + y * dst_stride;
+        OPERATE_RET rt = __sw_convert_yuv422_to_rgb565(&part);
+        if (rt != OPRT_OK) {
+            return rt;
+        }
+    }
+    return OPRT_OK;
+#endif
+}
+
 /**
  * @brief Convert YUV422 to RGB565 format
  * @param conv_cfg Conversion configuration structure
@@ -313,13 +337,17 @@ OPERATE_RET tal_image_convert_yuv422_to_rgb565(TAL_IMAGE_YUV422_TO_RGB_T *conv_c
     }
 
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
-#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
-    return __dma2d_convert_yuv422_to_rgb565(conv_cfg);
-#else
-    /* Platforms without explicit order support only accelerate YUYV. */
-    if (conv_cfg->in_order == TUYA_YUV422_YUYV) {
-        return __dma2d_convert_yuv422_to_rgb565(conv_cfg);
+#if !defined(TKL_DMA2D_HAS_CONVERT_YUV422)
+    if (conv_cfg->in_order != TUYA_YUV422_YUYV) {
+        return __sw_convert_yuv422_to_rgb565(conv_cfg);
     }
+#endif
+    OPERATE_RET rt = __dma2d_convert_yuv422(conv_cfg, true, 0, 0, conv_cfg->out_width);
+    if (rt != OPRT_NOT_SUPPORTED) {
+        return rt;
+    }
+#if defined(TKL_SYSTEM_PSRAM_ALIGNMENT)
+    return __convert_buffered(conv_cfg, true, conv_cfg->out_width * 2U);
 #endif
 #endif
     return __sw_convert_yuv422_to_rgb565(conv_cfg);
@@ -341,13 +369,17 @@ OPERATE_RET tal_image_convert_yuv422_to_rgb888(TAL_IMAGE_YUV422_TO_RGB_T *conv_c
     }
 
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
-#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
-    return __dma2d_convert_yuv422_to_rgb888(conv_cfg);
-#else
-    /* Platforms without explicit order support only accelerate YUYV. */
-    if (conv_cfg->in_order == TUYA_YUV422_YUYV) {
-        return __dma2d_convert_yuv422_to_rgb888(conv_cfg);
+#if !defined(TKL_DMA2D_HAS_CONVERT_YUV422)
+    if (conv_cfg->in_order != TUYA_YUV422_YUYV) {
+        return __sw_convert_yuv422_to_rgb888(conv_cfg);
     }
+#endif
+    OPERATE_RET rt = __dma2d_convert_yuv422(conv_cfg, false, 0, 0, conv_cfg->out_width);
+    if (rt != OPRT_NOT_SUPPORTED) {
+        return rt;
+    }
+#if defined(TKL_SYSTEM_PSRAM_ALIGNMENT)
+    return __convert_buffered(conv_cfg, false, conv_cfg->out_width * 3U);
 #endif
 #endif
     return __sw_convert_yuv422_to_rgb888(conv_cfg);

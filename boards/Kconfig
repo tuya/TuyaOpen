@@ -180,3 +180,20 @@ endif
 # <new-board-kconfig: This line cannot be deleted or modified>
 
 endchoice
+
+# Platform TKL_Kconfig defaults take precedence over these fallbacks.
+if ENABLE_DMA2D
+config DMA2D_DST_ADDR_ALIGN
+    int
+    default 4
+    help
+        Required byte alignment of the first destination pixel, including
+        any crop offset. Platforms specify a power of two.
+
+config DMA2D_DST_STRIDE_ALIGN
+    int
+    default 4
+    help
+        Required byte alignment of the distance between destination rows.
+        Platforms specify a power of two. Keep the visible width separate.
+endif

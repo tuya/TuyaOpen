@@ -15,21 +15,37 @@
 #include "tal_dma2d.h"
 #include "tal_image_yuv422_to_rgb.h"
 
-#define FRAME_WIDTH       48U
+/* Round RGB565 rows to whole aligned pixels before sizing shared storage. */
+#define ROUND_PITCH(n)    (((n) + DMA2D_DST_STRIDE_ALIGN - 1U) & ~(DMA2D_DST_STRIDE_ALIGN - 1U))
+#define FRAME_WIDTH       (ROUND_PITCH(48U * 2U) / 2U)
 #define FRAME_HEIGHT      32U
 #define BLOCK_X           8U
 #define BLOCK_Y           4U
-#define BLOCK_WIDTH       16U
+#define BLOCK_WIDTH       24U
 #define BLOCK_HEIGHT      8U
 #define WAIT_TIMEOUT_MS   2000U
 
 #define RGB565_BYTES      (FRAME_WIDTH * FRAME_HEIGHT * 2U)
 #define RGB888_BYTES      (FRAME_WIDTH * FRAME_HEIGHT * 3U)
 
+/* Keep the visible block width independent of the destination pitch.
+ * The full-frame tests share the same storage and use 16-bit CPU accesses. */
+#define DST_ALIGN       ((DMA2D_DST_ADDR_ALIGN < 2U) ? 2U : DMA2D_DST_ADDR_ALIGN)
+#define BLOCK_ROW_BYTES (BLOCK_WIDTH * 2U)
+#define BLOCK_STRIDE    ROUND_PITCH(BLOCK_ROW_BYTES)
+/* For 3-byte pixels a power-of-two byte alignment also divides the pixel pitch. */
+#define RGB888_PITCH    ROUND_PITCH(FRAME_WIDTH)
+#define RGB888_STRIDE   (RGB888_PITCH * 3U)
+#define BLOCK_PITCH     (BLOCK_STRIDE / 2U)
+_Static_assert(BLOCK_STRIDE * BLOCK_HEIGHT <= RGB565_BYTES, "Block exceeds destination buffer");
+
+/* Retain the result for targets without a serial console. */
+static volatile uint32_t sg_selftest_passed;
+
 static uint8_t sg_rgb565_src[RGB565_BYTES] __attribute__((aligned(32)));
-static uint8_t sg_rgb565_dst[RGB565_BYTES] __attribute__((aligned(32)));
+static uint8_t sg_rgb565_dst[RGB565_BYTES] __attribute__((aligned(DST_ALIGN)));
 static uint8_t sg_rgb888_src[RGB888_BYTES] __attribute__((aligned(32)));
-static uint8_t sg_rgb888_dst[RGB888_BYTES] __attribute__((aligned(32)));
+static uint8_t sg_rgb888_dst[RGB888_STRIDE * FRAME_HEIGHT] __attribute__((aligned(DST_ALIGN)));
 static uint8_t sg_yuv422_src[RGB565_BYTES] __attribute__((aligned(32)));
 static uint8_t sg_rgb565_ref[RGB565_BYTES] __attribute__((aligned(32)));
 
@@ -152,8 +168,8 @@ static bool __test_memcpy_block(TAL_DMA2D_HANDLE_T handle)
 
     dst.type = TUYA_FRAME_FMT_RGB565;
     dst.pbuf = sg_rgb565_dst;
-    dst.width = FRAME_WIDTH;
-    dst.height = FRAME_HEIGHT;
+    dst.width = BLOCK_PITCH;
+    dst.height = BLOCK_HEIGHT;
     dst.width_cp = BLOCK_WIDTH;
     dst.height_cp = BLOCK_HEIGHT;
 
@@ -169,7 +185,7 @@ static bool __test_memcpy_block(TAL_DMA2D_HANDLE_T handle)
     for (uint32_t y = 0U; y < BLOCK_HEIGHT; y++) {
         for (uint32_t x = 0U; x < BLOCK_WIDTH; x++) {
             uint16_t expected = src_pixels[(BLOCK_Y + y) * FRAME_WIDTH + BLOCK_X + x];
-            uint16_t actual = dst_pixels[y * FRAME_WIDTH + x];
+            uint16_t actual = dst_pixels[y * BLOCK_PITCH + x];
 
             if (actual != expected) {
                 PR_ERR("rgb565 block copy: mismatch at (%u,%u), 0x%04X != 0x%04X",
@@ -179,18 +195,30 @@ static bool __test_memcpy_block(TAL_DMA2D_HANDLE_T handle)
         }
     }
 
-    for (uint32_t y = 0U; y < FRAME_HEIGHT; y++) {
-        for (uint32_t x = 0U; x < FRAME_WIDTH; x++) {
-            if (x < BLOCK_WIDTH && y < BLOCK_HEIGHT) {
-                continue;
-            }
-            if (dst_pixels[y * FRAME_WIDTH + x] != 0xA5A5U) {
-                PR_ERR("rgb565 block copy: wrote outside block at (%u,%u)", x, y);
+    /* Check the padding of every row and all bytes beyond the final row. */
+    for (uint32_t i = 0U; i < RGB565_BYTES; i++) {
+        if (i < BLOCK_STRIDE * BLOCK_HEIGHT && i % BLOCK_STRIDE < BLOCK_ROW_BYTES) {
+            continue;
+        }
+        if (sg_rgb565_dst[i] != 0xA5U) {
+            PR_ERR("rgb565 block copy: wrote outside block at byte %u", (unsigned)i);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool __rgb888_padding_ok(void)
+{
+    for (uint32_t y = 0; y < FRAME_HEIGHT; ++y) {
+        for (uint32_t x = FRAME_WIDTH * 3U; x < RGB888_STRIDE; ++x) {
+            if (sg_rgb888_dst[y * RGB888_STRIDE + x] != 0xA5U) {
+                PR_ERR("RGB888 row %u padding overwritten", (unsigned)y);
                 return false;
             }
         }
     }
-
     return true;
 }
 
@@ -202,7 +230,7 @@ static bool __test_rgb565_to_rgb888(TAL_DMA2D_HANDLE_T handle)
     OPERATE_RET rt;
 
     __fill_rgb565(sg_rgb565_src);
-    memset(sg_rgb888_dst, 0, sizeof(sg_rgb888_dst));
+    memset(sg_rgb888_dst, 0xA5, sizeof(sg_rgb888_dst));
 
     src.type = TUYA_FRAME_FMT_RGB565;
     src.pbuf = sg_rgb565_src;
@@ -211,7 +239,7 @@ static bool __test_rgb565_to_rgb888(TAL_DMA2D_HANDLE_T handle)
 
     dst.type = TUYA_FRAME_FMT_RGB888;
     dst.pbuf = sg_rgb888_dst;
-    dst.width = FRAME_WIDTH;
+    dst.width = RGB888_PITCH;
     dst.height = FRAME_HEIGHT;
 
     rt = tal_dma2d_convert(handle, &src, &dst);
@@ -233,7 +261,7 @@ static bool __test_rgb565_to_rgb888(TAL_DMA2D_HANDLE_T handle)
             (uint8_t)((g6 << 2) | (g6 >> 4)),
             (uint8_t)((b5 << 3) | (b5 >> 2)),
         };
-        const uint8_t *actual = &sg_rgb888_dst[i * 3U];
+        const uint8_t *actual = &sg_rgb888_dst[(i / FRAME_WIDTH) * RGB888_STRIDE + (i % FRAME_WIDTH) * 3U];
 
         for (uint32_t c = 0U; c < 3U; c++) {
             int diff = (int)actual[c] - (int)expected[c];
@@ -249,6 +277,40 @@ static bool __test_rgb565_to_rgb888(TAL_DMA2D_HANDLE_T handle)
         }
     }
 
+    return __rgb888_padding_ok();
+}
+
+static bool __test_rgb888_to_rgb565(TAL_DMA2D_HANDLE_T handle)
+{
+    TKL_DMA2D_FRAME_INFO_T src = {
+        .type = TUYA_FRAME_FMT_RGB888, .pbuf = sg_rgb888_src, .width = FRAME_WIDTH, .height = FRAME_HEIGHT,
+    };
+    TKL_DMA2D_FRAME_INFO_T dst = {
+        .type = TUYA_FRAME_FMT_RGB565, .pbuf = sg_rgb565_dst, .width = FRAME_WIDTH, .height = FRAME_HEIGHT,
+    };
+    const uint16_t *pixels = (const uint16_t *)sg_rgb565_dst;
+
+    /* Independent R,G,B input catches swapped channels even if both
+     * directions of a round-trip were to make the same mistake. */
+    __fill_rgb888(sg_rgb888_src);
+    memset(sg_rgb565_dst, 0, sizeof(sg_rgb565_dst));
+    OPERATE_RET rt = tal_dma2d_convert(handle, &src, &dst);
+    if (rt != OPRT_OK) {
+        PR_ERR("rgb888->rgb565: start failed, rt=%d", rt);
+        return false;
+    }
+    if (!__wait_finish(handle, "rgb888->rgb565")) {
+        return false;
+    }
+
+    for (uint32_t i = 0U; i < FRAME_WIDTH * FRAME_HEIGHT; i++) {
+        const uint8_t *rgb = &sg_rgb888_src[i * 3U];
+        uint16_t expected = __pack_rgb565(rgb[0], rgb[1], rgb[2]);
+        if (pixels[i] != expected) {
+            PR_ERR("rgb888->rgb565: pixel %u is %04x, expected %04x", i, pixels[i], expected);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -259,7 +321,7 @@ static bool __test_rgb888_memcpy(TAL_DMA2D_HANDLE_T handle)
     OPERATE_RET rt;
 
     __fill_rgb888(sg_rgb888_src);
-    memset(sg_rgb888_dst, 0, sizeof(sg_rgb888_dst));
+    memset(sg_rgb888_dst, 0xA5, sizeof(sg_rgb888_dst));
 
     src.type = TUYA_FRAME_FMT_RGB888;
     src.pbuf = sg_rgb888_src;
@@ -268,7 +330,7 @@ static bool __test_rgb888_memcpy(TAL_DMA2D_HANDLE_T handle)
 
     dst.type = TUYA_FRAME_FMT_RGB888;
     dst.pbuf = sg_rgb888_dst;
-    dst.width = FRAME_WIDTH;
+    dst.width = RGB888_PITCH;
     dst.height = FRAME_HEIGHT;
 
     rt = tal_dma2d_convert(handle, &src, &dst);
@@ -280,12 +342,15 @@ static bool __test_rgb888_memcpy(TAL_DMA2D_HANDLE_T handle)
         return false;
     }
 
-    if (memcmp(sg_rgb888_src, sg_rgb888_dst, sizeof(sg_rgb888_dst)) != 0) {
-        PR_ERR("rgb888 memcpy: data mismatch");
-        return false;
+    for (uint32_t y = 0; y < FRAME_HEIGHT; ++y) {
+        if (memcmp(sg_rgb888_src + y * FRAME_WIDTH * 3U, sg_rgb888_dst + y * RGB888_STRIDE,
+                   FRAME_WIDTH * 3U) != 0) {
+            PR_ERR("rgb888 memcpy: row %u mismatch", (unsigned)y);
+            return false;
+        }
     }
 
-    return true;
+    return __rgb888_padding_ok();
 }
 static bool __test_uyvy_to_rgb565(TAL_DMA2D_HANDLE_T handle)
 {
@@ -435,7 +500,7 @@ static bool __test_multi_handle(void)
 static void __run_selftest(void)
 {
     TAL_DMA2D_HANDLE_T handle = NULL;
-    const uint32_t total = 6U;
+    const uint32_t total = 7U;
     uint32_t passed = 0U;
     OPERATE_RET rt;
 
@@ -475,11 +540,17 @@ static void __run_selftest(void)
         PR_NOTICE("PASS multiple handles share hardware");
     }
 
+    if (__test_rgb888_to_rgb565(handle)) {
+        passed++;
+        PR_NOTICE("PASS rgb888 -> rgb565");
+    }
+
     rt = tal_dma2d_deinit(handle);
     if (rt != OPRT_OK) {
         PR_ERR("tal_dma2d_deinit failed, rt=%d", rt);
     }
 
+    sg_selftest_passed = passed;
     PR_NOTICE("DMA2D selftest: %u/%u passed", passed, total);
 }
 

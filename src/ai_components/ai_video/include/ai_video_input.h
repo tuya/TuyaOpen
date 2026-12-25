@@ -73,6 +73,8 @@ OPERATE_RET ai_video_photo_acquire(TDL_CAMERA_FRAME_HANDLE_T photo, AI_VIDEO_IMA
 @return OPERATE_RET Operation result
 */
 OPERATE_RET ai_video_get_jpeg_frame(AI_VIDEO_IMAGE_T *image);
+/* Apply the transform to the full image before encoding. Same ownership as ai_video_get_jpeg_frame. */
+OPERATE_RET ai_video_get_jpeg_frame_ex(AI_VIDEO_IMAGE_T *image, TDL_CAMERA_PHOTO_TRANSFORM_E transform);
 
 /**
 @brief Release an image obtained from ai_video_photo_acquire/ai_video_get_jpeg_frame

@@ -67,18 +67,28 @@ def main():
             assert cpu.reg_read(UC_ARM_REG_PC) == 0x8000, 'instruction budget exhausted'
             result = cpu.reg_read(UC_ARM_REG_R0)
             assert result == 0, f'C test failed at line {result}'
-            lengths = cpu.mem_read(symbols['jpeg_lengths'], 12)
+            lengths = cpu.mem_read(symbols['jpeg_lengths'], 20)
             encoded = []
-            for index in range(3):
+            for index in range(5):
                 length = int.from_bytes(lengths[index * 4:index * 4 + 4], 'little')
                 data = bytes(cpu.mem_read(symbols['jpeg_result'] + index * 65536, length))
                 image = Image.open(io.BytesIO(data)).convert('RGB')
+                if index >= 3:
+                    w, h = image.size
+                    assert (w, h) == ((320, 240) if index == 3 else (240, 320))
+                    expected = (90, 40, 190, 140) if index == 3 else (140, 40, 190, 90)
+                    corners = [(8, 8), (w - 9, 8), (8, h - 9), (w - 9, h - 9)]
+                    yuv = image.convert('YCbCr')
+                    for point, luma in zip(corners, expected):
+                        pixel = yuv.getpixel(point)
+                        assert all(abs(a - b) <= 5 for a, b in zip(pixel, (luma, 110, 145))), (point, pixel)
+                    continue
                 assert image.size == ((320, 240) if index == 2 else (18, 9))
                 pixel = image.getpixel((image.width - 1, image.height - 1))
                 assert all(abs(a - b) <= 5 for a, b in zip(pixel, (173, 79, 15))), pixel
                 encoded.append(data)
             assert encoded[0] == encoded[1], 'UYVY and YUYV colors differ'
-            print(f'PASS: frame boundaries, copy, failure cleanup, JPEG decode (18x9/320x240), byte orders, latest-frame ownership; '
+            print(f'PASS: frame boundaries, copy, failure cleanup, JPEG decode (18x9/320x240), mirror, rotation, byte orders, latest-frame ownership; '
                   f'{accesses[0]} aligned 32-bit PSRAM accesses')
 
 

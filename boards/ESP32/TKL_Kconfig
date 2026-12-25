@@ -59,6 +59,11 @@ config ENABLE_EXT_RAM
     bool
     default n
 
+# LCD PSRAM transfers can require cache-line alignment independently of PPA.
+config DISPLAY_FB_ADDR_ALIGN
+    int
+    default 64
+
 config ENABLE_DMA2D
     bool
     default n

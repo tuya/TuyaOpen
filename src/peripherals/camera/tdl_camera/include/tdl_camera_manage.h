@@ -142,8 +142,15 @@ OPERATE_RET tdl_camera_dev_stop(TDL_CAMERA_HANDLE_T camera_hdl);
  */
 OPERATE_RET tdl_camera_dev_close(TDL_CAMERA_HANDLE_T camera_hdl);
 
+typedef enum {
+    TDL_CAMERA_PHOTO_NORMAL = 0,
+    TDL_CAMERA_PHOTO_MIRROR_X,    /* Reverse each row. */
+    TDL_CAMERA_PHOTO_ROTATE_90_CW /* Swap dimensions. YUV422 requires even source height. */
+} TDL_CAMERA_PHOTO_TRANSFORM_E;
+
 typedef struct {
     uint8_t quality; /* 1..100 */
+    TDL_CAMERA_PHOTO_TRANSFORM_E transform; /* Zero-initialize for native orientation. */
 } TDL_CAMERA_PHOTO_CFG_T;
 
 /* Latest complete YUV frame, no wait for a new frame. Blocking copy/encode.

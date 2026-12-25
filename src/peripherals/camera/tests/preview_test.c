@@ -11,6 +11,30 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(ENABLE_DMA2D) && ENABLE_DMA2D
+#include "tal_dma2d.h"
+
+/* Unicorn has no DMA2D peripheral. Exercise the software fallback on rejection. */
+OPERATE_RET tal_dma2d_init(TAL_DMA2D_HANDLE_T *handle)
+{
+    *handle = (TAL_DMA2D_HANDLE_T)(uintptr_t)1;
+    return OPRT_OK;
+}
+#if defined(TKL_DMA2D_HAS_CONVERT_YUV422)
+OPERATE_RET tal_dma2d_convert_yuv422(TAL_DMA2D_HANDLE_T handle, TKL_DMA2D_FRAME_INFO_T *src,
+                                    TKL_DMA2D_FRAME_INFO_T *dst, TUYA_YUV422_ORDER_E order)
+#else
+OPERATE_RET tal_dma2d_convert(TAL_DMA2D_HANDLE_T handle, TKL_DMA2D_FRAME_INFO_T *src, TKL_DMA2D_FRAME_INFO_T *dst)
+#endif
+{
+    return OPRT_NOT_SUPPORTED;
+}
+OPERATE_RET tal_dma2d_wait_finish(TAL_DMA2D_HANDLE_T handle, uint32_t timeout_ms)
+{
+    return OPRT_COM_ERROR;
+}
+#endif
+
 #define CHECK(x)                                                                                                       \
     do {                                                                                                               \
         if (!(x))                                                                                                      \
@@ -20,7 +44,7 @@ static uint8_t                   heap[128 * 1024] __attribute__((aligned(32)));
 static uint32_t                  heap_used, psram_used;
 static int                       live, fail_alloc, fail_read, fail_find, fail_open, opens, closes, starts, stops,
     flushes;
-static bool                      test_streaming;
+static bool                      test_streaming, fail_write;
 static TDL_CAMERA_CFG_T          opened_cfg;
 static TDL_CAMERA_FRAME_HANDLE_T flushed_frame;
 static char                      selected_name[32];
@@ -74,6 +98,8 @@ void tkl_system_psram_free(void *p)
 }
 void *tkl_system_memcpy(void *dst, const void *src, size_t len)
 {
+    if (fail_write && (uintptr_t)dst >= 0x90000000U)
+        return NULL;
     if (fail_read && (uintptr_t)src >= 0x90000000U)
         return NULL;
     for (size_t i = 0; i < len; ++i) {
@@ -203,6 +229,51 @@ int test_main(void)
                 CHECK(output[y * 9U + x] == (((x + y * 9U / 5U) & 1U) ? 0xFFFF : 0));
             }
         }
+        /* Odd row widths force alternating two-byte offsets in restricted PSRAM. */
+        uint16_t *external = tkl_system_psram_malloc(sizeof(output));
+        uint16_t copy[9 * 5];
+        CHECK(ai_ui_camera_render_rgb565(&video, external, 9, 5) == OPRT_OK);
+        CHECK(tkl_system_memcpy(copy, external, sizeof(copy)) == copy);
+        CHECK(memcmp(copy, output, sizeof(copy)) == 0);
+        /* Compare against a full native conversion with a padded input stride. */
+        uint16_t native[18 * 9], center[10 * 5];
+        uint16_t *cropped = tkl_system_psram_malloc(sizeof(center));
+        for (unsigned y = 0; y < 9; ++y) {
+            for (unsigned x = 0; x < 18; ++x) {
+                packed[y * 44U + x * 2U + (order ? 0 : 1)] = (uint8_t)(20U + x * 6U + y * 12U);
+            }
+        }
+        frame->info.data_len = 0;
+        CHECK(tdl_camera_frame_append(frame, packed, sizeof(packed)) == OPRT_OK);
+        CHECK(ai_ui_camera_render_rgb565(&video, native, 18, 9) == OPRT_OK);
+        CHECK(ai_ui_camera_crop_rgb565(&video, cropped, 10, 5) == OPRT_OK);
+        CHECK(tkl_system_memcpy(center, cropped, sizeof(center)) == center);
+        for (unsigned y = 0; y < 5; ++y) {
+            CHECK(memcmp(center + y * 10, native + (y + 2) * 18 + 4, 10 * sizeof(uint16_t)) == 0);
+        }
+        uint16_t padded[16 * 5];
+        uint16_t *slot = tkl_system_psram_malloc(sizeof(padded));
+        memset(padded, 0xA5, sizeof(padded));
+        CHECK(tkl_system_memcpy(slot, padded, sizeof(padded)) == slot);
+        CHECK(tdl_camera_frame_crop_rgb565(frame, slot, 10, 5, 32) == OPRT_OK);
+        CHECK(tkl_system_memcpy(padded, slot, sizeof(padded)) == padded);
+        for (unsigned y = 0; y < 5; ++y) {
+            CHECK(memcmp(padded + y * 16, center + y * 10, 20) == 0);
+            for (unsigned x = 10; x < 16; ++x) CHECK(padded[y * 16 + x] == 0xA5A5);
+        }
+        CHECK(tdl_camera_frame_crop_rgb565(frame, slot, 10, 5, 18) == OPRT_INVALID_PARM);
+        CHECK(tdl_camera_frame_crop_rgb565(frame, slot, 10, 5, 21) == OPRT_INVALID_PARM);
+        tkl_system_psram_free(slot);
+        CHECK(ai_ui_camera_crop_rgb565(&video, cropped, 20, 5) == OPRT_INVALID_PARM);
+        CHECK(ai_ui_camera_crop_rgb565(&video, cropped, 10, 10) == OPRT_INVALID_PARM);
+        CHECK(ai_ui_camera_crop_rgb565(&video, cropped, 8, 5) == OPRT_INVALID_PARM);
+        fail_write = true;
+        CHECK(ai_ui_camera_crop_rgb565(&video, cropped, 10, 5) == OPRT_COM_ERROR);
+        tkl_system_psram_free(cropped);
+        CHECK(ai_ui_camera_render_rgb565(&video, external, 9, 5) == OPRT_COM_ERROR);
+        fail_write = false;
+        tkl_system_psram_free(external);
+        CHECK(live == before);
         fail_read = 1;
         CHECK(ai_ui_camera_render_rgb565(&video, output, 9, 5) == OPRT_COM_ERROR && live == before);
         fail_read  = 0;

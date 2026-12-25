@@ -862,12 +862,79 @@ OPERATE_RET tdl_camera_post_tdd_frame(TDD_CAMERA_DEV_HANDLE_T tdd_hdl, TDD_CAMER
 typedef struct {
     TDL_CAMERA_FRAME_HANDLE_T yuv;
     TDL_CAMERA_FRAME_HANDLE_T jpeg;
+    TDL_CAMERA_PHOTO_TRANSFORM_E transform;
+    uint8_t *strip;
+    uint32_t strip_start;
 } CAMERA_PHOTO_IO;
+
+enum { PHOTO_STRIP_ROWS = 8 };
+
+/* Reverse packed pairs and exchange only their luma samples, keeping U and V in place. */
+static void __photo_mirror(uint8_t *row, uint32_t len, unsigned luma)
+{
+    for (uint32_t i = luma; i < len; i += 4U) {
+        uint8_t tmp = row[i];
+        row[i] = row[i + 2U];
+        row[i + 2U] = tmp;
+    }
+    for (uint32_t left = 0, right = len - 4U; left < right; left += 4U, right -= 4U) {
+        uint8_t pair[4];
+        memcpy(pair, row + left, 4U);
+        memcpy(row + left, row + right, 4U);
+        memcpy(row + right, pair, 4U);
+    }
+}
+
+/* Read eight source columns at a time. Two neighboring source rows become
+ * one horizontal pair, so average their chroma for the new sampling axis. */
+static OPERATE_RET __photo_rotate_strip(CAMERA_PHOTO_IO *io, uint32_t first)
+{
+    const TDL_CAMERA_FRAME_INFO_T *info = &io->yuv->info;
+    uint32_t count = info->width - first;
+    if (count > PHOTO_STRIP_ROWS) count = PHOTO_STRIP_ROWS;
+    unsigned luma = info->yuv_order == TUYA_YUV422_YUYV ? 0U : 1U;
+    uint8_t rows[2][PHOTO_STRIP_ROWS * 2U];
+    for (uint32_t y = 0; y < info->height; y += 2U) {
+        for (unsigned i = 0; i < 2U; ++i) {
+            uint32_t offset = (info->height - 1U - y - i) * info->stride + first * 2U;
+            OPERATE_RET rt = tdl_camera_frame_read(io->yuv, offset, rows[i], count * 2U);
+            if (rt != OPRT_OK) return rt;
+        }
+        for (uint32_t x = 0; x < count; ++x) {
+            uint8_t *out = io->strip + (x * info->height + y) * 2U;
+            unsigned uv = (x & ~1U) * 2U + (1U - luma);
+            out[luma] = rows[0][x * 2U + luma];
+            out[luma + 2U] = rows[1][x * 2U + luma];
+            out[1U - luma] = (rows[0][uv] + rows[1][uv] + 1U) / 2U;
+            out[3U - luma] = (rows[0][uv + 2U] + rows[1][uv + 2U] + 1U) / 2U;
+        }
+    }
+    io->strip_start = first;
+    return OPRT_OK;
+}
 
 static OPERATE_RET __photo_read(void *arg, uint32_t offset, void *dst, uint32_t len)
 {
     CAMERA_PHOTO_IO *io = arg;
-    return tdl_camera_frame_read(io->yuv, offset, dst, len);
+    const TDL_CAMERA_FRAME_INFO_T *info = &io->yuv->info;
+    if (io->strip != NULL) {
+        uint32_t stride = info->height * 2U;
+        uint32_t row = offset / stride;
+        if (len != stride || offset % stride || row >= info->width) return OPRT_INVALID_PARM;
+        uint32_t first = row - row % PHOTO_STRIP_ROWS;
+        if (io->strip_start != first) {
+            OPERATE_RET rt = __photo_rotate_strip(io, first);
+            if (rt != OPRT_OK) return rt;
+        }
+        memcpy(dst, io->strip + (row - first) * stride, stride);
+        return OPRT_OK;
+    }
+    OPERATE_RET rt = tdl_camera_frame_read(io->yuv, offset, dst, len);
+    if (rt == OPRT_OK && io->transform == TDL_CAMERA_PHOTO_MIRROR_X) {
+        if (len == 0U || len % 4U) return OPRT_INVALID_PARM;
+        __photo_mirror(dst, len, info->yuv_order == TUYA_YUV422_YUYV ? 0U : 1U);
+    }
+    return rt;
 }
 
 static OPERATE_RET __photo_write(void *arg, const void *src, uint32_t len)
@@ -884,7 +951,8 @@ OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_P
         return OPRT_INVALID_PARM;
     }
     *out_photo = NULL;
-    if (camera == NULL || cfg == NULL || cfg->quality == 0U || cfg->quality > 100U) {
+    if (camera == NULL || cfg == NULL || cfg->quality == 0U || cfg->quality > 100U ||
+        (unsigned)cfg->transform > TDL_CAMERA_PHOTO_ROTATE_90_CW) {
         return OPRT_INVALID_PARM;
     }
 #if defined(ENABLE_CAMERA_PHOTO) && ENABLE_CAMERA_PHOTO == 1
@@ -922,11 +990,22 @@ OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_P
     if (rt == OPRT_OK) {
         rt = tdl_camera_frame_create(CAMERA_PHOTO_MAX_BYTES, &io.jpeg);
     }
+    bool rotate = cfg->transform == TDL_CAMERA_PHOTO_ROTATE_90_CW;
+    io.transform = cfg->transform;
+    if (rt == OPRT_OK && rotate) {
+        if ((io.yuv->info.width | io.yuv->info.height) & 1U) {
+            rt = OPRT_INVALID_PARM;
+        } else {
+            io.strip_start = UINT32_MAX;
+            io.strip = tal_malloc(PHOTO_STRIP_ROWS * io.yuv->info.height * 2U);
+            if (io.strip == NULL) rt = OPRT_MALLOC_FAILED;
+        }
+    }
     if (rt == OPRT_OK) {
         TAL_IMAGE_JPEG_ENCODE_T encoder = {
-            .width   = io.yuv->info.width,
-            .height  = io.yuv->info.height,
-            .stride  = io.yuv->info.stride,
+            .width   = rotate ? io.yuv->info.height : io.yuv->info.width,
+            .height  = rotate ? io.yuv->info.width : io.yuv->info.height,
+            .stride  = rotate ? io.yuv->info.height * 2U : io.yuv->info.stride,
             .order   = io.yuv->info.yuv_order,
             .quality = cfg->quality,
             .context = &io,
@@ -939,6 +1018,10 @@ OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_P
         uint32_t len           = io.jpeg->info.data_len;
         uint32_t capacity      = io.jpeg->info.capacity;
         io.jpeg->info          = io.yuv->info;
+        if (rotate) {
+            io.jpeg->info.width = io.yuv->info.height;
+            io.jpeg->info.height = io.yuv->info.width;
+        }
         io.jpeg->info.fmt      = TUYA_FRAME_FMT_JPEG;
         io.jpeg->info.stride   = 0U;
         io.jpeg->info.data_len = len;
@@ -947,6 +1030,7 @@ OPERATE_RET tdl_camera_take_photo(TDL_CAMERA_HANDLE_T camera, const TDL_CAMERA_P
     } else if (io.jpeg != NULL) {
         tdl_camera_frame_release(io.jpeg);
     }
+    if (io.strip != NULL) tal_free(io.strip);
     if (io.yuv != NULL) {
         tdl_camera_frame_release(io.yuv);
     }

@@ -14,6 +14,13 @@
 #include "lv_vendor.h"
 #endif
 
+#if defined(ENABLE_DMA2D) && ENABLE_DMA2D
+#include "tal_dma2d.h"
+#define RGB_ROW_ALIGN DMA2D_DST_ADDR_ALIGN
+#else
+#define RGB_ROW_ALIGN 4U
+#endif
+
 #define CAMERA_WIDTH  PREVIEW_CAMERA_WIDTH
 #define CAMERA_HEIGHT PREVIEW_CAMERA_HEIGHT
 #define OUTPUT_WIDTH  PREVIEW_OUTPUT_WIDTH
@@ -27,7 +34,7 @@ static TDL_DISP_HANDLE_T   sg_display;
 static TDL_DISP_DEV_INFO_T sg_display_info;
 static uint16_t           *sg_front, *sg_back;
 static uint8_t             sg_yuv_row[CAMERA_WIDTH * 2U] __attribute__((aligned(32)));
-static uint16_t            sg_rgb_row[CAMERA_WIDTH] __attribute__((aligned(32)));
+static uint16_t            sg_rgb_row[CAMERA_WIDTH] __attribute__((aligned(RGB_ROW_ALIGN)));
 static SEM_HANDLE          sg_flush_sem;
 static volatile uint32_t   sg_received, sg_submitted, sg_presented, sg_chunks;
 static volatile uint32_t   sg_convert_ms, sg_convert_max_ms, sg_submit_ms, sg_render_ms;

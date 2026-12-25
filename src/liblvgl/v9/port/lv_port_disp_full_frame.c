@@ -10,17 +10,23 @@
 
 #if !defined(ENABLE_LVGL_PARTIAL_FLUSH) || (ENABLE_LVGL_PARTIAL_FLUSH != 1)
 
+#if defined(TKL_SYSTEM_PSRAM_ALIGNMENT)
+#define DISP_BUFFER_COPY tkl_system_memcpy
+#else
+#define DISP_BUFFER_COPY memcpy
+#endif
+
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
 #include "tal_dma2d.h"
 
 static TAL_DMA2D_HANDLE_T sg_lvgl_dma2d_hdl = NULL;
 static bool               sg_dma2d_used     = false; // TRUE only when a format actually needs DMA2D
 
-static void __dma2d_drawbuffer_memcpy_syn(const lv_area_t *area, uint8_t *px_map,
+static OPERATE_RET __dma2d_drawbuffer_memcpy_syn(const lv_area_t *area, uint8_t *px_map,
                                           lv_color_format_t cf, TDL_DISP_FRAME_BUFF_T *fb)
 {
     if (NULL == sg_lvgl_dma2d_hdl) {
-        return;
+        return OPRT_INVALID_PARM;
     }
 
     TKL_DMA2D_FRAME_INFO_T in_frame = {0};
@@ -28,7 +34,7 @@ static void __dma2d_drawbuffer_memcpy_syn(const lv_area_t *area, uint8_t *px_map
 
     if (area == NULL || px_map == NULL || fb == NULL) {
         PR_ERR("Invalid parameter");
-        return;
+        return OPRT_INVALID_PARM;
     }
 
     switch (cf) {
@@ -42,7 +48,7 @@ static void __dma2d_drawbuffer_memcpy_syn(const lv_area_t *area, uint8_t *px_map
             break;
         default:
             PR_ERR("Unsupported color format");
-            return;
+            return OPRT_INVALID_PARM;
     }
 
     in_frame.width         = area->x2 - area->x1 + 1;
@@ -59,16 +65,19 @@ static void __dma2d_drawbuffer_memcpy_syn(const lv_area_t *area, uint8_t *px_map
     out_frame.axis.x_axis  = area->x1;
     out_frame.axis.y_axis  = area->y1;
 
-    tal_dma2d_memcpy(sg_lvgl_dma2d_hdl, &in_frame, &out_frame);
-    tal_dma2d_wait_finish(sg_lvgl_dma2d_hdl, 1000);
+    OPERATE_RET rt = tal_dma2d_memcpy(sg_lvgl_dma2d_hdl, &in_frame, &out_frame);
+    if (rt == OPRT_OK) {
+        return tal_dma2d_wait_finish(sg_lvgl_dma2d_hdl, 1000);
+    }
+    return rt;
 }
 
-static void __dma2d_framebuffer_memcpy_async(TDL_DISP_DEV_INFO_T *dev_info,
+static OPERATE_RET __dma2d_framebuffer_memcpy_async(TDL_DISP_DEV_INFO_T *dev_info,
                                              uint8_t *dst_frame,
                                              uint8_t *src_frame)
 {
     if (NULL == sg_lvgl_dma2d_hdl) {
-        return;
+        return OPRT_INVALID_PARM;
     }
 
     TKL_DMA2D_FRAME_INFO_T in_frame = {0};
@@ -85,7 +94,7 @@ static void __dma2d_framebuffer_memcpy_async(TDL_DISP_DEV_INFO_T *dev_info,
             break;
         default:
             PR_ERR("Unsupported color format");
-            return;
+            return OPRT_INVALID_PARM;
     }
 
     in_frame.width         = dev_info->width;
@@ -104,7 +113,7 @@ static void __dma2d_framebuffer_memcpy_async(TDL_DISP_DEV_INFO_T *dev_info,
     out_frame.width_cp     = 0;
     out_frame.height_cp    = 0;
 
-    tal_dma2d_memcpy(sg_lvgl_dma2d_hdl, &in_frame, &out_frame);
+    return tal_dma2d_memcpy(sg_lvgl_dma2d_hdl, &in_frame, &out_frame);
 }
 #endif /* ENABLE_DMA2D */
 
@@ -113,21 +122,17 @@ static void __dma2d_framebuffer_memcpy_async(TDL_DISP_DEV_INFO_T *dev_info,
  **********************/
 
 static void __disp_framebuffer_memcpy(TDL_DISP_DEV_INFO_T *dev_info,
-                                      TDL_DISP_FRAME_BUFF_T *dst_fb,
                                       uint8_t *dst_frame, uint8_t *src_frame,
                                       uint32_t frame_size)
 {
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
-    __dma2d_framebuffer_memcpy_async(dev_info, dst_frame, src_frame);
-#else
-    if (dst_fb != NULL && dst_fb->type == DISP_FB_TP_PSRAM) {
-        if (tkl_system_psram_memcpy(dst_frame, src_frame, frame_size) == NULL) {
-            PR_ERR("PSRAM framebuffer copy failed");
-        }
-    } else {
-        memcpy(dst_frame, src_frame, frame_size);
+    if (__dma2d_framebuffer_memcpy_async(dev_info, dst_frame, src_frame) != OPRT_NOT_SUPPORTED) {
+        return;
     }
 #endif
+    if (!DISP_BUFFER_COPY(dst_frame, src_frame, frame_size)) {
+        PR_ERR("Display buffer copy failed");
+    }
 }
 
 static void __disp_mono_write_point(uint32_t x, uint32_t y, bool enable,
@@ -198,28 +203,24 @@ static void __disp_fill_display_framebuffer(const lv_area_t *area, uint8_t *px_m
             lv_draw_sw_rgb565_swap(px_map, lv_area_get_width(area) * lv_area_get_height(area));
         }
 #if defined(ENABLE_DMA2D) && (ENABLE_DMA2D == 1)
-        tal_dma2d_wait_finish(sg_lvgl_dma2d_hdl, 1000);
-        __dma2d_drawbuffer_memcpy_syn(area, px_map, cf, fb);
-#else
+        if (tal_dma2d_wait_finish(sg_lvgl_dma2d_hdl, 1000) != OPRT_OK ||
+            __dma2d_drawbuffer_memcpy_syn(area, px_map, cf, fb) != OPRT_NOT_SUPPORTED) {
+            return;
+        }
+#endif
         uint8_t *color_ptr = px_map;
         uint8_t per_pixel_byte = (tdl_disp_get_fmt_bpp(fb->fmt) + 7) / 8;
         int32_t width = lv_area_get_width(area);
 
         offset = (area->y1 * fb->width + area->x1) * per_pixel_byte;
         for (y = area->y1; y <= area->y2 && y < fb->height; y++) {
-            if (fb->type == DISP_FB_TP_PSRAM) {
-                if (tkl_system_psram_memcpy(fb->frame + offset, color_ptr,
-                                            width * per_pixel_byte) == NULL) {
-                    PR_ERR("PSRAM draw buffer copy failed");
-                    break;
-                }
-            } else {
-                memcpy(fb->frame + offset, color_ptr, width * per_pixel_byte);
+            if (!DISP_BUFFER_COPY(fb->frame + offset, color_ptr, width * per_pixel_byte)) {
+                PR_ERR("Display buffer copy failed");
+                break;
             }
             offset += fb->width * per_pixel_byte;
             color_ptr += width * per_pixel_byte;
         }
-#endif
     }
 }
 
@@ -273,7 +274,7 @@ void lv_port_flush_execute(LV_DISP_NODE_T *node, lv_display_t *disp,
 
         TDL_DISP_FRAME_BUFF_T *next_fb = tdl_disp_get_free_fb(node->fb_mag);
         if (next_fb && next_fb != node->disp_fb) {
-            __disp_framebuffer_memcpy(&node->dev_info, next_fb, next_fb->frame,
+            __disp_framebuffer_memcpy(&node->dev_info, next_fb->frame,
                                       node->disp_fb->frame, node->disp_fb->len);
             node->disp_fb = next_fb;
         }
@@ -289,7 +290,7 @@ void lv_port_flush_on_enable(LV_DISP_NODE_T *node)
 
         TDL_DISP_FRAME_BUFF_T *next_fb = tdl_disp_get_free_fb(node->fb_mag);
         if (next_fb && next_fb != node->disp_fb) {
-            __disp_framebuffer_memcpy(&node->dev_info, next_fb, next_fb->frame,
+            __disp_framebuffer_memcpy(&node->dev_info, next_fb->frame,
                                       node->disp_fb->frame, node->disp_fb->len);
             node->disp_fb = next_fb;
         }

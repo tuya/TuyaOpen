@@ -12,6 +12,17 @@
 #include "../../tdd_camera/src/dvp/tdd_camera_dvp.c"
 #include <stdint.h>
 #include <string.h>
+/* Single-threaded harness. */
+OPERATE_RET tal_mutex_lock(MUTEX_HANDLE handle)
+{
+    (void)handle;
+    return OPRT_OK;
+}
+OPERATE_RET tal_mutex_unlock(MUTEX_HANDLE handle)
+{
+    (void)handle;
+    return OPRT_OK;
+}
 OPERATE_RET tal_queue_post(QUEUE_HANDLE queue, void *data, uint32_t timeout)
 {
     (void)queue;
@@ -57,8 +68,8 @@ static int      live;
 static int      fail_after = -1;
 static int      fail_read;
 static int      fail_write;
-uint8_t         jpeg_result[3][65536];
-uint32_t        jpeg_lengths[3];
+uint8_t         jpeg_result[5][65536];
+uint32_t        jpeg_lengths[5];
 static unsigned output_index;
 static void (*during_copy)(void);
 static int                 lifecycle_error;
@@ -334,6 +345,37 @@ int test_main(void)
     };
     output_index = 2;
     CHECK(tal_image_jpeg_encode_yuv422(&full_cfg) == OPRT_OK);
+    /* Four distinct luma quadrants, with the camera's two possible byte orders. */
+    test_device.is_open = test_device.is_streaming = true;
+    test_device.latest = &first_node.tdd_frame;
+    first_node.refs = 1;
+    first_node.buf_len = full->info.capacity;
+    first_node.tdd_frame.frame.data = full->data;
+    first_node.tdd_frame.frame.width = 320;
+    first_node.tdd_frame.frame.height = 240;
+    first_node.tdd_frame.frame.data_len = 320 * 240 * 2;
+    for (unsigned rotate = 0; rotate < 2; ++rotate) {
+        full->info.data_len = 0;
+        test_device.info.yuv_order = rotate ? TUYA_YUV422_YUYV : TUYA_YUV422_UYVY;
+        for (unsigned y = 0; y < 240; ++y) {
+            for (unsigned x = 0; x < 320; ++x) {
+                row[2 * x + (1 - rotate)] = 40 + 50 * (x >= 160) + 100 * (y >= 120);
+                row[2 * x + rotate] = (x & 1) ? 145 : 110;
+            }
+            CHECK(tdl_camera_frame_append(full, row, sizeof(row)) == OPRT_OK);
+        }
+        TDL_CAMERA_PHOTO_CFG_T oriented = {
+            .quality = 90,
+            .transform = rotate ? TDL_CAMERA_PHOTO_ROTATE_90_CW : TDL_CAMERA_PHOTO_MIRROR_X,
+        };
+        CHECK(tdl_camera_take_photo(&test_device, &oriented, &photo) == OPRT_OK);
+        CHECK(photo->info.width == (rotate ? 240 : 320) && photo->info.height == (rotate ? 320 : 240));
+        jpeg_lengths[3 + rotate] = photo->info.data_len;
+        CHECK(photo->info.data_len <= sizeof(jpeg_result[0]));
+        CHECK(tdl_camera_frame_read(photo, 0, jpeg_result[3 + rotate], photo->info.data_len) == OPRT_OK);
+        CHECK(tdl_camera_frame_release(photo) == OPRT_OK);
+    }
+    CHECK(tdl_camera_dev_close(&test_device) == OPRT_OK);
     CHECK(tdl_camera_frame_release(full) == OPRT_OK);
     CHECK(tdl_camera_frame_release(frame) == OPRT_OK && live == 0);
     return 0;

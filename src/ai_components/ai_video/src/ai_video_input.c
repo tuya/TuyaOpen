@@ -91,21 +91,27 @@ OPERATE_RET ai_video_set_device(const char *name)
     return OPRT_OK;
 }
 
-OPERATE_RET ai_video_take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo)
+static OPERATE_RET take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo, TDL_CAMERA_PHOTO_TRANSFORM_E transform)
 {
     if (photo == NULL) {
         return OPRT_INVALID_PARM;
     }
     *photo = NULL;
 #if defined(ENABLE_COMP_AI_VIDEO_PHOTO) && (ENABLE_COMP_AI_VIDEO_PHOTO == 1)
-    const TDL_CAMERA_PHOTO_CFG_T cfg = {.quality = COMP_AI_VIDEO_PHOTO_QUALITY};
+    const TDL_CAMERA_PHOTO_CFG_T cfg = {.quality = COMP_AI_VIDEO_PHOTO_QUALITY, .transform = transform};
     if (sg_camera_hdl == NULL) {
         return OPRT_RESOURCE_NOT_READY;
     }
     return tdl_camera_take_photo(sg_camera_hdl, &cfg, photo);
 #else
+    (void)transform;
     return OPRT_NOT_SUPPORTED;
 #endif
+}
+
+OPERATE_RET ai_video_take_photo(TDL_CAMERA_FRAME_HANDLE_T *photo)
+{
+    return take_photo(photo, TDL_CAMERA_PHOTO_NORMAL);
 }
 
 /* Some platforms map PSRAM so that only aligned word access is legal, while
@@ -141,6 +147,11 @@ OPERATE_RET ai_video_photo_acquire(TDL_CAMERA_FRAME_HANDLE_T photo, AI_VIDEO_IMA
 
 OPERATE_RET ai_video_get_jpeg_frame(AI_VIDEO_IMAGE_T *image)
 {
+    return ai_video_get_jpeg_frame_ex(image, TDL_CAMERA_PHOTO_NORMAL);
+}
+
+OPERATE_RET ai_video_get_jpeg_frame_ex(AI_VIDEO_IMAGE_T *image, TDL_CAMERA_PHOTO_TRANSFORM_E transform)
+{
     TDL_CAMERA_FRAME_HANDLE_T photo = NULL;
     OPERATE_RET               rt;
     if (image == NULL) {
@@ -148,7 +159,7 @@ OPERATE_RET ai_video_get_jpeg_frame(AI_VIDEO_IMAGE_T *image)
     }
     image->data = NULL;
     image->len  = 0U;
-    rt    = ai_video_take_photo(&photo);
+    rt    = take_photo(&photo, transform);
     if (rt == OPRT_OK) {
         rt = ai_video_photo_acquire(photo, image);
         tdl_camera_frame_release(photo);

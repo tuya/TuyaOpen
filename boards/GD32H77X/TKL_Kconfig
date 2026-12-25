@@ -57,6 +57,15 @@ config ENABLE_DMA2D
     bool "Enable DMA2D (IPA) adapter"
     default n
 
+# Mapped PSRAM writes must start each IPA output row on a 32-byte boundary.
+config DMA2D_DST_ADDR_ALIGN
+    int
+    default 32
+
+config DMA2D_DST_STRIDE_ALIGN
+    int
+    default 32
+
 config ENABLE_I2C
     bool "Enable I2C adapter"
     default y

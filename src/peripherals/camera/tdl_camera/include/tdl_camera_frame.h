@@ -32,6 +32,10 @@ OPERATE_RET tdl_camera_frame_create(uint32_t capacity, TDL_CAMERA_FRAME_HANDLE_T
 OPERATE_RET tdl_camera_frame_copy(TDL_CAMERA_FRAME_HANDLE_T dst, TDL_CAMERA_FRAME_HANDLE_T src);
 OPERATE_RET tdl_camera_frame_get_info(TDL_CAMERA_FRAME_HANDLE_T frame, TDL_CAMERA_FRAME_INFO_T *info);
 OPERATE_RET tdl_camera_frame_read(TDL_CAMERA_FRAME_HANDLE_T frame, uint32_t offset, void *sram_dst, uint32_t len);
+/* Synchronous center crop. Destination must hold height * stride bytes.
+ * No pointer to borrowed camera storage escapes this call. */
+OPERATE_RET tdl_camera_frame_crop_rgb565(TDL_CAMERA_FRAME_HANDLE_T frame, uint16_t *dst, uint16_t width,
+                                         uint16_t height, uint32_t stride);
 OPERATE_RET tdl_camera_frame_release(TDL_CAMERA_FRAME_HANDLE_T frame);
 
 #ifdef __cplusplus
