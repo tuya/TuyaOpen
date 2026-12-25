@@ -31,11 +31,11 @@ config JIELI_BOARD_USB_ROLE
         full-speed device port (TCFG_FUSB_DEVICE).
 
 config JIELI_BOARD_FLASH_MIB
-    int
+    int "Flash size (MiB)"
     default 8
 
 config JIELI_BOARD_SDRAM_MIB
-    int
+    int "SDRAM size (MiB)"
     default 16
 
 config JIELI_BOARD_EXTERNAL_DDR

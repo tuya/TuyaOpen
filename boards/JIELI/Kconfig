@@ -79,6 +79,41 @@ config ENABLE_JIELI_USB_CDC_LOG
         When enabled, tkl_log_output routes system logs to the USB CDC-ACM
         virtual serial port instead of the default hardware UART port.
 
+menu "Flash and Partition Configuration"
+
+config JIELI_TUYAOPEN_BASE
+    hex "TuyaOpen data partition base address"
+    default 0x00300000 if JIELI_BOARD_FLASH_MIB = 4
+    default 0x00F00000 if JIELI_BOARD_FLASH_MIB = 16
+    default 0x00700000
+    help
+        Start address (4 KiB aligned) of the TuyaOpen reserved flash region
+        (KV_KEY, KV_DATA, UF, RCD, USER0). Must fit within
+        JIELI_BOARD_FLASH_MIB. In dual-bank OTA mode, each application bank
+        gets (JIELI_TUYAOPEN_BASE - 0x8000) / 2 bytes.
+
+config JIELI_KV_KEY_SIZE
+    hex "KV key partition size (bytes, 4 KiB aligned)"
+    default 0x00001000
+
+config JIELI_KV_DATA_SIZE
+    hex "KV data partition size (bytes, 4 KiB aligned)"
+    default 0x00010000
+
+config JIELI_UF_SIZE
+    hex "UF file system partition size (bytes, 4 KiB aligned)"
+    default 0x00080000
+
+config JIELI_RCD_SIZE
+    hex "RCD partition size (bytes, 4 KiB aligned)"
+    default 0x00030000
+
+config JIELI_USER0_SIZE
+    hex "User0 partition size (bytes, 4 KiB aligned)"
+    default 0x00010000
+
+endmenu
+
 choice
     prompt "Choice a Jieli board"
     default BOARD_CHOICE_AC79_DEVKITBOARD
