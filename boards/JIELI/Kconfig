@@ -83,6 +83,7 @@ menu "Flash and Partition Configuration"
 
 config JIELI_TUYAOPEN_BASE
     hex "TuyaOpen data partition base address"
+    default 0x00120000 if JIELI_BOARD_FLASH_MIB = 2
     default 0x00300000 if JIELI_BOARD_FLASH_MIB = 4
     default 0x00F00000 if JIELI_BOARD_FLASH_MIB = 16
     default 0x00700000
