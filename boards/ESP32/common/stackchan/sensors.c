@@ -17,16 +17,21 @@ static bool            initialized;
 
 // Protect the Bosch context and each complete auxiliary-bus operation.
 // The I2C mutex only covers a single transfer. Always take this lock first.
-static MUTEX_HANDLE sensors_lock;
+static MUTEX_HANDLE motion_lock;
+// The light sensor needs 600 ms to settle. Motion reads can run during that delay.
+static MUTEX_HANDLE light_lock;
 
 OPERATE_RET sc_sensors_init(void)
 {
-    return sensors_lock ? OPRT_OK : tal_mutex_create_init(&sensors_lock);
+    if (!motion_lock) {
+        CHECK(tal_mutex_create_init(&motion_lock));
+    }
+    return light_lock ? OPRT_OK : tal_mutex_create_init(&light_lock);
 }
 
-static OPERATE_RET lock_sensors(void)
+static OPERATE_RET lock_motion(void)
 {
-    return sensors_lock ? tal_mutex_lock(sensors_lock) : OPRT_RESOURCE_NOT_READY;
+    return motion_lock ? tal_mutex_lock(motion_lock) : OPRT_RESOURCE_NOT_READY;
 }
 
 static int8_t read_bmi(uint8_t reg, uint8_t *data, uint32_t len, void *context)
@@ -81,9 +86,9 @@ static OPERATE_RET imu_init_locked(void)
 
 OPERATE_RET stackchan_imu_init(void)
 {
-    CHECK(lock_sensors());
+    CHECK(lock_motion());
     OPERATE_RET rc = imu_init_locked();
-    tal_mutex_unlock(sensors_lock);
+    tal_mutex_unlock(motion_lock);
     return rc;
 }
 
@@ -92,9 +97,9 @@ OPERATE_RET stackchan_imu_read(int16_t accel[3], int16_t gyro[3])
     if (!accel || !gyro)
         return OPRT_INVALID_PARM;
     struct bmi2_sens_data sample = {0};
-    CHECK(lock_sensors());
+    CHECK(lock_motion());
     bool valid = initialized && bmi2_get_sensor_data(&sample, &imu) == BMI2_OK;
-    tal_mutex_unlock(sensors_lock);
+    tal_mutex_unlock(motion_lock);
     if (!valid)
         return OPRT_COM_ERROR;
     accel[0] = sample.acc.x;
@@ -163,9 +168,9 @@ static OPERATE_RET mag_read_locked(int16_t xyz[3])
 
 OPERATE_RET stackchan_mag_read(int16_t xyz[3])
 {
-    CHECK(lock_sensors());
+    CHECK(lock_motion());
     OPERATE_RET rc = mag_read_locked(xyz);
-    tal_mutex_unlock(sensors_lock);
+    tal_mutex_unlock(motion_lock);
     return rc;
 }
 
@@ -176,16 +181,18 @@ static OPERATE_RET light_read_locked(uint16_t *visible_ir, uint16_t *ir, uint16_
     if (!visible_ir || !ir || !proximity)
         return OPRT_INVALID_PARM;
     if (!enabled) {
-        // The ESP32 TKL treats zero-length sends as address probes.
-        if (sc_send(LTR, NULL, 0) != OPRT_OK) {
-            return OPRT_NOT_FOUND;
-        }
+        // ESP32 TKL probes with a zero-length send. NACK and timeout share one error code.
+        CHECK(sc_send(LTR, NULL, 0));
         CHECK(sc_write(LTR, 0x80, 1));
         CHECK(sc_write(LTR, 0x81, 3));
         tal_system_sleep(600);
         enabled = true;
     }
-    CHECK(sc_read(LTR, 0x88, data, sizeof(data)));
+    OPERATE_RET rc = sc_read(LTR, 0x88, data, sizeof(data));
+    if (rc != OPRT_OK) {
+        enabled = false;
+        return rc;
+    }
     *ir         = data[0] | (data[1] << 8);
     *visible_ir = data[2] | (data[3] << 8);
     *proximity  = data[5] | ((data[6] & 7) << 8);
@@ -194,9 +201,12 @@ static OPERATE_RET light_read_locked(uint16_t *visible_ir, uint16_t *ir, uint16_
 
 OPERATE_RET stackchan_light_read(uint16_t *visible_ir, uint16_t *ir, uint16_t *proximity)
 {
-    CHECK(lock_sensors());
+    if (!light_lock) {
+        return OPRT_RESOURCE_NOT_READY;
+    }
+    CHECK(tal_mutex_lock(light_lock));
     OPERATE_RET rc = light_read_locked(visible_ir, ir, proximity);
-    tal_mutex_unlock(sensors_lock);
+    tal_mutex_unlock(light_lock);
     return rc;
 }
 

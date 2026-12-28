@@ -26,8 +26,11 @@ static void sensor_task(void *arg)
         PR_ERR("BMI270 init failed: %d", rc);
     }
 
-    bool light_available = true;
-    bool clock_warned    = false;
+    // A failed probe may be temporary. Retry after 30 two-second sample periods.
+    const unsigned light_retry_period = 30;
+    unsigned       light_wait         = 0;
+    bool           light_warned       = false;
+    bool           clock_warned       = false;
     while (1) {
         uint8_t  battery, touch[3], h, m, sec;
         uint16_t mv, light, ir, proximity;
@@ -41,14 +44,21 @@ static void sensor_task(void *arg)
             PR_WARN("RTC time unavailable");
             clock_warned = true;
         }
-        if (light_available) {
+        if (light_wait == 0) {
             rc = stackchan_light_read(&light, &ir, &proximity);
             if (rc == OPRT_OK) {
                 PR_NOTICE("Light %u IR %u proximity %u", light, ir, proximity);
-            } else if (rc == OPRT_NOT_FOUND) {
-                PR_WARN("LTR-553 not responding at 0x23, skipping light measurements");
-                light_available = false;
+                light_warned = false;
+            } else {
+                if (!light_warned) {
+                    PR_WARN("LTR-553 at 0x23 unavailable (%d), retrying in one minute", rc);
+                    light_warned = true;
+                }
+                light_wait = light_retry_period;
             }
+        }
+        if (light_wait) {
+            --light_wait;
         }
         if (stackchan_imu_read(accel, gyro) == OPRT_OK) {
             PR_NOTICE("Accel %d %d %d gyro %d %d %d", accel[0], accel[1], accel[2], gyro[0], gyro[1], gyro[2]);
