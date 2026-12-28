@@ -204,5 +204,6 @@ OPERATE_RET stackchan_base_init(void)
     tal_system_sleep(100);
     CHECK(sc_base_power());
     CHECK(init_base());
+    CHECK(sc_sensors_init());
     return sc_nfc_init();
 }

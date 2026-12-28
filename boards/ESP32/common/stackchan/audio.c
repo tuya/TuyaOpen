@@ -18,6 +18,8 @@ static SemaphoreHandle_t stopped;
 static TDL_AUDIO_MIC_CB  capture;
 static uint8_t           volume = 20;
 static bool              active;
+static bool              amp_powered;
+static bool              mic_enabled;
 
 static OPERATE_RET amp(uint8_t reg, uint16_t value)
 {
@@ -34,8 +36,10 @@ static OPERATE_RET codecs(void)
         {0x40, 0x42}, {0x41, 0x70}, {0x42, 0x70}, {0x43, 0x16}, {0x44, 0x16}, {0x45, 0}, {0x46, 0}, {0x47, 0},
         {0x48, 0},    {0x49, 0},    {0x4a, 0},    {0x4b, 0},    {0x4c, 255},  {1, 0x14},
     };
+    mic_enabled = true;
     for (unsigned i = 0; i < sizeof(init) / sizeof(init[0]); ++i)
         CHECK(sc_write(0x40, init[i][0], init[i][1]));
+    amp_powered = true;
     CHECK(sc_update(AW, 2, 4, 4));
     tal_system_sleep(10);
     CHECK(amp(0x61, 0x0673));
@@ -61,6 +65,26 @@ static void record(void *unused)
     vTaskDelete(NULL);
 }
 
+static OPERATE_RET power_down_codecs(void)
+{
+    OPERATE_RET rc = OPRT_OK;
+    if (amp_powered) {
+        // Once the rail is off, the amplifier can no longer acknowledge I2C.
+        rc               = amp(4, 0x4000);
+        OPERATE_RET rail = sc_update(AW, 2, 4, 0);
+        amp_powered      = rail != OPRT_OK;
+        if (rc == OPRT_OK)
+            rc = rail;
+    }
+    if (mic_enabled) {
+        OPERATE_RET mic = sc_write(0x40, 0, 255);
+        mic_enabled     = mic != OPRT_OK;
+        if (rc == OPRT_OK)
+            rc = mic;
+    }
+    return rc;
+}
+
 static OPERATE_RET close_audio(TDD_AUDIO_HANDLE_T handle)
 {
     if (worker) {
@@ -74,18 +98,8 @@ static OPERATE_RET close_audio(TDD_AUDIO_HANDLE_T handle)
         vSemaphoreDelete(stopped);
         stopped = NULL;
     }
-    OPERATE_RET rc = OPRT_OK;
-    if (active) {
-        // Try all power-down steps even if a device stops responding.
-        rc               = amp(4, 0x4000);
-        OPERATE_RET rail = sc_update(AW, 2, 4, 0);
-        OPERATE_RET mic  = sc_write(0x40, 0, 255);
-        if (rc == OPRT_OK)
-            rc = rail;
-        if (rc == OPRT_OK)
-            rc = mic;
-        active = rc != OPRT_OK;
-    }
+    active         = false;
+    OPERATE_RET rc = power_down_codecs();
     if (rx) {
         i2s_channel_disable(rx);
         i2s_del_channel(rx);
@@ -103,6 +117,8 @@ static OPERATE_RET open_audio(TDD_AUDIO_HANDLE_T handle, TDL_AUDIO_MIC_CB cb)
 {
     if (active)
         return OPRT_COM_ERROR;
+    // Retry incomplete shutdown before acquiring fresh channels.
+    CHECK(power_down_codecs());
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
     chan.auto_clear        = true;
     i2s_std_config_t cfg   = {
@@ -113,9 +129,9 @@ static OPERATE_RET open_audio(TDD_AUDIO_HANDLE_T handle, TDL_AUDIO_MIC_CB cb)
     if (i2s_new_channel(&chan, &tx, &rx) || i2s_channel_init_std_mode(tx, &cfg) ||
         i2s_channel_init_std_mode(rx, &cfg) || i2s_channel_enable(tx) || i2s_channel_enable(rx))
         goto fail;
-    active = true;
     if (codecs() != OPRT_OK)
         goto fail;
+    active  = true;
     capture = cb;
     if (capture) {
         stopped = xSemaphoreCreateBinary();
