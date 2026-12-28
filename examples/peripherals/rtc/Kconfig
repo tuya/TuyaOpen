@@ -1,0 +1,21 @@
+menu "RTC example"
+
+config EXAMPLE_RTC_READ_INTERVAL_MS
+    int "RTC read interval (ms)"
+    range 100 60000
+    default 1000
+
+config EXAMPLE_RTC_WRITE_TEST
+    bool "Write a test UTC value on startup"
+    default n
+    help
+      Write a known UTC value before reading it back. This overwrites
+      the current RTC time on every boot.
+
+config EXAMPLE_RTC_TEST_TIME
+    int "Test UTC timestamp"
+    depends on EXAMPLE_RTC_WRITE_TEST
+    range 0 2147483647
+    default 1767225600
+
+endmenu
