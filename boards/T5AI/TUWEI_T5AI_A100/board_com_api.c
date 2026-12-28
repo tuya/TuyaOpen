@@ -1,7 +1,7 @@
 /**
  * @file board_com_api.c
  * @author Tuya Inc.
- * @brief Board-level hardware registration for TUYA_T5AI_BOARD_JD9855.
+ * @brief Board-level hardware registration for TUWEI_T5AI_A100.
  *
  * Registers:
  *   - Audio codec (T5AI internal, with AEC when ENABLE_AUDIO_AEC=1)

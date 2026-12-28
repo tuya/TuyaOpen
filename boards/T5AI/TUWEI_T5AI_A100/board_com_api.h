@@ -1,6 +1,6 @@
 /**
  * @file board_com_api.h
- * @brief Board-level hardware registration API for TUYA_T5AI_BOARD_JD9855
+ * @brief Board-level hardware registration API for TUWEI_T5AI_A100
  *
  * This board pairs a T5AI SoC with:
  *   - JD9855 QSPI 360x360 RGB565 LCD
