@@ -12,7 +12,7 @@ run-name: >-
 
 on:
   workflow_run:
-    workflows: ['TuyaOpen CI - PR Review']
+    workflows: ['TuyaOpen CI - Event Ingress']
     types: [completed]
     branches: [master]
   workflow_dispatch:
@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python /app/infra/build/actions_job.py
+          python /app/infra/build/pr_build_job.py
       - name: Upload build logs
         id: logs
         if: always() && steps.build.outputs.logs_path != ''
@@ -82,4 +82,4 @@ jobs:
           BUILD_OUTPUT_DIR: ${{ steps.build.outputs.root }}
           LOG_ARTIFACT_URL: ${{ steps.logs.outputs.artifact-url }}
           FIRMWARE_ARTIFACT_URL: ${{ steps.firmware.outputs.artifact-url }}
-        run: python /app/infra/build/actions_job.py --summary
+        run: python /app/infra/build/pr_build_job.py --summary
