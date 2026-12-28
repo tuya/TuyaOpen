@@ -57,6 +57,33 @@ void user_main(void)
     sg_led_hdl = tdl_led_find_dev(LED_NAME);
     TUYA_CALL_ERR_LOG(tdl_led_open(sg_led_hdl));
 
+#if defined(ENABLE_LED_2) && (ENABLE_LED_2 == 1)
+    TDL_LED_HANDLE_T second = tdl_led_find_dev(LED_NAME_2);
+    if (second != NULL && second != sg_led_hdl) {
+        rt = tdl_led_open(second);
+        if (rt == OPRT_OK) {
+            PR_NOTICE("Dual LED demo: %s, then %s, then both", LED_NAME, LED_NAME_2);
+            TUYA_CALL_ERR_LOG(tdl_led_set_status(second, TDL_LED_OFF));
+            TUYA_CALL_ERR_LOG(tdl_led_set_status(sg_led_hdl, TDL_LED_ON));
+            tal_system_sleep(1000);
+
+            TUYA_CALL_ERR_LOG(tdl_led_set_status(sg_led_hdl, TDL_LED_OFF));
+            TUYA_CALL_ERR_LOG(tdl_led_set_status(second, TDL_LED_ON));
+            tal_system_sleep(1000);
+
+            TUYA_CALL_ERR_LOG(tdl_led_set_status(sg_led_hdl, TDL_LED_ON));
+            tal_system_sleep(1000);
+
+            TUYA_CALL_ERR_LOG(tdl_led_set_status(sg_led_hdl, TDL_LED_OFF));
+            TUYA_CALL_ERR_LOG(tdl_led_set_status(second, TDL_LED_OFF));
+            TUYA_CALL_ERR_LOG(tdl_led_close(second));
+            tal_system_sleep(1000);
+        } else {
+            PR_ERR("Failed to open %s: %d", LED_NAME_2, rt);
+        }
+    }
+#endif
+
     TUYA_CALL_ERR_LOG(tdl_led_set_status(sg_led_hdl, TDL_LED_ON));
     tal_system_sleep(2000);
 
