@@ -21,5 +21,6 @@ OPERATE_RET sc_write(uint8_t dev, uint8_t reg, uint8_t value);
 OPERATE_RET sc_read(uint8_t dev, uint8_t reg, uint8_t *data, size_t n);
 OPERATE_RET sc_update(uint8_t dev, uint8_t reg, uint8_t mask, uint8_t value);
 OPERATE_RET sc_send(uint8_t dev, const uint8_t *data, size_t n);
+OPERATE_RET sc_sensors_init(void);
 OPERATE_RET sc_servo_init(void);
 OPERATE_RET sc_nfc_init(void);

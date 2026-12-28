@@ -6,6 +6,7 @@
 
 #include "stackchan_internal.h"
 #include "bmi270.h"
+#include "tal_mutex.h"
 
 // SI12T occupies 0x68. Never try the Bosch default address on StackChan.
 #define BMI 0x69
@@ -13,6 +14,20 @@
 #define LTR 0x23
 static struct bmi2_dev imu;
 static bool            initialized;
+
+// Protect the Bosch context and each complete auxiliary-bus operation.
+// The I2C mutex only covers a single transfer. Always take this lock first.
+static MUTEX_HANDLE sensors_lock;
+
+OPERATE_RET sc_sensors_init(void)
+{
+    return sensors_lock ? OPRT_OK : tal_mutex_create_init(&sensors_lock);
+}
+
+static OPERATE_RET lock_sensors(void)
+{
+    return sensors_lock ? tal_mutex_lock(sensors_lock) : OPRT_RESOURCE_NOT_READY;
+}
 
 static int8_t read_bmi(uint8_t reg, uint8_t *data, uint32_t len, void *context)
 {
@@ -33,7 +48,7 @@ static void delay_bmi(uint32_t us, void *context)
     tal_system_sleep((us + 999) / 1000 + 10);
 }
 
-OPERATE_RET stackchan_imu_init(void)
+static OPERATE_RET imu_init_locked(void)
 {
     if (initialized)
         return OPRT_OK;
@@ -48,8 +63,28 @@ OPERATE_RET stackchan_imu_init(void)
     uint8_t sensors[] = {BMI2_ACCEL, BMI2_GYRO};
     if (bmi270_init(&imu) != BMI2_OK || bmi270_sensor_enable(sensors, 2, &imu) != BMI2_OK)
         return OPRT_COM_ERROR;
-    initialized = true;
-    return OPRT_OK;
+    // The enable command completes before the first accelerometer and gyro samples.
+    const uint8_t ready = BMI2_DRDY_ACC | BMI2_DRDY_GYR;
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        uint8_t status;
+        if (bmi2_get_status(&status, &imu) != BMI2_OK) {
+            return OPRT_COM_ERROR;
+        }
+        if ((status & ready) == ready) {
+            initialized = true;
+            return OPRT_OK;
+        }
+        tal_system_sleep(10);
+    }
+    return OPRT_TIMEOUT;
+}
+
+OPERATE_RET stackchan_imu_init(void)
+{
+    CHECK(lock_sensors());
+    OPERATE_RET rc = imu_init_locked();
+    tal_mutex_unlock(sensors_lock);
+    return rc;
 }
 
 OPERATE_RET stackchan_imu_read(int16_t accel[3], int16_t gyro[3])
@@ -57,7 +92,10 @@ OPERATE_RET stackchan_imu_read(int16_t accel[3], int16_t gyro[3])
     if (!accel || !gyro)
         return OPRT_INVALID_PARM;
     struct bmi2_sens_data sample = {0};
-    if (!initialized || bmi2_get_sensor_data(&sample, &imu) != BMI2_OK)
+    CHECK(lock_sensors());
+    bool valid = initialized && bmi2_get_sensor_data(&sample, &imu) == BMI2_OK;
+    tal_mutex_unlock(sensors_lock);
+    if (!valid)
         return OPRT_COM_ERROR;
     accel[0] = sample.acc.x;
     accel[1] = sample.acc.y;
@@ -88,13 +126,13 @@ static OPERATE_RET aux_write(uint8_t reg, uint8_t value)
     return aux_wait();
 }
 
-OPERATE_RET stackchan_mag_read(int16_t xyz[3])
+static OPERATE_RET mag_read_locked(int16_t xyz[3])
 {
     static bool enabled;
     uint8_t     data[6];
     if (!xyz)
         return OPRT_INVALID_PARM;
-    CHECK(stackchan_imu_init());
+    CHECK(imu_init_locked());
     if (!enabled) {
         if (bmi2_set_adv_power_save(BMI2_DISABLE, &imu) != BMI2_OK)
             return OPRT_COM_ERROR;
@@ -123,13 +161,25 @@ OPERATE_RET stackchan_mag_read(int16_t xyz[3])
     return OPRT_OK;
 }
 
-OPERATE_RET stackchan_light_read(uint16_t *visible_ir, uint16_t *ir, uint16_t *proximity)
+OPERATE_RET stackchan_mag_read(int16_t xyz[3])
+{
+    CHECK(lock_sensors());
+    OPERATE_RET rc = mag_read_locked(xyz);
+    tal_mutex_unlock(sensors_lock);
+    return rc;
+}
+
+static OPERATE_RET light_read_locked(uint16_t *visible_ir, uint16_t *ir, uint16_t *proximity)
 {
     static bool enabled;
     uint8_t     data[7];
     if (!visible_ir || !ir || !proximity)
         return OPRT_INVALID_PARM;
     if (!enabled) {
+        // The ESP32 TKL treats zero-length sends as address probes.
+        if (sc_send(LTR, NULL, 0) != OPRT_OK) {
+            return OPRT_NOT_FOUND;
+        }
         CHECK(sc_write(LTR, 0x80, 1));
         CHECK(sc_write(LTR, 0x81, 3));
         tal_system_sleep(600);
@@ -140,6 +190,14 @@ OPERATE_RET stackchan_light_read(uint16_t *visible_ir, uint16_t *ir, uint16_t *p
     *visible_ir = data[2] | (data[3] << 8);
     *proximity  = data[5] | ((data[6] & 7) << 8);
     return OPRT_OK;
+}
+
+OPERATE_RET stackchan_light_read(uint16_t *visible_ir, uint16_t *ir, uint16_t *proximity)
+{
+    CHECK(lock_sensors());
+    OPERATE_RET rc = light_read_locked(visible_ir, ir, proximity);
+    tal_mutex_unlock(sensors_lock);
+    return rc;
 }
 
 OPERATE_RET stackchan_clock_read(uint8_t *hours, uint8_t *minutes, uint8_t *seconds)

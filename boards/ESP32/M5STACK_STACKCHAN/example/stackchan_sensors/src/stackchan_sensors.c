@@ -26,18 +26,29 @@ static void sensor_task(void *arg)
         PR_ERR("BMI270 init failed: %d", rc);
     }
 
+    bool light_available = true;
+    bool clock_warned    = false;
     while (1) {
         uint8_t  battery, touch[3], h, m, sec;
         uint16_t mv, light, ir, proximity;
         int16_t  accel[3], gyro[3], mag[3];
         if (stackchan_battery(&battery) == OPRT_OK && stackchan_bus_mv(&mv) == OPRT_OK) {
-            PR_NOTICE("Battery %u%%, bus %u mV", battery, mv);
+            PR_NOTICE("Battery %u percent, bus %u mV", battery, mv);
         }
         if (stackchan_clock_read(&h, &m, &sec) == OPRT_OK) {
             PR_NOTICE("RTC %02u:%02u:%02u", h, m, sec);
+        } else if (!clock_warned) {
+            PR_WARN("RTC time unavailable");
+            clock_warned = true;
         }
-        if (stackchan_light_read(&light, &ir, &proximity) == OPRT_OK) {
-            PR_NOTICE("Light %u IR %u proximity %u", light, ir, proximity);
+        if (light_available) {
+            rc = stackchan_light_read(&light, &ir, &proximity);
+            if (rc == OPRT_OK) {
+                PR_NOTICE("Light %u IR %u proximity %u", light, ir, proximity);
+            } else if (rc == OPRT_NOT_FOUND) {
+                PR_WARN("LTR-553 not responding at 0x23, skipping light measurements");
+                light_available = false;
+            }
         }
         if (stackchan_imu_read(accel, gyro) == OPRT_OK) {
             PR_NOTICE("Accel %d %d %d gyro %d %d %d", accel[0], accel[1], accel[2], gyro[0], gyro[1], gyro[2]);
