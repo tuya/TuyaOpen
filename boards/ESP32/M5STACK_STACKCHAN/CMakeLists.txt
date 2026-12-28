@@ -8,7 +8,7 @@ get_filename_component(MODULE_NAME ${MODULE_PATH} NAME)
 
 aux_source_directory(${MODULE_PATH} LIB_SRCS)
 set(LIB_PUBLIC_INC ${MODULE_PATH})
-list(APPEND LIB_PUBLIC_INC ${CMAKE_SOURCE_DIR}/src/peripherals/imu/bmi270)
+list(APPEND LIB_PUBLIC_INC ${CMAKE_SOURCE_DIR}/src/components/peripherals/imu/bmi270)
 
 add_library(${MODULE_NAME})
 
