@@ -28,11 +28,11 @@ static void __encoder_event_cb(TDL_ENCODER_HANDLE handle,
         case TDL_ENCODER_EVENT_BUTTON_UP:
             PR_NOTICE("encoder button up");
             break;
-        case TDL_ENCODER_EVENT_BUTTON_CLICK:
-            PR_NOTICE("encoder button click");
+        case TDL_ENCODER_EVENT_BUTTON_SINGLE_CLICK:
+            PR_NOTICE("encoder button single click");
             break;
-        case TDL_ENCODER_EVENT_BUTTON_DOUBLE_CLICK:
-            PR_NOTICE("encoder button double click");
+        case TDL_ENCODER_EVENT_BUTTON_MULTI_CLICK:
+            PR_NOTICE("encoder button multi click: count=%u", event->click_count);
             break;
         case TDL_ENCODER_EVENT_BUTTON_LONG_START:
             PR_NOTICE("encoder button long press");
