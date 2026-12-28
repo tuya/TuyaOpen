@@ -13,13 +13,7 @@ get_filename_component(MODULE_NAME ${MODULE_PATH} NAME)
 aux_source_directory(${MODULE_PATH} LIB_SRCS)
 
 # LIB_PUBLIC_INC
-set(A100_DRIVERS ${MODULE_PATH}/../common/a100)
-list(APPEND LIB_SRCS
-    ${A100_DRIVERS}/a100_power.c
-    ${A100_DRIVERS}/tdd_disp_qspi_jd9855.c
-    ${A100_DRIVERS}/a100_motion.c)
-set(LIB_PUBLIC_INC ${MODULE_PATH} ${A100_DRIVERS})
-
+set(LIB_PUBLIC_INC ${MODULE_PATH})
 
 ########################################
 # Target Configure
