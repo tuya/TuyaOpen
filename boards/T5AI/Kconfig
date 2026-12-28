@@ -34,10 +34,10 @@ choice
             rsource "./TUYA_T5AI_BOARD/Kconfig"
         endif
 
-    config BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
-        bool "A100 (JD9855)"
-        if BOARD_CHOICE_TUYA_T5AI_BOARD_JD9855
-            rsource "./TUYA_T5AI_BOARD_JD9855/Kconfig"
+    config BOARD_CHOICE_TUWEI_T5AI_A100
+        bool "TUWEI T5AI A100"
+        if BOARD_CHOICE_TUWEI_T5AI_A100
+            rsource "./TUWEI_T5AI_A100/Kconfig"
         endif
 
     config BOARD_CHOICE_TUYA_T5AI_EVB
