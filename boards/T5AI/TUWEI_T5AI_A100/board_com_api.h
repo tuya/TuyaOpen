@@ -59,6 +59,13 @@ OPERATE_RET a100_register_power(void);
 #define BOARD_TP_RST_PIN     TUYA_GPIO_NUM_48
 #define BOARD_TP_INT_PIN     TUYA_GPIO_NUM_49
 
+/* SC7A20H on the second I2C bus. */
+#define BOARD_IMU_SCL_PIN TUYA_GPIO_NUM_42
+#define BOARD_IMU_SDA_PIN TUYA_GPIO_NUM_43
+
+bool a100_motion_init(void);
+bool a100_motion_read(int16_t axes[3]);
+
 /* Speaker enable, active low. */
 #define BOARD_SPEAKER_EN_PIN TUYA_GPIO_NUM_8
 

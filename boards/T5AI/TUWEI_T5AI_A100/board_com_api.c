@@ -16,6 +16,8 @@
 
 #include "tuya_cloud_types.h"
 #include "tkl_gpio.h"
+#include "tkl_pinmux.h"
+#include "sc7a20h.h"
 #include "tal_api.h"
 
 #include "tdd_audio.h"
@@ -42,6 +44,34 @@
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
+// Probe lazily so a missing accelerometer cannot block board startup.
+static const TDD_SC7A20_CFG_T imu_cfg = {
+    .i2c_port = TUYA_I2C_NUM_1,
+    .i2c_addr = SC7A20_I2C_ADDR_SA0_HIGH,
+    .range    = SC7A20_RANGE_2G,
+    .odr      = SC7A20_ODR_50HZ,
+};
+
+bool a100_motion_init(void)
+{
+    tkl_io_pinmux_config(BOARD_IMU_SCL_PIN, TUYA_IIC1_SCL);
+    tkl_io_pinmux_config(BOARD_IMU_SDA_PIN, TUYA_IIC1_SDA);
+    return tdd_sc7a20h_init(&imu_cfg) == OPRT_OK;
+}
+
+bool a100_motion_read(int16_t axes[3])
+{
+    SC7A20_ACCEL_DATA_T raw;
+    if (!axes || tdd_sc7a20_read_accel(&imu_cfg, &raw) != OPRT_OK) {
+        return false;
+    }
+    // Preserve the signed 10-bit counts expected by the gesture detector.
+    axes[0] = raw.x >> 6;
+    axes[1] = raw.y >> 6;
+    axes[2] = raw.z >> 6;
+    return true;
+}
+
 static OPERATE_RET __board_register_audio(void)
 {
     OPERATE_RET rt = OPRT_OK;
