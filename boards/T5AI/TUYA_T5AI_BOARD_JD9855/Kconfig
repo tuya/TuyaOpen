@@ -1,0 +1,25 @@
+config CHIP_CHOICE
+    string
+    default "T5AI"
+
+config BOARD_CHOICE
+    string
+    default "TUYA_T5AI_BOARD_JD9855"
+
+config BOARD_CONFIG
+    bool
+    default y
+    select ENABLE_AUDIO_CODECS
+    select ENABLE_BUTTON
+    select ENABLE_AUDIO_AEC
+
+# ---- LCD Module: JD9855 QSPI 360x360 RGB565 ----
+# Single fixed LCD config for this board (no choice needed)
+config TUYA_T5AI_BOARD_LCD_JD9855
+    bool
+    default y
+    select ENABLE_DISPLAY
+    select ENABLE_TP
+    select ENABLE_QSPI
+    select ENABLE_LVGL_OS_FREERTOS if (LVGL_VERSION_9)
+    select ENABLE_LVGL_DUAL_DISP_BUFF if (ENABLE_LIBLVGL)
