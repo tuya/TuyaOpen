@@ -1,28 +1,14 @@
 ##
 # @file CMakeLists.txt
-# @brief StackChan CoreS3 board drivers.
+# @brief StackChan CoreS3 board registration.
 #/
 
-set(MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
-get_filename_component(MODULE_NAME ${MODULE_PATH} NAME)
+get_filename_component(MODULE_NAME ${CMAKE_CURRENT_SOURCE_DIR} NAME)
+add_library(${MODULE_NAME} board_com_api.c)
+target_include_directories(${MODULE_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-aux_source_directory(${MODULE_PATH} LIB_SRCS)
-set(LIB_PUBLIC_INC ${MODULE_PATH})
-list(APPEND LIB_PUBLIC_INC ${CMAKE_SOURCE_DIR}/src/components/peripherals/imu/bmi270)
-
-add_library(${MODULE_NAME})
-
-target_sources(${MODULE_NAME}
-    PRIVATE
-        ${LIB_SRCS}
-    )
-
-target_include_directories(${MODULE_NAME}
-    PUBLIC
-        ${LIB_PUBLIC_INC}
-    )
-
+# The enabled IMU component exports its own BMI270 include directory.
 list(APPEND COMPONENT_LIBS ${MODULE_NAME})
+list(APPEND COMPONENT_PUBINC ${CMAKE_CURRENT_SOURCE_DIR})
 set(COMPONENT_LIBS "${COMPONENT_LIBS}" PARENT_SCOPE)
-list(APPEND COMPONENT_PUBINC ${LIB_PUBLIC_INC})
 set(COMPONENT_PUBINC "${COMPONENT_PUBINC}" PARENT_SCOPE)
