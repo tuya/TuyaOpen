@@ -1,3 +1,10 @@
+/**
+ * @file tuya_main.c
+ * @brief TensorFlow Lite Micro hello world example entry point.
+ *
+ * @copyright Copyright (c) 2021-2026 Tuya Inc. All Rights Reserved.
+ */
+
 #include "tal_api.h"
 #include "tkl_output.h"
 #include "tal_cli.h"
@@ -53,12 +60,9 @@ void tuya_app_main(void)
 {
     // THREAD_CFG_T thrd_param = {4096, 4, "tuya_app_main"};
     THREAD_CFG_T thrd_param = {0};
-    thrd_param.stackDepth = 128*1024;  // 增加到 128KB 以容纳 TensorFlow Lite 对象
-    thrd_param.priority = THREAD_PRIO_1;
-    thrd_param.thrdname = "tuya_app_main";
-#if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
-    thrd_param.psram_mode = TRUE;
-#endif
+    thrd_param.stackDepth   = 128 * 1024; // Increase to 128KB to accommodate TensorFlow Lite objects
+    thrd_param.priority     = THREAD_PRIO_1;
+    thrd_param.thrdname     = "tuya_app_main";
     tal_thread_create_and_start(&ty_app_thread, NULL, NULL, tuya_app_thread, NULL, &thrd_param);
 }
 #endif

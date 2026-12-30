@@ -44,3 +44,10 @@ target_include_directories(${EXAMPLE_LIB}
     PRIVATE
         ${APP_MODULE_INC}
     )
+
+# Undefine SDK memory macros (e.g. Free) pulled in by root -include tal_compat.h
+set_source_files_properties(${APP_MODULE_SRCS}
+    TARGET_DIRECTORY ${EXAMPLE_LIB}
+    PROPERTIES
+        COMPILE_OPTIONS "-include;${APP_MODULE_PATH}/tflite_compat_undef.h"
+    )
