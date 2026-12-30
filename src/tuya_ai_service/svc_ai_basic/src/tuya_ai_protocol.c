@@ -65,6 +65,8 @@ https://wiki.tuya-inc.com:7799/page/1935941995700686914
 typedef struct {
     AI_FRAG_FLAG frag_flag;
     UINT_T offset;
+    UINT_T total_len; /* Includes first-fragment metadata, excludes allocation slack. */
+    UINT_T payload_offset;
     CHAR_T *data;
 } AI_RECV_FRAG_MNG_T;
 typedef struct {
@@ -1557,7 +1559,11 @@ OPERATE_RET tuya_ai_basic_conn_close(AI_STATUS_CODE code)
 
 STATIC INT_T __ai_baisc_read_pkt_head(CHAR_T *recv_buf)
 {
+#if defined(AI_VERSION) && (0x01 == AI_VERSION)
     INT_T offset = SIZEOF(AI_PACKET_HEAD_T);
+#else
+    INT_T offset = SIZEOF(AI_PACKET_HEAD_T_V2);
+#endif
     INT_T need_recv_len = offset;
     INT_T total_recv_len = 0;
     INT_T recv_len = 0;
@@ -1575,15 +1581,7 @@ STATIC INT_T __ai_baisc_read_pkt_head(CHAR_T *recv_buf)
         total_recv_len += recv_len;
     }
 
-    need_recv_len = SIZEOF(UINT_T);
-
-#if defined(AI_VERSION) && (0x01 == AI_VERSION)
-    AI_PACKET_HEAD_T *head = (AI_PACKET_HEAD_T *)recv_buf;
-    if (head->iv_flag) {
-        need_recv_len += AI_IV_LEN;
-    }
-#endif
-
+    need_recv_len = __ai_get_head_len(recv_buf) - offset;
     total_recv_len = 0;
     while (total_recv_len < need_recv_len) {
         recv_len = tuya_transporter_read(ai_basic_proto->transporter, (UCHAR_T *)recv_buf + offset + total_recv_len, need_recv_len - total_recv_len, AI_SEND_SOCKET_TIMEOUT);
@@ -1596,6 +1594,7 @@ STATIC INT_T __ai_baisc_read_pkt_head(CHAR_T *recv_buf)
     offset += need_recv_len;
 
 #if defined(AI_VERSION) && (0x01 == AI_VERSION)
+    AI_PACKET_HEAD_T *head = (AI_PACKET_HEAD_T *)recv_buf;
     if (head->iv_flag) {
         memcpy(ai_basic_proto->decrypt_iv, recv_buf + SIZEOF(AI_PACKET_HEAD_T), AI_IV_LEN);
     }
@@ -1629,30 +1628,87 @@ STATIC BOOL_T __ai_basic_get_frag_flag()
     return ai_basic_proto->frag_flag;
 }
 
-STATIC OPERATE_RET __ai_get_payload_len_from_attr(CHAR_T *attr_buf, UINT_T attr_len, UINT_T *payload_len)
+/* The first fragment includes metadata before the bytes counted by origin_len. */
+STATIC BOOL_T __ai_parse_frag_start(CONST CHAR_T *buf, UINT_T len, AI_RECV_FRAG_MNG_T *frag)
 {
-    OPERATE_RET rt = OPRT_OK;
-    UINT_T offset = 0;
-    AI_ATTRIBUTE_T attr = {0};
-    if (attr_buf == NULL || payload_len == NULL || attr_len == 0) {
-        PR_ERR("invalid param, attr_buf:%p, payload_len:%p, attr_len:%d", attr_buf, payload_len, attr_len);
-        return OPRT_COM_ERROR;
+    UINT_T offset = SIZEOF(AI_PAYLOAD_HEAD_T);
+    UINT_T origin_len = 0;
+    CONST CHAR_T *len_field = NULL;
+
+    if (len < offset) {
+        return FALSE;
+    }
+    if (((CONST AI_PAYLOAD_HEAD_T *)buf)->attribute_flag == AI_HAS_ATTR) {
+        UINT_T attr_len;
+        if (len - offset < SIZEOF(attr_len)) {
+            return FALSE;
+        }
+        memcpy(&attr_len, buf + offset, SIZEOF(attr_len));
+        offset += SIZEOF(attr_len);
+        attr_len = UNI_NTOHL(attr_len);
+        if (attr_len > len - offset) {
+            return FALSE;
+        }
+#if defined(AI_VERSION) && (0x01 == AI_VERSION)
+        offset += attr_len;
+#else
+        /* V2 carries the length in type 9, which can occur anywhere in the list. */
+        UINT_T attr_end = offset + attr_len;
+        while (offset < attr_end) {
+            AI_ATTR_TYPE type;
+            USHORT_T size;
+            if (attr_end - offset < SIZEOF(type) + SIZEOF(size)) {
+                return FALSE;
+            }
+            memcpy(&type, buf + offset, SIZEOF(type));
+            offset += SIZEOF(type);
+            memcpy(&size, buf + offset, SIZEOF(size));
+            offset += SIZEOF(size);
+            size = UNI_NTOHS(size);
+            if (size > attr_end - offset) {
+                return FALSE;
+            }
+            if (UNI_NTOHS(type) == AI_ATTR_PKT_PAYLOAD_LEN) {
+                if (len_field || size != SIZEOF(origin_len)) {
+                    return FALSE;
+                }
+                len_field = buf + offset;
+            }
+            offset += size;
+        }
+#endif
     }
 
-    while (offset < attr_len) {
-        memset(&attr, 0, SIZEOF(AI_ATTRIBUTE_T));
-        rt = tuya_ai_get_attr_value(attr_buf, &offset, &attr);
-        if (OPRT_OK != rt) {
-            PR_ERR("get attr value failed, rt:%d", rt);
-            return rt;
+    /* V1 and legacy V2 without type 9 have a separate length field. */
+    if (!len_field) {
+        if (len - offset < SIZEOF(origin_len)) {
+            return FALSE;
         }
-        if (attr.type == AI_ATTR_PKT_PAYLOAD_LEN) {
-            *payload_len = attr.value.u32;
-            AI_PROTO_D("get attr pkt payload len:%u", *payload_len);
-            return OPRT_OK;
-        }
+        len_field = buf + offset;
+        offset += SIZEOF(origin_len);
     }
-    return OPRT_COM_ERROR;
+    memcpy(&origin_len, len_field, SIZEOF(origin_len));
+    origin_len = UNI_NTOHL(origin_len);
+    if (origin_len <= len - offset || origin_len > UINT32_MAX - AI_ADD_PKT_LEN - offset) {
+        PR_ERR("origin len error, origin:%u, first:%u", origin_len, len - offset);
+        return FALSE;
+    }
+    frag->payload_offset = offset;
+    frag->total_len = offset + origin_len;
+    return TRUE;
+}
+
+UINT_T tuya_ai_basic_get_payload_offset(CONST CHAR_T *data, UINT_T attr_end)
+{
+    /* Reassembly returns NO_FRAG, but the first fragment may have a separate V2 length field. */
+    if (ai_basic_proto && data == ai_basic_proto->recv_frag_mng.data) {
+        return ai_basic_proto->recv_frag_mng.payload_offset;
+    }
+#if defined(AI_VERSION) && (0x01 == AI_VERSION)
+    return attr_end + SIZEOF(UINT_T);
+#else
+    return attr_end;
+#endif
 }
 
 OPERATE_RET tuya_ai_basic_pkt_read(CHAR_T **out, UINT_T *out_len, AI_FRAG_FLAG *out_frag)
@@ -1768,7 +1824,8 @@ OPERATE_RET tuya_ai_basic_pkt_read(CHAR_T **out, UINT_T *out_len, AI_FRAG_FLAG *
 
     if (!__ai_basic_get_frag_flag()) {
         AI_FRAG_FLAG current_frag_flag = head->frag_flag;
-        AI_FRAG_FLAG last_frag_flag = ai_basic_proto->recv_frag_mng.frag_flag;
+        AI_RECV_FRAG_MNG_T *frag = &ai_basic_proto->recv_frag_mng;
+        AI_FRAG_FLAG last_frag_flag = frag->frag_flag;
         if ((last_frag_flag == AI_PACKET_FRAG_START) || (last_frag_flag == AI_PACKET_FRAG_ING)) {
             if ((current_frag_flag != AI_PACKET_FRAG_ING) && (current_frag_flag != AI_PACKET_FRAG_END)) {
                 PR_ERR("recv start frag packet, but not continue %d, %d", current_frag_flag, last_frag_flag);
@@ -1776,79 +1833,54 @@ OPERATE_RET tuya_ai_basic_pkt_read(CHAR_T **out, UINT_T *out_len, AI_FRAG_FLAG *
             }
         }
 
-        AI_PROTO_D("frag flag:%d", head->frag_flag);
-        AI_PROTO_D("frag mng info, flag:%d, offset:%d", ai_basic_proto->recv_frag_mng.frag_flag, ai_basic_proto->recv_frag_mng.offset);
-        if (current_frag_flag == AI_PACKET_FRAG_START) {
-            UINT_T origin_len = 0, frag_offset = 0, attr_len = 0, frag_total_len = 0;
-            AI_PAYLOAD_HEAD_T *pkt_head = (AI_PAYLOAD_HEAD_T *)decrypt_buf;
-            if (pkt_head->attribute_flag == AI_HAS_ATTR) {
-                frag_offset = SIZEOF(AI_PAYLOAD_HEAD_T);
-                memcpy(&attr_len, decrypt_buf + frag_offset, SIZEOF(attr_len));
-                frag_offset += SIZEOF(attr_len);
-                attr_len = UNI_NTOHL(attr_len);
-                frag_offset += attr_len;
-#if defined(AI_VERSION) && (0x01 == AI_VERSION)
-                memcpy(&origin_len, decrypt_buf + frag_offset, SIZEOF(origin_len));
-                origin_len = UNI_NTOHL(origin_len);
-#else
-                rt = __ai_get_payload_len_from_attr(decrypt_buf + SIZEOF(AI_PAYLOAD_HEAD_T) + SIZEOF(attr_len), attr_len, &origin_len);
-                if (OPRT_OK != rt) {
-                    /* cloud may omit type-9 attr; fall back to fixed-position origin_len */
-                    memcpy(&origin_len, decrypt_buf + frag_offset, SIZEOF(origin_len));
-                    origin_len = UNI_NTOHL(origin_len);
-                    PR_WARN("type-9 attr absent, fallback origin_len:%u", origin_len);
+        if (current_frag_flag != AI_PACKET_NO_FRAG) {
+            if (!decrypt_len || decrypt_len > payload_len) {
+                PR_ERR("invalid fragment length");
+                goto EXIT;
+            }
+            if (current_frag_flag == AI_PACKET_FRAG_START) {
+                if (!__ai_parse_frag_start(decrypt_buf, (UINT_T)decrypt_len, frag)) {
+                    PR_ERR("invalid first fragment, len:%u", (UINT_T)decrypt_len);
+                    goto EXIT;
                 }
-#endif
-                AI_PROTO_D("recv start frag packet with attr, origin len:%d", origin_len);
+                UINT_T alloc_len = frag->total_len + AI_ADD_PKT_LEN;
+                frag->data = OS_MALLOC(alloc_len);
+                if (!frag->data) {
+                    PR_ERR("malloc fragment buffer failed, len:%u", alloc_len);
+                    goto EXIT;
+                }
+                memset(frag->data, 0, alloc_len);
+                frag->offset = 0;
             } else {
-                memcpy(&origin_len, decrypt_buf + SIZEOF(AI_PAYLOAD_HEAD_T), SIZEOF(origin_len));
-                origin_len = UNI_NTOHL(origin_len);
-                AI_PROTO_D("recv start frag packet, origin len:%d", origin_len);
+                if (!frag->data || frag->offset >= frag->total_len) {
+                    PR_ERR("unexpected continuation, flag:%d", current_frag_flag);
+                    goto EXIT;
+                }
+                UINT_T remaining = frag->total_len - frag->offset;
+                if ((current_frag_flag == AI_PACKET_FRAG_END && decrypt_len != remaining) ||
+                    (current_frag_flag == AI_PACKET_FRAG_ING && decrypt_len >= remaining)) {
+                    PR_ERR("invalid fragment, flag:%d, len:%u, remaining:%u",
+                           current_frag_flag, (UINT_T)decrypt_len, remaining);
+                    goto EXIT;
+                }
             }
-            if (origin_len <= decrypt_len) {
-                PR_ERR("origin len error, origin len:%d, decrypt len:%d", origin_len, decrypt_len);
-                goto EXIT;
-            }
-            memset(&ai_basic_proto->recv_frag_mng, 0, SIZEOF(AI_RECV_FRAG_MNG_T));
-            ai_basic_proto->recv_frag_mng.frag_flag = current_frag_flag;
-            frag_total_len = origin_len + frag_offset + AI_ADD_PKT_LEN;
-            AI_PROTO_D("frag_total_len %d", frag_total_len);
-            ai_basic_proto->recv_frag_mng.data = OS_MALLOC(frag_total_len);
-            if (!ai_basic_proto->recv_frag_mng.data) {
-                PR_ERR("malloc origin data failed len:%d", decrypt_len);
-                goto EXIT;
-            }
-            AI_PROTO_D("malloc recv_frag_mng data addr %p", ai_basic_proto->recv_frag_mng.data);
-            memset(ai_basic_proto->recv_frag_mng.data, 0, frag_total_len);
-            memcpy(ai_basic_proto->recv_frag_mng.data, decrypt_buf, decrypt_len);
-            ai_basic_proto->recv_frag_mng.offset = decrypt_len;
+
+            memcpy(frag->data + frag->offset, decrypt_buf, decrypt_len);
+            frag->offset += decrypt_len;
+            frag->frag_flag = current_frag_flag;
             OS_FREE(decrypt_buf);
             decrypt_buf = NULL;
-            rt = tuya_ai_basic_pkt_read(out, out_len, out_frag);
-            if (rt != OPRT_OK) {
-                PR_ERR("read continue frag packet failed, rt:%d", rt);
-                goto EXIT;
+            if (current_frag_flag != AI_PACKET_FRAG_END) {
+                rt = tuya_ai_basic_pkt_read(out, out_len, out_frag);
+                if (rt != OPRT_OK || !frag->data) {
+                    PR_ERR("read continue frag packet failed, rt:%d", rt);
+                    goto EXIT;
+                }
+            } else {
+                *out = frag->data;
+                *out_len = frag->offset;
+                *out_frag = AI_PACKET_NO_FRAG;
             }
-        } else if (current_frag_flag == AI_PACKET_FRAG_ING) {
-            memcpy(ai_basic_proto->recv_frag_mng.data + ai_basic_proto->recv_frag_mng.offset, decrypt_buf, decrypt_len);
-            ai_basic_proto->recv_frag_mng.frag_flag = current_frag_flag;
-            ai_basic_proto->recv_frag_mng.offset += decrypt_len;
-            OS_FREE(decrypt_buf);
-            decrypt_buf = NULL;
-            rt = tuya_ai_basic_pkt_read(out, out_len, out_frag);
-            if (rt != OPRT_OK) {
-                PR_ERR("read continue ing frag packet failed, rt:%d", rt);
-                goto EXIT;
-            }
-        } else if (current_frag_flag == AI_PACKET_FRAG_END) {
-            memcpy(ai_basic_proto->recv_frag_mng.data + ai_basic_proto->recv_frag_mng.offset, decrypt_buf, decrypt_len);
-            ai_basic_proto->recv_frag_mng.frag_flag = current_frag_flag;
-            ai_basic_proto->recv_frag_mng.offset += decrypt_len;
-            OS_FREE(decrypt_buf);
-            decrypt_buf = NULL;
-            *out = ai_basic_proto->recv_frag_mng.data;
-            *out_len = ai_basic_proto->recv_frag_mng.offset;
-            *out_frag = AI_PACKET_NO_FRAG;
         } else {
             *out = decrypt_buf;
             *out_len = decrypt_len;
