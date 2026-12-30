@@ -8,9 +8,91 @@
 #   python -m unittest tools.cli_command.tests.test_cli_config -v
 
 import os
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
+
+
+class TestBoardPresets(unittest.TestCase):
+    def setUp(self):
+        import tools.cli_command.cli_config as cli
+        self.cli = cli
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.boards = self.root / "boards"
+        self.platform = self.boards / "JIELI"
+        self.board = self.platform / "Example"
+        self.local = self.board / "config" / "Example.config"
+        self.legacy = self.platform / "config" / "Example.config"
+        self.app = self.root / "app" / "config"
+        self.params = {"app_build_path": str(self.root / "app" / ".build"),
+                       "boards_root": str(self.boards), "app_configs_path": str(self.app),
+                       "app_default_config": str(self.root / "app" / "app_default.config")}
+        for directory in (self.app, self.local.parent, self.legacy.parent):
+            directory.mkdir(parents=True)
+        (self.board / "Kconfig.choice").touch()
+        self.local.write_text("CONFIG_BOARD_CHOICE_EXAMPLE=y\n")
+
+    def test_discovery_is_shallow_and_opt_in(self):
+        (self.platform / "common" / "config").mkdir(parents=True)
+        (self.boards / "OTHER" / "config").mkdir(parents=True)
+        self.assertCountEqual(self.cli.get_board_config_dir(self.boards),
+                         list(map(str, [self.legacy.parent, self.local.parent, self.boards / "OTHER/config"])))
+
+    def test_unrelated_board_name_does_not_block_discovery(self):
+        self.board.rename(self.platform / "bad-name")
+        self.assertIn(str(self.legacy.parent), self.cli.get_board_config_dir(self.boards))
+
+    def test_app_overrides_board_in_diff_lookup(self):
+        preferred = str(self.app / "Example.config")
+        with patch.object(self.cli, "get_global_params", return_value=self.params), \
+                patch.object(self.cli, "get_files_from_path", return_value=[preferred]):
+            self.assertEqual(self.cli._resolve_config_path("Example"), preferred)
+
+    def test_ambiguity_is_reported_before_clean(self):
+        from click.testing import CliRunner
+        self.legacy.touch()
+        with patch.object(self.cli, "get_global_params", return_value=self.params), \
+                patch.object(self.cli, "full_clean_project") as clean, \
+                patch.object(self.cli, "get_logger", return_value=MagicMock()), \
+                patch.object(self.cli, "get_files_from_path", return_value=[str(self.local), str(self.legacy)]):
+            result = CliRunner().invoke(self.cli.config_choice_exec, ["-d", "-c", "Example"])
+            self.assertNotEqual(result.exit_code, 0)
+            self.assertIn(str(self.local), result.output)
+            self.assertIn(str(self.legacy), result.output)
+            clean.assert_not_called()
+
+    def test_diff_rejects_duplicate_board_presets(self):
+        self.legacy.touch()
+        with patch.object(self.cli, "get_global_params", return_value=self.params), \
+                patch.object(self.cli, "get_logger", return_value=MagicMock()):
+            with self.assertRaisesRegex(self.cli.click.ClickException, "Ambiguous preset"):
+                self.cli._resolve_config_path("Example")
+
+    def test_failed_copy_does_not_reload_old_preset(self):
+        from click.testing import CliRunner
+        with patch.object(self.cli, "get_global_params", return_value=self.params), \
+                patch.object(self.cli, "full_clean_project"), \
+                patch.object(self.cli, "copy_file", return_value=False), \
+                patch.object(self.cli, "init_using_config") as init:
+            result = CliRunner().invoke(self.cli.config_choice_exec, ["-d", "-c", "Example"])
+            self.assertIn("Failed to copy preset", result.output)
+            self.assertNotEqual(result.exit_code, 0)
+            init.assert_not_called()
+
+    def test_choice_uses_local_preset(self):
+        from click.testing import CliRunner
+        with patch.object(self.cli, "get_global_params", return_value=self.params), \
+                patch.object(self.cli, "full_clean_project") as clean, \
+                patch.object(self.cli, "get_logger", return_value=MagicMock()), \
+                patch.object(self.cli, "init_using_config") as init:
+            result = CliRunner().invoke(self.cli.config_choice_exec, ["-d", "-c", "Example"])
+            self.assertEqual(result.exit_code, 0, result.exception)
+            clean.assert_called_once()
+            init.assert_called_once_with(force=True)
+            self.assertEqual(Path(self.params["app_default_config"]).read_bytes(), self.local.read_bytes())
 
 
 class TestNormalizeSaveName(unittest.TestCase):

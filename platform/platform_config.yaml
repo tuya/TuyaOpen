@@ -37,4 +37,4 @@ platforms:
 - name: JIELI
   repo: https://github.com/tuya/TuyaOpen-JieLi
   branch: master
-  commit: 308788adad7b9f40ea7d720f367fa44b386902ea
+  commit: e03072ce1665444530ef023ae7e43ace7d00b938

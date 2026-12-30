@@ -12,9 +12,6 @@
 /* AC79_DevKitBoard V1.2: MIC1 is differential on the board schematic. */
 #define JIELI_AUDIO_MIC_CHANNEL       LADC_CH_MIC1_P_N
 #define JIELI_AUDIO_MIC_CHANNEL_COUNT 1
-/* No reliable MIC bias setting is specified by the schematic or ADC sample. */
-#define JIELI_AUDIO_MIC_BIAS_NOTE "vendor default; no explicit override"
-
 /* DAC drives the external 8002 PA; keep the vendor-confirmed routing. */
 #define JIELI_AUDIO_DAC_HW_CHANNEL        0x05
 #define JIELI_AUDIO_DAC_DIFFER_OUTPUT     0

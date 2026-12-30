@@ -75,7 +75,7 @@ static OPERATE_RET __board_register_display(void)
         .y_offset  = 0,
         .pixel_fmt = TUYA_PIXEL_FMT_RGB565,
         .rotation  = TUYA_DISPLAY_ROTATION_0,
-        .te_pin    = TUYA_GPIO_NUM_32,
+        .te_pin    = (TUYA_GPIO_NUM_E)JIELI_BOARD_LCD_TE_PIN,
         .te_mode   = TUYA_GPIO_IRQ_RISE,
         .clk       = 0,
         .data_bits = 8,
@@ -129,10 +129,10 @@ static OPERATE_RET __board_register_camera(void)
 {
     OPERATE_RET           ret;
     TDD_DVP_SR_USR_CFG_T  camera_cfg = {
-         .pwr = {.pin = BOARD_CAMERA_POWER_PIN, .active_level = TUYA_GPIO_LEVEL_LOW},
-         .rst = {.pin = BOARD_CAMERA_RST_PIN, .active_level = TUYA_GPIO_LEVEL_LOW},
+         .pwr = {.pin = TUYA_GPIO_NUM_MAX, .active_level = TUYA_GPIO_LEVEL_LOW},
+         .rst = {.pin = (TUYA_GPIO_NUM_E)JIELI_CAMERA_RESET, .active_level = TUYA_GPIO_LEVEL_LOW},
          .i2c = {.port = BOARD_CAMERA_I2C_PORT, .clk = BOARD_CAMERA_I2C_SCL, .sda = BOARD_CAMERA_I2C_SDA},
-         .clk = BOARD_CAMERA_CLK,
+         .clk = 24000000U,
     };
 
 #if defined(JIELI_BOARD_CAMERA_GC2145) && (JIELI_BOARD_CAMERA_GC2145 == 1)

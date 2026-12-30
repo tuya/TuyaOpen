@@ -5,6 +5,8 @@ import sys
 import os
 import json
 import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import click
 from kconfiglib import Kconfig
 from menuconfig import menuconfig
@@ -538,9 +540,44 @@ endchoice
     pass
 
 
+def _create_board_from_template(platform, template, name):
+    """Create a board discovered by Kconfig.choice without editing its parent."""
+    reserved = {"config", "all", "clean", "help", "install", "test", "package", "edit_cache", "rebuild_cache"}
+    if name.lower() in reserved or re.fullmatch(r"(?i)con|prn|aux|nul|(?:com|lpt)[1-9]", name):
+        raise click.ClickException(f"Reserved board name: {name}")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+        raise click.ClickException("Use a board identifier starting with a letter, followed by letters, digits or _.")
+    if any(p.name.upper() == name.upper() for p in platform.iterdir()):
+        raise click.ClickException(f"Board already exists: {name}")
+    symbol = re.compile(r"^\s*(?:menu)?config\s+BOARD_CHOICE_" + name.upper() + r"\b", re.MULTILINE)
+    for path in platform.parent.rglob("Kconfig*"):
+        if path.is_file() and symbol.search(path.read_text(encoding="utf-8")):
+            raise click.ClickException(f"Board identifier already defined in {path}: {name}")
+    files = (platform / template / "board.template").read_text(encoding="utf-8").split()
+    if "Kconfig" not in files or any(f.lower() == "board.template" or not re.fullmatch(r"[\w-][\w.-]*", f) for f in files):
+        raise click.ClickException("List Kconfig and board filenames in board.template.")
+    sources = {f: platform / template / f for f in ["Kconfig.choice", *files]}
+    sources[f"config/{name}.config"] = platform / "config" / f"{template}.config"
+    # Stage outside the discovery glob until all files are ready.
+    with TemporaryDirectory(dir=platform) as tmp:
+        target = Path(tmp) / name
+        (target / "config").mkdir(parents=True)
+        for filename, path in sources.items():
+            if not path.is_file() or path.is_symlink():
+                raise click.ClickException(f"Missing or linked template file: {path}")
+            text = path.read_text(encoding="utf-8")
+            if filename == "Kconfig.choice":
+                text = re.sub(r'bool "[^"]+"', f'bool "{name}"', text, count=1)
+            text = text.replace("BOARD_CHOICE_" + template.upper(), "BOARD_CHOICE_" + name.upper())
+            (target / filename).write_text(text.replace(f'"{template}"', f'"{name}"'), encoding="utf-8")
+        target.rename(platform / name)
+
+
 @click.command(help="Creating board-specific BSP \
 (Board Support Package) with hardware drivers.")
-def new_board_exec():
+@click.option("--template", help="Board template in PLATFORM/BOARD format.")
+@click.option("--name", "new_board_name", help="New board directory name.")
+def new_board_exec(template, new_board_name):
     logger = get_logger()
     params = get_global_params()
 
@@ -549,11 +586,28 @@ def new_board_exec():
     boards.sort()
     logger.debug(f"sub boards: {boards}")
 
-    platform, _ = list_menu("Choice platform", boards)
-    logger.note("Input new board name.")
-    new_board_name = input("input: ")
+    if template is None:
+        platform, _ = list_menu("Choice platform", boards)
+    else:
+        platform, _, template = template.partition("/")
+        if platform not in boards or not template:
+            raise click.ClickException("Expected a template in PLATFORM/BOARD format.")
 
     board_path = os.path.join(boards_root, platform)
+    templates = sorted(p.parent.name for p in Path(board_path).glob("*/board.template") if p.is_file())
+    if template and template not in templates:
+        raise click.ClickException(f"Unknown board template: {template}")
+    if templates and not template:
+        template, _ = list_menu("Choice board template", templates)
+    if new_board_name is None:
+        new_board_name = input("Input new board name: ")
+    if template:
+        _create_board_from_template(Path(board_path), template, new_board_name)
+        logger.note(f"Created boards/{platform}/{new_board_name}")
+        return
+
+    if new_board_name in (".", "..") or re.search(r"[/\\:]", new_board_name):
+        raise click.ClickException("Expected a board name, not a path.")
     new_board_path = os.path.join(board_path, new_board_name)
     if os.path.exists(new_board_path):
         logger.error(f"Directory already exists: {new_board_path}.")

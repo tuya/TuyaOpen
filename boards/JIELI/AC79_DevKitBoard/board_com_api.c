@@ -14,7 +14,7 @@
 #include "tdd_button_adc.h"
 #endif
 
-#if defined(ENABLE_MEDIA) && (ENABLE_MEDIA == 1)
+#if defined(ENABLE_MEDIA) && (ENABLE_MEDIA == 1) && defined(ENABLE_AUDIO) && (ENABLE_AUDIO == 1)
 #include "tdd_audio.h"
 #include "tkl_audio.h"
 
@@ -36,7 +36,7 @@ OPERATE_RET board_register_hardware(void)
 {
     OPERATE_RET ret = OPRT_OK;
 
-#if defined(ENABLE_MEDIA) && (ENABLE_MEDIA == 1)
+#if defined(ENABLE_MEDIA) && (ENABLE_MEDIA == 1) && defined(ENABLE_AUDIO) && (ENABLE_AUDIO == 1)
     TDD_AUDIO_T5AI_T audio_cfg = {
         .aec_enable       = FALSE,
         .ai_chn           = TKL_AI_0,

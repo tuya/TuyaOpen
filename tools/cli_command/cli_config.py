@@ -24,6 +24,8 @@
 import os
 import sys
 import json
+from collections import Counter
+from pathlib import Path
 import click
 from kconfiglib import Kconfig
 from menuconfig import menuconfig
@@ -163,8 +165,17 @@ def get_board_config_dir(board_path):
         if entry.is_dir():
             # TuyaOpen/boards/xxx/config
             ret.append(os.path.join(entry, "config"))
-
+            # Board-local presets opt in through Kconfig.choice.
+            ret.extend(str(path) for path in Path(entry).glob("*/config")
+                       if path.is_dir() and (path.parent / "Kconfig.choice").is_file())
     return ret
+
+
+def _match_config(paths, name):
+    matches = [path for path in paths if os.path.basename(path) == name]
+    if len(matches) > 1:
+        raise click.ClickException(f"Ambiguous preset {name}, matching files: " + ", ".join(matches))
+    return matches[0] if matches else None
 
 
 def _invalidate_derived_artifacts():
@@ -225,17 +236,17 @@ def _load_current_kconfig():
                             params["using_config"])
 
 
-def _list_known_configs():
+def _list_known_configs(wanted):
     '''
-    Every selectable minimal config: the app's own config dir plus each
-    board's default config dir.
+    Search app presets first, then board defaults.
     '''
     params = get_global_params()
     configs = get_files_from_path(".config",
                                  params["app_configs_path"], 1)
+    if any(os.path.basename(path) == wanted for path in configs):
+        return configs
     board_dirs = get_board_config_dir(params["boards_root"])
-    configs += get_files_from_path(".config", board_dirs, 0)
-    return sorted(configs)
+    return get_files_from_path(".config", board_dirs, 0)
 
 
 def _resolve_config_path(name):
@@ -247,10 +258,7 @@ def _resolve_config_path(name):
     if os.path.isfile(name):
         return name
     wanted = name if name.endswith(".config") else name + ".config"
-    for path in _list_known_configs():
-        if os.path.basename(path) == wanted:
-            return path
-    return None
+    return _match_config(_list_known_configs(wanted), wanted)
 
 
 def _expand_min_config(min_config):
@@ -294,34 +302,34 @@ def config_choice_exec(default, config, list_configs):
         config_list = get_files_from_path(".config", config_dir, 0)
 
     config_list.sort()
+    names = [os.path.basename(f) for f in config_list]
+    counts = Counter(names)
+    show_list = [path if counts[name] > 1 else name for path, name in zip(config_list, names)]
 
     if list_configs:
-        show_list = [os.path.basename(f) for f in config_list]
         for name in show_list:
             print(name)
         sys.exit(0)
-
-    full_clean_project()
 
     if config is not None:
         # non-interactive: match by filename
         if not config.endswith(".config"):
             config += ".config"
-        matched = [f for f in config_list if os.path.basename(f) == config]
-        if not matched:
-            show_list = [os.path.basename(f) for f in config_list]
+        choice_config = _match_config(config_list, config)
+        if not choice_config:
             logger.error(f"Config '{config}' not found. Available: {show_list}")
             sys.exit(1)
-        choice_config = matched[0]
     else:
         # interactive selection
-        show_list = [os.path.basename(conf) for conf in config_list]
         _, index = list_menu("Choice config file", show_list)
         choice_config = config_list[index]
 
+    full_clean_project()
+
     # copy config file
     app_default_config = params["app_default_config"]
-    copy_file(choice_config, app_default_config)
+    if not copy_file(choice_config, app_default_config):
+        raise click.ClickException(f"Failed to copy preset: {choice_config}")
     init_using_config(force=True)
     logger.note(f"Choice config: {choice_config}")
     sys.exit(0)

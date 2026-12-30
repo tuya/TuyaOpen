@@ -2,15 +2,14 @@ config PLATFORM_CHOICE
     string
     default "JIELI"
 
-config CHIP_CHOICE
-    string
-    default "wl83" if BOARD_CHOICE_AC792N_DEVELOP_BOARD
-    default "wl82"
+choice
+    prompt "Choose a Jieli board"
+    default BOARD_CHOICE_AC79_DEVKITBOARD
+    rsource "./*/Kconfig.choice"
+endchoice
 
-config BOARD_CHOICE
-    string
-    default "AC792N_Develop_Board" if BOARD_CHOICE_AC792N_DEVELOP_BOARD
-    default "AC79_DevKitBoard"
+# Board defaults must precede the shared fallback values.
+rsource "./*/Kconfig"
 
 config PLATFORM_JIELI
     bool
@@ -27,16 +26,15 @@ config LITTLE_END
 rsource "./TKL_Kconfig"
 
 # The WL83 vendor CVP configuration depends on media support. Enable it by
-# default for Jieli boards, while keeping the option user-configurable.
+# default on WL83 even when no audio device is registered.
 config ENABLE_MEDIA
     bool "Enable Jieli media/audio codecs"
-    default y
-    select ENABLE_AUDIO_CODECS
+    default y if CHIP_WL83
+    select ENABLE_AUDIO_CODECS if ENABLE_AUDIO
     help
         Enable the TuyaOpen TDD audio codec on Jieli WL82/WL83 targets.
-        This option defaults to enabled but is not forced on. WL83 vendor
-        builds depend on media support for their CVP configuration, so
-        setting this option to n is unsupported on WL83.
+        The WL83 SDK requires media support for CVP even on boards
+        without an audio device.
 
 # ENABLE_LIBLVGL is deliberately left at its upstream default (n) here. The
 # per-board snapshots in boards/JIELI/config/ set CONFIG_ENABLE_LIBLVGL=y, so a
@@ -46,23 +44,14 @@ config ENABLE_MEDIA
 
 config ENABLE_JIELI_ADKEY_BUTTON
     bool "Register the Jieli K1 ADKEY through Tuya Button TDL"
-    default y
     select ENABLE_BUTTON
     select ENABLE_BUTTON_ADC
     help
         Register the board K1 ADC ladder as a standard Tuya ADC button so apps
         can receive debounced press and release events through TDL.
 
-config JIELI_UART_LOG_PORT
-    int "SDK UART controller used for logging"
-    default 1 if BOARD_CHOICE_AC79_DEVKITBOARD
-    default 0
-    range 0 5
-
 config JIELI_UART_LOG_BAUDRATE
     int "UART log baud rate"
-    default 115200 if BOARD_CHOICE_AC79_DEVKITBOARD
-    default 115200 if BOARD_CHOICE_AC792N_DEVELOP_BOARD
     default 115200
     range 1200 4000000
 
@@ -79,22 +68,52 @@ config ENABLE_JIELI_USB_CDC_LOG
         When enabled, tkl_log_output routes system logs to the USB CDC-ACM
         virtual serial port instead of the default hardware UART port.
 
-choice
-    prompt "Choice a Jieli board"
-    default BOARD_CHOICE_AC79_DEVKITBOARD
+menu "Flash and Partition Configuration"
 
-    config BOARD_CHOICE_AC79_DEVKITBOARD
-        bool "AC79_DevKitBoard (AC791)"
+config JIELI_WL83_HID_UPGRADE
+    bool "WL83 USB HID recovery (40 KiB VM, new flash layout)"
+    depends on CHIP_WL83 && JIELI_BOARD_DUAL_BANK
+    default y
+    help
+        Reserve 40 KiB for USB HID recovery on new WL83 dual-bank devices.
+        Disable for existing 32 KiB layouts. Switching layouts moves the A/B
+        boundary and requires a backup and full wired provisioning.
 
-    config BOARD_CHOICE_AC792N_DEVELOP_BOARD
-        bool "AC792N_Develop_Board (AC7926A reference profile)"
+config JIELI_VM_KIB
+    int
+    default 40 if JIELI_WL83_HID_UPGRADE
+    default 32
 
-endchoice
+config JIELI_TUYAOPEN_BASE
+    hex "TuyaOpen data partition base address"
+    default 0x00120000 if JIELI_BOARD_FLASH_MIB = 2
+    default 0x00300000 if JIELI_BOARD_FLASH_MIB = 4
+    default 0x00F00000 if JIELI_BOARD_FLASH_MIB = 16
+    default 0x00700000
+    help
+        Start address (4 KiB aligned) of the TuyaOpen reserved flash region
+        (KV_KEY, KV_DATA, UF, RCD, USER0). Must fit within
+        JIELI_BOARD_FLASH_MIB. In dual-bank OTA mode, each application bank
+        gets (JIELI_TUYAOPEN_BASE - JIELI_VM_KIB * 1024) / 2 bytes.
 
-if BOARD_CHOICE_AC79_DEVKITBOARD
-    rsource "./AC79_DevKitBoard/Kconfig"
-endif
+config JIELI_KV_KEY_SIZE
+    hex "KV key partition size (bytes, 4 KiB aligned)"
+    default 0x00001000
 
-if BOARD_CHOICE_AC792N_DEVELOP_BOARD
-    rsource "./AC792N_Develop_Board/Kconfig"
-endif
+config JIELI_KV_DATA_SIZE
+    hex "KV data partition size (bytes, 4 KiB aligned)"
+    default 0x00010000
+
+config JIELI_UF_SIZE
+    hex "UF file system partition size (bytes, 4 KiB aligned)"
+    default 0x00080000
+
+config JIELI_RCD_SIZE
+    hex "RCD partition size (bytes, 4 KiB aligned)"
+    default 0x00030000
+
+config JIELI_USER0_SIZE
+    hex "User0 partition size (bytes, 4 KiB aligned)"
+    default 0x00010000
+
+endmenu

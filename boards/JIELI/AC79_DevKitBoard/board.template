@@ -1,0 +1,9 @@
+Kconfig
+Kconfig.spi
+CMakeLists.txt
+board_com_api.c
+board_com_api.h
+board_ex_module.c
+board_ex_module.h
+audio_config.h
+jieli_media.h
