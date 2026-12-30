@@ -1227,9 +1227,10 @@ OPERATE_RET __ai_biz_recv_handle(CHAR_T *data, UINT_T len, AI_FRAG_FLAG frag)
             return OPRT_OK;
         }
 
-#if defined(AI_VERSION) && (0x01 == AI_VERSION)
-        offset += SIZEOF(UINT_T);
-#endif
+        offset = tuya_ai_basic_get_payload_offset(data, offset);
+        if (offset > len) {
+            return OPRT_INVALID_PARM;
+        }
         payload = data + offset;
 
         rt = __ai_parse_biz_head(type, payload, &biz_head, &offset, len - offset);

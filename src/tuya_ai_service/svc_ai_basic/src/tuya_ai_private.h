@@ -38,4 +38,6 @@
 #define OS_REALLOC(ptr, size) tal_realloc(ptr, size)
 #endif
 
+UINT_T tuya_ai_basic_get_payload_offset(CONST CHAR_T *data, UINT_T attr_end);
+
 #endif
