@@ -1,3 +1,43 @@
+if BOARD_CHOICE_AC792N_DEVELOP_BOARD
+
+config BOARD_CHOICE
+    string
+    default "AC792N_Develop_Board"
+
+config CHIP_CHOICE
+    string
+    default "wl83"
+
+config ENABLE_GPIO
+    default y
+
+config ENABLE_ADC
+    default y
+
+config ENABLE_I2C
+    default y
+
+config ENABLE_PWM
+    default y
+
+config ENABLE_TIMER
+    default y
+
+config ENABLE_JIELI_ADKEY_BUTTON
+    default y
+
+config ENABLE_AUDIO
+    default y
+
+config ENABLE_MIPI_DSI
+    default y if ENABLE_DISPLAY
+
+config ENABLE_DMA2D
+    default y if ENABLE_DISPLAY
+
+config ENABLE_MIPI_CSI
+    default y if JIELI_AC792N_CAMERA_MIPI_CSI
+
 config BOARD_CONFIG
     bool
     default y
@@ -31,11 +71,11 @@ config JIELI_BOARD_USB_ROLE
         full-speed device port (TCFG_FUSB_DEVICE).
 
 config JIELI_BOARD_FLASH_MIB
-    int
+    int "Flash size (MiB)"
     default 8
 
 config JIELI_BOARD_SDRAM_MIB
-    int
+    int "SDRAM size (MiB)"
     default 16
 
 config JIELI_BOARD_EXTERNAL_DDR
@@ -53,26 +93,56 @@ config JIELI_BOARD_DUAL_BANK
         CONFIG_DOUBLE_BANK_ENABLE into the vendor app config, so
         support_dual_bank_update_en is 1 and tkl_ota can write the inactive
         bank. Needs the flasher to split the application area in two, which
-        halves it to 0x37C000 bytes (3,653,632 bytes, about 3.48 MiB) with the
-        8 MiB layout: 64 KiB boot areas x2, 32 KiB VM and a 7 MiB app-area
-        boundary. The chat bot demo must fit in one bank to use OTA.
+        limits the JL stream to 0x36B000 bytes with the default 40 KiB VM
+        or 0x36C000 with the legacy 32 KiB VM at the 7 MiB data boundary.
+        Changing the bank layout requires a full wired flash.
+
+# J26 shares UART2 between the CLI and logs.
+config TUYA_UART_CLI_PORT
+    int
+    range 0 4
+    default 2
 
 config JIELI_BOARD_LOG_UART_PORT
-    int
-    default 0
+    int "Log UART (SDK number)"
+    range 0 4
+    default 2
 
 config JIELI_BOARD_LOG_UART_TX_PIN
-    string
-    default ""
-    help
-        Only a chip whose staged board file has to be rewritten needs this.
-        Empty means the vendor header keeps the pin it already has.
+    string "Log UART TX (IO_PORTx_nn)"
+    default "IO_PORTB_04"
 
-config JIELI_BOARD_HAS_SERVICE_UART
-    bool
-    default n
-    help
-        Whether the board carries the second UART the TAL CLI is routed to.
+config JIELI_BOARD_LOG_UART_RX_PIN
+    string "Log UART RX (IO_PORTx_nn, empty for TX only)"
+    default "IO_PORTB_05"
+
+if JIELI_BOARD_LOG_UART_PORT != 1
+config JIELI_BOARD_UART1_TX_PIN
+    int "UART1 TX pin"
+    range 0 113
+    default 4
+
+config JIELI_BOARD_UART1_RX_PIN
+    int "UART1 RX pin"
+    range 0 113
+    default 5
+endif
+
+if TUYA_UART_CLI_PORT != JIELI_BOARD_LOG_UART_PORT && TUYA_UART_CLI_PORT != 1 && TUYA_UART_CLI_PORT != 2
+config JIELI_BOARD_CLI_TX_PIN
+    int "CLI TX pin"
+    range 0 113
+    default 18 if TUYA_UART_CLI_PORT = 3
+    default 22 if TUYA_UART_CLI_PORT = 4
+    default 6
+
+config JIELI_BOARD_CLI_RX_PIN
+    int "CLI RX pin"
+    range 0 113
+    default 19 if TUYA_UART_CLI_PORT = 3
+    default 23 if TUYA_UART_CLI_PORT = 4
+    default 7
+endif
 
 config JIELI_BOARD_HAS_DISPLAY
     bool
@@ -83,13 +153,13 @@ if JIELI_BOARD_HAS_DISPLAY
         string
         default "MIPI_480x800_ST7701S"
 
-    config JIELI_BOARD_DISPLAY_RESET_IO
-        string
-        default "IO_PORTB_00"
+    config JIELI_BOARD_DISPLAY_RESET_PIN
+        int
+        default 16
 
-    config JIELI_BOARD_DISPLAY_BACKLIGHT_IO
-        string
-        default "IO_PORTB_01"
+    config JIELI_BOARD_DISPLAY_BACKLIGHT_PIN
+        int
+        default 17
 
     config JIELI_MIPI_DSI_PLL4_MHZ_OVERRIDE
         int "MIPI-DSI PLL4 override (MHz, 0 = derive from PCLK)"
@@ -102,8 +172,20 @@ if JIELI_BOARD_HAS_DISPLAY
             (100..600 MHz).
 endif
 
-# TKL PWM pins, one complementary H/L pair per MCPWM channel. Staged into
-# tuya_board_periph_config.h.
+if JIELI_BOARD_LOG_UART_PORT != 2
+config JIELI_BOARD_UART2_TX_PIN
+    int "UART2 TX pin"
+    range 0 113
+    default 20
+
+config JIELI_BOARD_UART2_RX_PIN
+    int "UART2 RX pin"
+    range 0 113
+    default 21
+
+endif
+
+# TKL PWM pins, one complementary H/L pair per MCPWM channel.
 config JIELI_BOARD_PWM0_H_PIN
     int "PWM0 (MCPWM0) H pin (flat GPIO number)"
     range 0 127
@@ -144,9 +226,43 @@ config JIELI_BOARD_PWM3_L_PIN
     range 0 127
     default 29
 
-# TKL IIC pins. IIC0/IIC1 are the hardware ports; IIC2 is the software
-# (bit-banged) one, whose pins the SDK takes from platform data rather than the
-# crossbar. All six are staged into tuya_board_periph_config.h.
+config ENABLE_JIELI_PWM4_PIN
+    bool "Assign a default pin to PWM4 (TIMER2)"
+    default n
+
+config JIELI_BOARD_PWM4_PIN
+    int "PWM4 output pin"
+    depends on ENABLE_JIELI_PWM4_PIN
+    range 0 113
+
+config ENABLE_JIELI_PWM5_PIN
+    bool "Assign a default pin to PWM5 (TIMER3)"
+    default n
+
+config JIELI_BOARD_PWM5_PIN
+    int "PWM5 output pin"
+    depends on ENABLE_JIELI_PWM5_PIN
+    range 0 113
+
+config ENABLE_JIELI_PWM6_PIN
+    bool "Assign a default pin to PWM6 (TIMER4)"
+    default n
+
+config JIELI_BOARD_PWM6_PIN
+    int "PWM6 output pin"
+    depends on ENABLE_JIELI_PWM6_PIN
+    range 0 113
+
+config ENABLE_JIELI_PWM7_PIN
+    bool "Assign a default pin to PWM7 (TIMER5)"
+    default n
+
+config JIELI_BOARD_PWM7_PIN
+    int "PWM7 output pin"
+    depends on ENABLE_JIELI_PWM7_PIN
+    range 0 113
+
+# IIC0..2 use hardware controllers. IIC3 is software only.
 config JIELI_BOARD_IIC0_SCL_PIN
     int "IIC0 SCL pin (flat GPIO number)"
     range 0 127
@@ -172,14 +288,30 @@ config JIELI_BOARD_IIC1_SDA_PIN
     default 71
 
 config JIELI_BOARD_IIC2_SCL_PIN
-    int "IIC2 (software IIC) SCL pin (flat GPIO number)"
+    int "IIC2 (hardware IIC) SCL pin (flat GPIO number)"
     range 0 127
     default 78
 
 config JIELI_BOARD_IIC2_SDA_PIN
-    int "IIC2 (software IIC) SDA pin (flat GPIO number)"
+    int "IIC2 (hardware IIC) SDA pin (flat GPIO number)"
     range 0 127
     default 77
+
+config ENABLE_JIELI_IIC3
+    bool "Enable software IIC3"
+    default n
+    help
+        Choose two distinct, unused GPIOs for SCL and SDA.
+
+if ENABLE_JIELI_IIC3
+config JIELI_BOARD_IIC3_SCL_PIN
+    int "IIC3 SCL pin"
+    range 0 113
+
+config JIELI_BOARD_IIC3_SDA_PIN
+    int "IIC3 SDA pin"
+    range 0 113
+endif
 
 config ENABLE_BOARD_CAMERA_CSI2
     bool
@@ -192,7 +324,7 @@ config ENABLE_BOARD_CAMERA_DVP0
 # Exactly one of the two camera connectors can be fitted and built: CAM1 is
 # the MIPI-CSI2 port and CAM2 the DVP0 port. A project with no camera clears
 # both so the camera stack is not pulled in.
-choice
+choice JIELI_BOARD_WL83_CAMERA
     prompt "Camera module"
     default JIELI_AC792N_CAMERA_MIPI_CSI
 
@@ -212,3 +344,5 @@ choice
         bool "None"
 
 endchoice
+
+endif # BOARD_CHOICE_AC792N_DEVELOP_BOARD

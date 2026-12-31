@@ -1,0 +1,48 @@
+if BOARD_CHOICE_AC792N_DEVELOP_BOARD
+
+config JIELI_BOARD_SPI0_CLK_PIN
+    int "SPI0 CLK pin"
+    range 0 113
+    default 35
+
+config JIELI_BOARD_SPI0_DO_PIN
+    int "SPI0 DO pin"
+    range 0 113
+    default 36
+
+config JIELI_BOARD_SPI0_DI_PIN
+    int "SPI0 DI pin"
+    range 0 113
+    default 37
+
+config JIELI_BOARD_SPI1_CLK_PIN
+    int "SPI1 CLK pin"
+    range 0 113
+    default 32
+
+config JIELI_BOARD_SPI1_DO_PIN
+    int "SPI1 DO pin"
+    range 0 113
+    default 33
+
+config JIELI_BOARD_SPI1_DI_PIN
+    int "SPI1 DI pin"
+    range 0 113
+    default 34
+
+config JIELI_BOARD_SPI2_CLK_PIN
+    int "SPI2 CLK pin"
+    range 0 113
+    default 50
+
+config JIELI_BOARD_SPI2_DO_PIN
+    int "SPI2 DO pin"
+    range 0 113
+    default 51
+
+config JIELI_BOARD_SPI2_DI_PIN
+    int "SPI2 DI pin"
+    range 0 113
+    default 52
+
+endif

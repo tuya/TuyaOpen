@@ -4,9 +4,12 @@ config ENABLE_UART
     bool
     default y
 
-config ENABLE_SPI
-    bool "Compile Jieli TKL SPI adapter"
-    default n
+menuconfig ENABLE_SPI
+    bool "Enable SPI"
+
+if ENABLE_SPI
+rsource "./*/Kconfig.spi"
+endif
 
 config ENABLE_WIFI
     bool
@@ -25,20 +28,16 @@ config ENABLE_EXT_RAM
     default y
 
 config ENABLE_GPIO
-    bool
-    default y
+    bool "Enable GPIO"
 
 config ENABLE_ADC
-    bool
-    default y
+    bool "Enable ADC"
 
 config ENABLE_I2C
     bool "Compile Jieli TKL I2C adapter"
-    default y
 
 config ENABLE_PWM
     bool "Compile Jieli TKL PWM adapter"
-    default y
 
 config ENABLE_DVP
     bool "Compile Jieli TKL DVP camera adapter"
@@ -46,22 +45,18 @@ config ENABLE_DVP
 
 config ENABLE_MIPI_DSI
     bool "Compile Jieli TKL MIPI-DSI display adapter"
-    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && ENABLE_DISPLAY
     default n
 
 config ENABLE_MIPI_CSI
     bool "Compile Jieli TKL MIPI-CSI camera adapter"
-    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && JIELI_AC792N_CAMERA_MIPI_CSI
     default n
 
 config ENABLE_DMA2D
     bool "Compile Jieli TKL DMA2D hardware acceleration adapter"
-    default y if BOARD_CHOICE_AC792N_DEVELOP_BOARD && ENABLE_DISPLAY
     default n
 
 config ENABLE_MCU8080
     bool "Compile Jieli TKL MCU8080 adapter"
-    default y if BOARD_CHOICE_AC79_DEVKITBOARD
     default n
 
 config ENABLE_PM
@@ -69,10 +64,17 @@ config ENABLE_PM
     default y
 
 config ENABLE_TIMER
-    bool
+    bool "Enable TIMER"
+
+config ENABLE_WATCHDOG
+    bool "Compile Jieli TKL watchdog adapter"
     default y
 
-config ENABLE_AUDIO
-    bool "Compile the TAL audio algorithms (RNN VAD, keyword spotting)"
-    default y if BOARD_CHOICE_AC79_DEVKITBOARD
+menuconfig ENABLE_AUDIO
+    bool "Enable audio input and output"
+    default n
+
+config ENABLE_TAL_AUDIO
+    bool "TAL audio processing (AEC, VAD, KWS)"
+    depends on ENABLE_AUDIO
     default n

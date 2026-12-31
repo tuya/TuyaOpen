@@ -869,7 +869,7 @@ __exit:
  *
  * This function initializes the CLI module by calling the
  * tal_cli_init_with_uart() function with the UART number set to
- * TUYA_UART_NUM_0.
+ * TUYA_UART_CLI_PORT (UART0 unless overridden by the board).
  *
  * @return Returns OPRT_OK if the CLI is successfully initialized, otherwise
  * returns an error code.
@@ -877,7 +877,7 @@ __exit:
 int tal_cli_init(void)
 {
     OPERATE_RET rt = OPRT_OK;
-    TUYA_CALL_ERR_RETURN(tal_cli_init_with_uart(TUYA_UART_NUM_0));
+    TUYA_CALL_ERR_RETURN(tal_cli_init_with_uart(TUYA_UART_CLI_PORT));
 
     extern void tuya_sys_cli_init(void);
     tuya_sys_cli_init();

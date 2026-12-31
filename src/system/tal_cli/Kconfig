@@ -1,4 +1,10 @@
 # Kconfig - CLI command group configuration
+config TUYA_UART_CLI_PORT
+    int "UART port for TAL CLI"
+    default 0
+    help
+      UART number used by tal_cli_init(). Pin routing is board-specific.
+
 menuconfig ENABLE_SERIAL_CLI_CMD
     bool "Enable serial CLI commands"
     default n

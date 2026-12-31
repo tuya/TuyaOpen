@@ -9,6 +9,21 @@ set(MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
 # MODULE_NAME
 get_filename_component(MODULE_NAME ${MODULE_PATH} NAME)
 
+# K1 and the speaker mute line are hardwired on this board.
+set(console_pins ${CONFIG_JIELI_BOARD_LOG_UART_TX_PIN} ${CONFIG_JIELI_BOARD_LOG_UART_RX_PIN}
+                 ${CONFIG_JIELI_BOARD_SERVICE_UART_TX_PIN} ${CONFIG_JIELI_BOARD_SERVICE_UART_RX_PIN})
+if(CONFIG_TUYA_UART_CLI_PORT EQUAL 1)
+    list(APPEND console_pins ${CONFIG_JIELI_BOARD_UART1_TX_PIN} ${CONFIG_JIELI_BOARD_UART1_RX_PIN})
+endif()
+foreach(pin IN LISTS console_pins)
+    if(CONFIG_ENABLE_JIELI_ADKEY_BUTTON AND pin MATCHES "^(IO_PORTB_0?1|17)$")
+        message(FATAL_ERROR "UART conflicts with K1 on PB1. Move the UART or disable ENABLE_JIELI_ADKEY_BUTTON.")
+    endif()
+    if(CONFIG_ENABLE_AUDIO AND pin MATCHES "^(IO_PORTB_0?2|18)$")
+        message(FATAL_ERROR "UART conflicts with speaker mute on PB2. Move the UART or disable ENABLE_AUDIO.")
+    endif()
+endforeach()
+
 # LIB_SRCS
 aux_source_directory(${MODULE_PATH} LIB_SRCS)
 
@@ -33,10 +48,6 @@ target_include_directories(${MODULE_NAME}
         ${LIB_PUBLIC_INC}
     )
 
-# The TKL adapter target lives under the platform tree and force-includes this
-# board's audio_config.h for the wl83 capture path, so it is built from here
-# where the board can export the header.
-set(JIELI_BOARD_AUDIO_CONFIG "${MODULE_PATH}/audio_config.h")
 add_subdirectory(
     "${TOP_SOURCE_DIR}/platform/JIELI/tuyaos/tuyaos_adapter"
     "${CMAKE_CURRENT_BINARY_DIR}/jieli_tuya_adapter"

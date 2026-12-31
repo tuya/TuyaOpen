@@ -90,6 +90,7 @@ static TUYA_DVP_FRAME_MANAGE_T *__tdd_dvp_frame_manage_malloc(TUYA_FRAME_FMT_E f
     }
 
     if(sizeof(TUYA_DVP_FRAME_MANAGE_T) > sizeof(tdd_frame->rsv)) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
         dvp_frame = NULL;
         goto __EXIT;
     }
@@ -131,7 +132,15 @@ static OPERATE_RET __tdd_dvp_frame_post_handler(TUYA_DVP_FRAME_MANAGE_T *dvp_fra
     tdd_frame->frame.data_len        = dvp_frame->data_len;
     tdd_frame->frame.total_frame_len = dvp_frame->total_frame_len;
 
-    return tdl_camera_post_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, (TDD_CAMERA_FRAME_T *)dvp_frame->arg);
+    /* Empty rejected buffers have no payload. Preserve nonempty fragments. */
+    OPERATE_RET rt = OPRT_INVALID_PARM;
+    if (dvp_frame->data_len != 0) {
+        rt = tdl_camera_post_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
+    }
+    if (rt != OPRT_OK) {
+        tdl_camera_release_tdd_frame((TDD_CAMERA_DEV_HANDLE_T)sg_dvp_dev, tdd_frame);
+    }
+    return rt;
 }
 
 /**

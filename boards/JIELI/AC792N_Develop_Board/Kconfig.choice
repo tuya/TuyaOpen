@@ -1,0 +1,2 @@
+config BOARD_CHOICE_AC792N_DEVELOP_BOARD
+    bool "AC792N_Develop_Board (AC7926A reference profile)"
