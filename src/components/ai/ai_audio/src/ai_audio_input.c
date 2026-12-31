@@ -36,6 +36,13 @@
 #define AI_AUDIO_RECORD_STACK_SIZE (2 * 1024 + 512)
 #endif
 
+#define AI_AUDIO_RECORD_IDLE_SLEEP_MS (10U)
+#define AI_AUDIO_RECORD_POLL_SLEEP_MS (5U)
+#define AI_AUDIO_VAD_PRE_ROLL_MS      (300U)
+#if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
+#define AI_AUDIO_RECORD_RB_EXTRA_MS   (4000U)
+#endif
+
 /***********************************************************
 ***********************typedef define***********************
 ***********************************************************/
@@ -46,6 +53,7 @@ typedef struct {
     AI_AUDIO_VAD_MODE_E  vad_mode;
     AI_AUDIO_VAD_STATE_E vad_flag;
     uint16_t             vad_size;
+    uint32_t             rb_size;
     THREAD_HANDLE        vad_task;
     SEM_HANDLE           task_exit_sem; // posted by the record task's exit cb; stop() waits on it
     TUYA_RINGBUFF_T      ringbuf;
@@ -308,10 +316,22 @@ static void __audio_frame_put(TDL_AUDIO_FRAME_FORMAT_E type, TDL_AUDIO_STATUS_E 
     } else {
         /* In auto mode, cache the data to ring buffer */
         tal_mutex_lock(sg_recorder->mutex);
-        uint32_t len = tuya_ring_buff_used_size_get(sg_recorder->ringbuf);
-        if (len >= sg_recorder->vad_size - 1) {
-            /* If ring buffer is full, drop pframe->buf_size */
-            tuya_ring_buff_discard(sg_recorder->ringbuf, data_len);
+        uint32_t len            = tuya_ring_buff_used_size_get(sg_recorder->ringbuf);
+        bool     active_capture = (sg_recorder->wakeup_flag && (sg_recorder->vad_flag == AI_AUDIO_VAD_START));
+        uint32_t max_len        = active_capture
+                                      ? ((sg_recorder->rb_size > data_len) ? (sg_recorder->rb_size - data_len) : 0U)
+                                      : (uint32_t)(sg_recorder->vad_size - 1U);
+        if (len >= max_len) {
+            /* Keep a bounded pre-roll while idle, and only drop during active speech if full rb_size overflows. */
+            uint32_t drop_len = (len - max_len) + data_len;
+            if (drop_len > len) {
+                drop_len = len;
+            }
+            if (active_capture) {
+                PR_WARN("audio input ringbuf overflow, drop %u B (used=%u/%u)", (unsigned int)drop_len,
+                        (unsigned int)len, (unsigned int)sg_recorder->rb_size);
+            }
+            tuya_ring_buff_discard(sg_recorder->ringbuf, drop_len);
         }
         tuya_ring_buff_write(sg_recorder->ringbuf, data, (uint16_t)data_len);
         tal_mutex_unlock(sg_recorder->mutex);
@@ -353,7 +373,7 @@ static void __record_task(void *arg)
     while (sg_recorder->vad_task && tal_thread_get_state(sg_recorder->vad_task) == THREAD_STATE_RUNNING) {
         /* Microphone disabled or not wake-up, don't need to send VAD stat change */
         if (!sg_recorder->enable || !sg_recorder->wakeup_flag) {
-            tal_system_sleep(10);
+            tal_system_sleep(AI_AUDIO_RECORD_IDLE_SLEEP_MS);
             continue;
         }
 
@@ -365,13 +385,53 @@ static void __record_task(void *arg)
             AI_AUDIO_VAD_STATE_E stat =
                 (tkl_vad_get_status() == TKL_VAD_STATUS_SPEECH) ? AI_AUDIO_VAD_START : AI_AUDIO_VAD_STOP;
             if (stat != sg_recorder->vad_flag) {
-                PR_DEBUG("audio input -> wakup flag is %d, auto vad set from %d to %d!", sg_recorder->wakeup_flag,
-                         sg_recorder->vad_flag, stat);
-                sg_recorder->vad_flag = stat;
-                __update_vad_flag(sg_recorder->vad_flag);
+                bool vad_resumed = false;
+                if ((sg_recorder->vad_flag == AI_AUDIO_VAD_START) && (stat == AI_AUDIO_VAD_STOP)) {
+                    /* Drain remaining buffered slices before closing the utterance. */
+                    uint32_t max_drain =
+                        (sg_recorder->slice_size > 0U) ? (sg_recorder->rb_size / sg_recorder->slice_size) : 0U;
+                    for (uint32_t drain = 0; drain < max_drain; drain++) {
+                        if (!sg_recorder->enable || !sg_recorder->wakeup_flag) {
+                            break;
+                        }
+                        if (tkl_vad_get_status() == TKL_VAD_STATUS_SPEECH) {
+                            vad_resumed = true;
+                            break;
+                        }
+                        bool drain_more = false;
+                        __audio_slice_check_and_send(&drain_more);
+                        if (!drain_more) {
+                            break;
+                        }
+                    }
+                    if (!vad_resumed && (tkl_vad_get_status() == TKL_VAD_STATUS_SPEECH)) {
+                        vad_resumed = true;
+                    }
+                }
+                if (vad_resumed) {
+                    continue;
+                }
+                bool                 should_update = false;
+                AI_AUDIO_VAD_STATE_E prev_flag     = AI_AUDIO_VAD_STOP;
+                tal_mutex_lock(sg_recorder->mutex);
+                if (sg_recorder->enable && sg_recorder->wakeup_flag && (stat != sg_recorder->vad_flag)) {
+                    prev_flag             = sg_recorder->vad_flag;
+                    sg_recorder->vad_flag = stat;
+                    should_update         = true;
+                }
+                tal_mutex_unlock(sg_recorder->mutex);
+                if (should_update) {
+                    PR_DEBUG("audio input -> wakup flag is %d, auto vad set from %d to %d!", sg_recorder->wakeup_flag,
+                             prev_flag, stat);
+                    __update_vad_flag(stat);
+                }
             }
         }
 #endif
+
+        if (!more_data) {
+            tal_system_sleep(AI_AUDIO_RECORD_POLL_SLEEP_MS);
+        }
     }
 }
 
@@ -435,13 +495,16 @@ static OPERATE_RET __audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TDL_AUDIO_
     sg_recorder->vad_mode    = cfg->vad_mode;
 
     uint32_t audio_1ms_size = audio_info->sample_rate * audio_info->sample_bits * audio_info->sample_ch_num / 8 / 1000;
-    sg_recorder->vad_size   = (cfg->vad_active_ms + 300) * audio_1ms_size + 1;
+    sg_recorder->vad_size   = (cfg->vad_active_ms + AI_AUDIO_VAD_PRE_ROLL_MS) * audio_1ms_size + 1;
     sg_recorder->slice_size = cfg->slice_ms * audio_1ms_size;
 
-    uint32_t rb_size = sg_recorder->vad_size;
 #if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
+    uint32_t rb_size     = (cfg->vad_active_ms + AI_AUDIO_RECORD_RB_EXTRA_MS) * audio_1ms_size + 1;
+    sg_recorder->rb_size = rb_size;
     TUYA_CALL_ERR_GOTO(tuya_ring_buff_create(rb_size, OVERFLOW_PSRAM_STOP_TYPE, &sg_recorder->ringbuf), __error);
 #else
+    uint32_t rb_size     = sg_recorder->vad_size;
+    sg_recorder->rb_size = rb_size;
     TUYA_CALL_ERR_GOTO(tuya_ring_buff_create(rb_size, OVERFLOW_STOP_TYPE, &sg_recorder->ringbuf), __error);
 #endif
     TUYA_CALL_ERR_GOTO(tal_mutex_create_init(&sg_recorder->mutex), __error);
@@ -463,8 +526,8 @@ static OPERATE_RET __audio_recorder_create(AI_AUDIO_INPUT_CFG_T *cfg, TDL_AUDIO_
     TUYA_CALL_ERR_GOTO(ai_audio_encoder_create(&enc_cfg, &sg_recorder->encoder), __error);
 #endif
     PR_DEBUG("recorder vad mode %d", cfg->vad_mode);
-    PR_DEBUG("recorder total ms %d, slice ms %d, vad active %d ms, vad off timeout %d", rb_size, cfg->slice_ms,
-             cfg->vad_active_ms, cfg->vad_off_ms);
+    PR_DEBUG("recorder rb_size %u B, slice ms %d, vad active %d ms, vad off timeout %d", (unsigned int)rb_size,
+             cfg->slice_ms, cfg->vad_active_ms, cfg->vad_off_ms);
 
     return OPRT_OK;
 
@@ -499,7 +562,7 @@ OPERATE_RET ai_audio_input_start(void)
 
     if (!sg_recorder->vad_task) {
         THREAD_CFG_T thrd_cfg = {
-            .priority   = THREAD_PRIO_5,
+            .priority   = THREAD_PRIO_2,
             .stackDepth = AI_AUDIO_RECORD_STACK_SIZE,
             .thrdname   = "record_task",
         };
@@ -699,9 +762,14 @@ OPERATE_RET ai_audio_input_wakeup_set(bool is_wakeup)
                   sg_recorder->vad_flag);
         sg_recorder->wakeup_flag = is_wakeup;
         if (sg_recorder->vad_mode == AI_AUDIO_VAD_MANUAL) {
+            tal_mutex_lock(sg_recorder->mutex);
             sg_recorder->vad_flag = is_wakeup ? AI_AUDIO_VAD_START : AI_AUDIO_VAD_STOP;
+            tal_mutex_unlock(sg_recorder->mutex);
             __update_vad_flag(sg_recorder->vad_flag);
         } else if (!is_wakeup) {
+            tal_mutex_lock(sg_recorder->mutex);
+            sg_recorder->vad_flag = AI_AUDIO_VAD_STOP;
+            tal_mutex_unlock(sg_recorder->mutex);
             __audio_input_invalidate_and_reset(false);
         }
     }
