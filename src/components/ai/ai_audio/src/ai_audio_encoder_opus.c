@@ -21,6 +21,7 @@
 ************************macro define************************
 ***********************************************************/
 #define OPUS_ENCODE_MAX_PACKET (1500U)
+#define OPUS_SRAM_HEADROOM_MIN (64U * 1024U)
 
 #define OPUS_CTL_CHECK(codec, ...)                                                                                     \
     do {                                                                                                               \
@@ -44,30 +45,38 @@ typedef struct {
     uint8_t     *out_buf;
     uint32_t     out_buf_size;
     uint16_t     expected_cbr_bytes;
+    bool         use_psram;
 } AI_AUDIO_OPUS_CTX_T;
 
 /***********************************************************
 ***********************function define**********************
 ***********************************************************/
-static void *__enc_malloc(size_t size)
+static void *__enc_buf_malloc(size_t size, bool use_psram)
 {
 #if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
-    return tal_psram_malloc(size);
+    if (use_psram) {
+        return tal_psram_malloc(size);
+    }
 #else
-    return tal_malloc(size);
+    (void)use_psram;
 #endif
+    return tal_malloc(size);
 }
 
-static void __enc_free(void *ptr)
+static void __enc_buf_free(void *ptr, bool use_psram)
 {
     if (NULL == ptr) {
         return;
     }
 #if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
-    tal_psram_free(ptr);
+    if (use_psram) {
+        tal_psram_free(ptr);
+        return;
+    }
 #else
-    tal_free(ptr);
+    (void)use_psram;
 #endif
+    tal_free(ptr);
 }
 
 static int __frame_ms_to_opus_duration(uint16_t frame_ms)
@@ -165,7 +174,7 @@ OPERATE_RET ai_audio_encoder_create(const AI_AUDIO_ENCODER_CFG_T *cfg, AI_AUDIO_
         }
     }
 
-    ctx = (AI_AUDIO_OPUS_CTX_T *)__enc_malloc(sizeof(AI_AUDIO_OPUS_CTX_T));
+    ctx = (AI_AUDIO_OPUS_CTX_T *)tal_malloc(sizeof(AI_AUDIO_OPUS_CTX_T));
     if (NULL == ctx) {
         PR_ERR("malloc opus encoder context failed");
         return OPRT_MALLOC_FAILED;
@@ -179,7 +188,20 @@ OPERATE_RET ai_audio_encoder_create(const AI_AUDIO_ENCODER_CFG_T *cfg, AI_AUDIO_
         goto FAILURE_EXIT;
     }
 
-    ctx->codec = (OpusEncoder *)__enc_malloc((size_t)encoder_size);
+    ctx->frame_samples = (cfg->sample_rate / 1000U) * (uint32_t)frame_ms;
+    ctx->in_buf_size   = ctx->frame_samples * (uint32_t)cfg->channels * sizeof(opus_int16);
+    ctx->out_buf_size  = OPUS_ENCODE_MAX_PACKET;
+
+#if defined(ENABLE_EXT_RAM) && (ENABLE_EXT_RAM == 1)
+    /* Prefer internal SRAM when ample headroom exists to avoid PSRAM cache stalls during encoding. */
+    uint32_t total_enc_bytes = (uint32_t)encoder_size + ctx->in_buf_size + ctx->out_buf_size;
+    uint32_t free_sram       = (uint32_t)tal_system_get_free_heap_size();
+    ctx->use_psram           = (free_sram < (total_enc_bytes + OPUS_SRAM_HEADROOM_MIN));
+#else
+    ctx->use_psram = false;
+#endif
+
+    ctx->codec = (OpusEncoder *)__enc_buf_malloc((size_t)encoder_size, ctx->use_psram);
     if (NULL == ctx->codec) {
         PR_ERR("malloc opus encoder state failed (%d bytes)", encoder_size);
         rt = OPRT_MALLOC_FAILED;
@@ -211,27 +233,24 @@ OPERATE_RET ai_audio_encoder_create(const AI_AUDIO_ENCODER_CFG_T *cfg, AI_AUDIO_
     OPUS_CTL_CHECK(ctx->codec, OPUS_SET_EXPERT_FRAME_DURATION(variable_duration));
 
     ctx->expected_cbr_bytes = expected_cbr_bytes;
-    ctx->frame_samples      = (cfg->sample_rate / 1000U) * (uint32_t)frame_ms;
-    ctx->in_buf_size        = ctx->frame_samples * (uint32_t)cfg->channels * sizeof(opus_int16);
-    ctx->in_buf             = (opus_int16 *)__enc_malloc(ctx->in_buf_size);
+    ctx->in_buf             = (opus_int16 *)__enc_buf_malloc(ctx->in_buf_size, ctx->use_psram);
     if (NULL == ctx->in_buf) {
         PR_ERR("malloc opus input buffer failed (%u bytes)", (unsigned int)ctx->in_buf_size);
         rt = OPRT_MALLOC_FAILED;
         goto FAILURE_EXIT;
     }
 
-    ctx->out_buf_size = OPUS_ENCODE_MAX_PACKET;
-    ctx->out_buf      = (uint8_t *)__enc_malloc(ctx->out_buf_size);
+    ctx->out_buf = (uint8_t *)__enc_buf_malloc(ctx->out_buf_size, ctx->use_psram);
     if (NULL == ctx->out_buf) {
         PR_ERR("malloc opus output buffer failed (%u bytes)", (unsigned int)ctx->out_buf_size);
         rt = OPRT_MALLOC_FAILED;
         goto FAILURE_EXIT;
     }
 
-    PR_NOTICE("opus uplink encoder ready: %u Hz %u ch %u bps %u ms %s (%u B/frame) complexity=%d state=%dB",
+    PR_NOTICE("opus uplink encoder ready: %u Hz %u ch %u bps %u ms %s (%u B/frame) complexity=%d state=%dB mem=%s",
               (unsigned int)cfg->sample_rate, (unsigned int)cfg->channels, (unsigned int)bitrate,
               (unsigned int)frame_ms, cfg->vbr ? "VBR" : "CBR", (unsigned int)ctx->expected_cbr_bytes, (int)complexity,
-              encoder_size);
+              encoder_size, ctx->use_psram ? "PSRAM" : "SRAM");
 
     *handle = (AI_AUDIO_ENCODER_HANDLE_T)ctx;
     return OPRT_OK;
@@ -315,15 +334,15 @@ OPERATE_RET ai_audio_encoder_destroy(AI_AUDIO_ENCODER_HANDLE_T handle)
         return OPRT_OK;
     }
 
-    __enc_free(ctx->in_buf);
+    __enc_buf_free(ctx->in_buf, ctx->use_psram);
     ctx->in_buf = NULL;
 
-    __enc_free(ctx->out_buf);
+    __enc_buf_free(ctx->out_buf, ctx->use_psram);
     ctx->out_buf = NULL;
 
-    __enc_free(ctx->codec);
+    __enc_buf_free(ctx->codec, ctx->use_psram);
     ctx->codec = NULL;
 
-    __enc_free(ctx);
+    tal_free(ctx);
     return OPRT_OK;
 }
