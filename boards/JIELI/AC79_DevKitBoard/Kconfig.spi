@@ -1,0 +1,24 @@
+if BOARD_CHOICE_AC79_DEVKITBOARD
+
+choice JIELI_BOARD_SPI1_ROUTE
+    prompt "SPI1 default pins (CLK / DO / DI)"
+    default JIELI_BOARD_SPI1_GROUP_B
+config JIELI_BOARD_SPI1_GROUP_A
+    bool "PB6 / PB7 / PB5"
+config JIELI_BOARD_SPI1_GROUP_B
+    bool "PC9 / PC10 / PC8"
+endchoice
+
+choice JIELI_BOARD_SPI2_ROUTE
+    depends on !JIELI_BOARD_SPI2_RESERVED
+    prompt "SPI2 default pins (CLK / DO / DI)"
+    default JIELI_BOARD_SPI2_GROUP_C if ENABLE_JIELI_UART2
+    default JIELI_BOARD_SPI2_GROUP_A
+config JIELI_BOARD_SPI2_GROUP_A
+    bool "PH0 / PH1 / PH2"
+    depends on !ENABLE_JIELI_UART2
+config JIELI_BOARD_SPI2_GROUP_C
+    bool "PA3 / PA4 / PA2"
+endchoice
+
+endif

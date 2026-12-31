@@ -1,0 +1,2 @@
+config BOARD_CHOICE_AC79_DEVKITBOARD
+    bool "AC79_DevKitBoard (AC791)"

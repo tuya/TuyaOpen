@@ -1,3 +1,43 @@
+if BOARD_CHOICE_AC79_DEVKITBOARD
+
+config BOARD_CHOICE
+    string
+    default "AC79_DevKitBoard"
+
+config CHIP_CHOICE
+    string
+    default "wl82"
+
+config ENABLE_GPIO
+    default y
+
+config ENABLE_ADC
+    default y
+
+config ENABLE_I2C
+    default y
+
+config ENABLE_PWM
+    default y
+
+config ENABLE_TIMER
+    default y
+
+config ENABLE_JIELI_ADKEY_BUTTON
+    default y
+
+config ENABLE_MEDIA
+    default y
+
+config ENABLE_AUDIO
+    default y
+
+config ENABLE_MCU8080
+    default y
+
+config ENABLE_TAL_AUDIO
+    default y if ENABLE_AUDIO
+
 config BOARD_CONFIG
     bool
     default y
@@ -20,11 +60,11 @@ config JIELI_BOARD_USB_ROLE
         full-speed device port (TCFG_FUSB_DEVICE).
 
 config JIELI_BOARD_FLASH_MIB
-    int
+    int "Flash size (MiB)"
     default 8
 
 config JIELI_BOARD_SDRAM_MIB
-    int
+    int "SDRAM size (MiB)"
     default 8
 
 config JIELI_BOARD_EXTERNAL_DDR
@@ -41,42 +81,78 @@ config JIELI_BOARD_DUAL_BANK
         Build the vendor dual-bank (A/B) OTA engine: stages
         CONFIG_DOUBLE_BANK_ENABLE into the vendor app config, so
         support_dual_bank_update_en is 1. The flasher then lays out two
-        application banks below the TuyaOpen span and a 32 KiB VM just under
-        it; the span base in tkl_flash.c (0x700000) is what sizes them.
-        Measured with the guided-UI image on this board: banks of 0x37C000
-        each (0x20020..0x37C000 and 0x37C000..0x6F8000), VM at 0x6F8000.
+        application banks below the 32 KiB VM. With the 8 MiB ChatBot
+        preset, CODE_BOUNDARY_LINE is 0x37E000 and VM_START_ADDR is
+        0x6F8000. Check the download tool report for other layouts.
         Switching a device between single-bank and dual-bank layouts needs a
         full flash: the vendor forbids upgrading across the two.
 
-config JIELI_BOARD_LOG_UART_PORT
+# UART1 carries both logs and TAL CLI.
+config TUYA_UART_CLI_PORT
     int
+    range 0 2
+    default 1
+
+config JIELI_BOARD_LOG_UART_PORT
+    int "Log UART (SDK number)"
+    range 0 2
     default 1
 
 config JIELI_BOARD_LOG_UART_TX_PIN
-    string
+    string "Log UART TX (IO_PORTx_nn)"
     default "IO_PORTB_03"
-    help
-        Only a chip whose staged board file has to be rewritten needs this.
-        Empty means the vendor header keeps the pin it already has.
 
+config JIELI_BOARD_LOG_UART_RX_PIN
+    string "Log UART RX (IO_PORTx_nn, empty for TX only)"
+    default "IO_PORTB_07"
+
+if TUYA_UART_CLI_PORT = 0 && JIELI_BOARD_LOG_UART_PORT != 0
 config JIELI_BOARD_HAS_SERVICE_UART
     bool
     default y
-    help
-        Whether the board carries the second UART the TAL CLI is routed to.
 
-if JIELI_BOARD_HAS_SERVICE_UART
-    config JIELI_BOARD_SERVICE_UART_PORT
-        int
-        default 0
+config JIELI_BOARD_SERVICE_UART_PORT
+    int
+    default TUYA_UART_CLI_PORT
 
-    config JIELI_BOARD_SERVICE_UART_TX_PIN
-        string
-        default "IO_PORTB_06"
+config JIELI_BOARD_SERVICE_UART_TX_PIN
+    string "CLI UART0 TX (IO_PORTx_nn)"
+    default "" if ENABLE_JIELI_ADKEY_BUTTON || ENABLE_AUDIO
+    default "IO_PORTB_01"
 
-    config JIELI_BOARD_SERVICE_UART_RX_PIN
-        string
-        default "IO_PORTB_07"
+config JIELI_BOARD_SERVICE_UART_RX_PIN
+    string "CLI UART0 RX (IO_PORTx_nn)"
+    default "" if ENABLE_JIELI_ADKEY_BUTTON || ENABLE_AUDIO
+    default "IO_PORTB_02"
+endif
+
+if JIELI_BOARD_LOG_UART_PORT != 1
+config JIELI_BOARD_UART1_TX_PIN
+    int "UART1 TX pin"
+    range 0 127
+    default 19
+
+config JIELI_BOARD_UART1_RX_PIN
+    int "UART1 RX pin"
+    range 0 127
+    default 23
+endif
+
+if ENABLE_MCU8080
+config JIELI_BOARD_LCD_DC_PIN
+    int "8080 DC pin (flat GPIO number)"
+    range 0 127
+    default 41
+
+config JIELI_BOARD_LCD_TE_PIN
+    int "8080 tearing effect pin (flat GPIO number)"
+    range 0 127
+    default 32
+
+config JIELI_BOARD_LCD_RST_PIN
+    int "8080 reset pin (flat GPIO number)"
+    range 0 127
+    default 16
 endif
 
 config JIELI_BOARD_HAS_DISPLAY
@@ -152,7 +228,18 @@ config JIELI_BOARD_TP_MIRROR_Y
 # only sees which capture backend the selected module needs, staged as
 # JIELI_BOARD_CAMERA_DVP / JIELI_BOARD_CAMERA_SPI.
 # ---------------------------------------------------------------------------
-choice
+config JIELI_BOARD_CAMERA_DVP
+    bool
+
+config JIELI_BOARD_CAMERA_SPI
+    bool
+
+# SPI capture owns the controller. DVP uses group C data pads and group A controls.
+config JIELI_BOARD_SPI2_RESERVED
+    bool
+    default y if JIELI_BOARD_CAMERA_SPI || JIELI_BOARD_CAMERA_DVP
+
+choice JIELI_BOARD_WL82_CAMERA
     prompt "Camera module"
     # The 24-pin DVP module (J1) is the one the devkit ships with.
     default JIELI_BOARD_CAMERA_GC2145
@@ -162,16 +249,18 @@ choice
 
     config JIELI_BOARD_CAMERA_GC2145
         bool "GC2145 on J1 (24-pin DVP)"
-        # PH2/PH3 are the camera XCLK/RESET and also TKL UART1's fixed pins.
-        depends on !JIELI_BOARD_UART1_ENABLE
+        # PH2/PH3 are the camera XCLK/RESET and also TKL UART2's fixed pins.
+        depends on !ENABLE_JIELI_UART2
         select ENABLE_CAMERA
+        select JIELI_BOARD_CAMERA_DVP
         select ENABLE_DVP
 
     config JIELI_BOARD_CAMERA_GC0310
         bool "GC0310 on J4 (12-pin SPI)"
-        # Same XCLK/RESET pins as the DVP module, same UART1 conflict.
-        depends on !JIELI_BOARD_UART1_ENABLE
+        # Same XCLK/RESET pins as the DVP module, same UART2 conflict.
+        depends on !ENABLE_JIELI_UART2
         select ENABLE_CAMERA
+        select JIELI_BOARD_CAMERA_SPI
         select ENABLE_DVP
 
 endchoice
@@ -196,40 +285,38 @@ if JIELI_BOARD_CAMERA_GC2145 || JIELI_BOARD_CAMERA_GC0310
         range 1 30
 endif
 
-# TKL UART1 is the SDK's uart2 block, which has one fixed pin group on this
-# chip: PH2 (TX) / PH3 (RX). PH2 is also the PWM0 timer output, so a project
-# uses one or the other, not both.
-#
-# Off by default because opening uart2 on this SDK stops the vendor debug
-# console: output stops on PB3 and does not move to the uart2 pins either. That
-# is tolerable for a product that does not need logs and needs a second UART,
-# and unacceptable while developing. PORT_REMAP behaves the same way.
-config JIELI_BOARD_UART1_ENABLE
-    bool "Expose TKL UART1 (SDK uart2, replaces the debug console)"
+# UART2 shares PH2/PH3 with the camera and interrupts vendor debug output.
+config ENABLE_JIELI_UART2
+    bool "Enable UART2 on PH2/PH3 (disables debug output)"
     default n
 
-if JIELI_BOARD_UART1_ENABLE
-config JIELI_BOARD_UART1_TX_PIN
-    int "UART1 TX pin (flat GPIO number)"
+if ENABLE_JIELI_UART2
+config JIELI_BOARD_UART2_TX_PIN
+    int
     range 0 127
     default 114
 
-config JIELI_BOARD_UART1_RX_PIN
-    int "UART1 RX pin (flat GPIO number)"
+config JIELI_BOARD_UART2_RX_PIN
+    int
     range 0 127
     default 115
 endif
 
-# TKL PWM0 is the TIMER2 output, which takes a single pin (no H/L pair).
+# Timer outputs can be remapped before initialization.
 config JIELI_BOARD_PWM0_PIN
-    int "PWM0 (TIMER2 output) pin (flat GPIO number)"
+    int "PWM0 (TIMER2) output pin"
     range 0 127
     default 114
+
+config JIELI_BOARD_PWM1_PIN
+    int "PWM1 (TIMER3) output pin"
+    range 0 127
+    default 38
 
 # TKL IIC pins. IIC0 is the software (bit-banged) port on this chip and IIC1
 # the hardware one; both take their pins from platform data.
 config JIELI_BOARD_IIC0_SCL_PIN
-    int "IIC0 (software IIC) SCL pin (flat GPIO number)"
+    int "IIC0 (software IIC) SCL pin (flat GPIO number)" if !JIELI_BOARD_CAMERA_GC0310 && !JIELI_BOARD_CAMERA_GC2145
     range 0 127
     # The camera module's I2C is wired to PH0. The vendor DVP driver opens
     # iic0 for ISP_DEV_0, so the adapter's software-IIC node must move there
@@ -240,13 +327,13 @@ config JIELI_BOARD_IIC0_SCL_PIN
     default 0
 
 config JIELI_BOARD_IIC0_SDA_PIN
-    int "IIC0 (software IIC) SDA pin (flat GPIO number)"
+    int "IIC0 (software IIC) SDA pin (flat GPIO number)" if !JIELI_BOARD_CAMERA_GC0310 && !JIELI_BOARD_CAMERA_GC2145
     range 0 127
     default 113 if JIELI_BOARD_CAMERA_GC2145 || JIELI_BOARD_CAMERA_GC0310
     default 1
 
 config JIELI_BOARD_IIC1_SCL_PIN
-    int "IIC1 SCL pin (flat GPIO number)"
+    int "IIC1 SCL pin (flat GPIO number)" if !JIELI_BOARD_CAMERA_GC0310
     range 0 127
     # The SPI sensor's control bus is wired to PH0/PH1. Those pads also carry
     # the sensor's 2-wire SPI output, so the adapter bit-bangs them instead of
@@ -256,7 +343,9 @@ config JIELI_BOARD_IIC1_SCL_PIN
     default 7
 
 config JIELI_BOARD_IIC1_SDA_PIN
-    int "IIC1 SDA pin (flat GPIO number)"
+    int "IIC1 SDA pin (flat GPIO number)" if !JIELI_BOARD_CAMERA_GC0310
     range 0 127
     default 113 if JIELI_BOARD_CAMERA_GC0310
     default 8
+
+endif # BOARD_CHOICE_AC79_DEVKITBOARD

@@ -33,10 +33,6 @@ target_include_directories(${MODULE_NAME}
         ${LIB_PUBLIC_INC}
     )
 
-# The TKL adapter target lives under the platform tree and force-includes this
-# board's audio_config.h for the wl83 capture path, so it is built from here
-# where the board can export the header.
-set(JIELI_BOARD_AUDIO_CONFIG "${MODULE_PATH}/audio_config.h")
 add_subdirectory(
     "${TOP_SOURCE_DIR}/platform/JIELI/tuyaos/tuyaos_adapter"
     "${CMAKE_CURRENT_BINARY_DIR}/jieli_tuya_adapter"
