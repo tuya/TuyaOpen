@@ -68,6 +68,10 @@ config ENABLE_PM
     bool
     default y
 
+config ENABLE_WAKEUP
+    bool
+    default y
+
 config ENABLE_TIMER
     bool
     default y
