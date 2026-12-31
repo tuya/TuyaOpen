@@ -15,7 +15,7 @@ run-name: >-
 
 on:
   pull_request_target:
-    branches: [master]
+    branches: [master, release/v1.9.0, release/v1.9.1, release/v1.10.0]
     types: [opened, synchronize, reopened, edited, closed, converted_to_draft, ready_for_review]
   issues:
     types: [opened, edited, reopened]
